@@ -1,0 +1,59 @@
+import threading
+
+import pytest
+from ekara_core.kernel import KernelSession
+
+pytestmark = pytest.mark.kernel
+
+
+@pytest.fixture
+def k():
+    with KernelSession() as s:
+        yield s
+
+
+def test_result_stream_and_state(k):
+    assert k.execute("x = 41").status == "ok"
+    r = k.execute("print('hi'); x + 1")
+    assert r.outputs[0] == {"output_type": "stream", "name": "stdout", "text": "hi\n"}
+    assert r.outputs[1]["data"]["text/plain"] == "42"
+
+
+def test_error(k):
+    r = k.execute("1/0")
+    assert r.status == "error" and r.error.ename == "ZeroDivisionError"
+
+
+def test_interrupt_from_other_thread_keeps_kernel(k):
+    threading.Timer(0.5, k.interrupt).start()
+    assert (
+        k.execute("import time\nwhile True: time.sleep(0.05)").status == "interrupted"
+    )
+    assert k.execute("1").status == "ok"
+
+
+def test_timeout_interrupts(k):
+    assert k.execute("import time; time.sleep(5)", timeout=0.5).status == "interrupted"
+    assert k.execute("1").status == "ok"
+
+
+def test_death_is_detected_and_restart_recovers(k):
+    first = k.session_id
+    assert k.execute("import os; os._exit(1)", timeout=20).status == "died"
+    assert not k.is_alive()
+    k.restart()
+    assert k.session_id != first and k.execute("1").status == "ok"
+
+
+def test_output_is_capped():
+    with KernelSession(max_output_bytes=1000) as s:
+        r = s.execute("for _ in range(100): print('x' * 100)")
+    text = "".join(o["text"] for o in r.outputs if o["output_type"] == "stream")
+    assert len(text.encode()) <= 1000 + 60
+    assert r.outputs[-1]["text"] == "[ekara] output truncated after 1000 bytes\n"
+
+
+def test_cwd_sets_kernel_working_directory(tmp_path):
+    with KernelSession(cwd=tmp_path) as s:
+        r = s.execute("import os; os.getcwd()")
+    assert r.outputs[0]["data"]["text/plain"] == repr(str(tmp_path.resolve()))

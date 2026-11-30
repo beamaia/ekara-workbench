@@ -1,0 +1,212 @@
+"""A Jupyter kernel session: execute code, collect outputs, interrupt, restart."""
+
+from __future__ import annotations
+
+import os
+import queue
+import signal
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, Self
+
+from jupyter_client import KernelManager
+from nbformat.v4 import output_from_msg
+
+_POLL_S = 0.2
+_INTERRUPT_GRACE_S = 5.0
+_START_TIMEOUT_S = 60.0
+
+Status = Literal["ok", "error", "interrupted", "died"]
+
+
+@dataclass
+class ErrorInfo:
+    ename: str
+    evalue: str
+    traceback: list[str]
+
+
+@dataclass
+class ExecResult:
+    status: Status
+    outputs: list[dict]
+    duration_s: float
+    error: ErrorInfo | None = None
+
+
+class _Collector:
+    """Accumulates outputs for one execution, merging streams and capping size."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.outputs: list[dict] = []
+        self.error: ErrorInfo | None = None
+        self._used = 0
+        self._truncated = False
+
+    def add(self, msg: dict[str, Any]) -> None:
+        msg_type = msg["header"]["msg_type"]
+        if msg_type not in ("stream", "display_data", "execute_result", "error"):
+            return
+        output = output_from_msg(msg)
+        if msg_type == "error":
+            self.error = ErrorInfo(
+                output["ename"], output["evalue"], list(output["traceback"])
+            )
+        if msg_type == "stream":
+            self._add_stream(output["name"], output["text"])
+        else:
+            self.outputs.append(output)
+
+    def _add_stream(self, name: str, text: str) -> None:
+        if self._truncated:
+            return
+        data = text.encode()
+        room = self.max_bytes - self._used
+        if len(data) > room:
+            text = data[: max(room, 0)].decode(errors="ignore")
+            self._truncated = True
+        self._used += len(text.encode())
+        if text:
+            last = self.outputs[-1] if self.outputs else None
+            if last and last["output_type"] == "stream" and last["name"] == name:
+                last["text"] += text
+            else:
+                self.outputs.append(
+                    {"output_type": "stream", "name": name, "text": text}
+                )
+        if self._truncated:
+            marker = f"[ekara] output truncated after {self.max_bytes} bytes\n"
+            self.outputs.append(
+                {"output_type": "stream", "name": "stdout", "text": marker}
+            )
+
+
+class KernelSession:
+    def __init__(
+        self,
+        kernel_name: str = "python3",
+        cwd: Path | None = None,
+        max_output_bytes: int = 1_000_000,
+    ) -> None:
+        self.kernel_name = kernel_name
+        self.cwd = cwd
+        self.max_output_bytes = max_output_bytes
+        self.session_id = ""
+        self._km: KernelManager | None = None
+        self._kc: Any = None
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.shutdown()
+
+    def start(self) -> None:
+        if self._km is not None:
+            self.shutdown()
+        km = KernelManager(kernel_name=self.kernel_name)
+        km.start_kernel(cwd=str(self.cwd) if self.cwd else None)
+        kc = km.client()
+        kc.start_channels()
+        try:
+            kc.wait_for_ready(timeout=_START_TIMEOUT_S)
+        except BaseException:
+            kc.stop_channels()
+            km.shutdown_kernel(now=True)
+            raise
+        self._km, self._kc = km, kc
+        self.session_id = uuid.uuid4().hex
+
+    def is_alive(self) -> bool:
+        return self._km is not None and self._km.is_alive()
+
+    def interrupt(self) -> None:
+        """Interrupt the running cell. Safe to call from any thread.
+
+        On POSIX this signals the kernel process directly: KernelManager's own
+        helpers run through jupyter_core's run_sync, which leaks an event loop
+        each time it is called from a foreign thread.
+        """
+        km = self._km
+        if km is None:
+            return
+        proc = getattr(km.provisioner, "process", None)
+        if os.name == "posix" and proc is not None:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+        elif km.is_alive():
+            km.interrupt_kernel()
+
+    def restart(self) -> None:
+        # A full stop/start works the same whether or not the kernel is dead.
+        self.shutdown()
+        self.start()
+
+    def shutdown(self) -> None:
+        km, kc = self._km, self._kc
+        self._km = self._kc = None
+        if kc is not None:
+            kc.stop_channels()
+        if km is not None:
+            km.shutdown_kernel(now=True)
+
+    def execute(self, code: str, timeout: float | None = None) -> ExecResult:
+        started = time.monotonic()
+        km, kc = self._km, self._kc
+        if km is None or not km.is_alive():
+            return ExecResult("died", [], 0.0)
+        collector = _Collector(self.max_output_bytes)
+        msg_id = kc.execute(code)
+        deadline = None if timeout is None else started + timeout
+        interrupted = False
+        status: Status = "ok"
+        grace_end: float | None = None
+
+        while True:
+            try:
+                msg = kc.get_iopub_msg(timeout=_POLL_S)
+            except queue.Empty:
+                if not km.is_alive():
+                    status = "died"
+                    break
+                now = time.monotonic()
+                if grace_end is not None and now >= grace_end:
+                    break
+                if deadline is not None and not interrupted and now >= deadline:
+                    interrupted = True
+                    grace_end = now + _INTERRUPT_GRACE_S
+                    self.interrupt()
+                continue
+            if msg["parent_header"].get("msg_id") != msg_id:
+                continue
+            if msg["header"]["msg_type"] == "status":
+                if msg["content"]["execution_state"] == "idle":
+                    break
+                continue
+            collector.add(msg)
+
+        self._drain_shell(kc, msg_id, status)
+        error = collector.error
+        if status != "died":
+            if interrupted or (error and error.ename == "KeyboardInterrupt"):
+                status = "interrupted"
+            elif error:
+                status = "error"
+        return ExecResult(status, collector.outputs, time.monotonic() - started, error)
+
+    @staticmethod
+    def _drain_shell(kc: Any, msg_id: str, status: Status) -> None:
+        if status == "died":
+            return
+        try:
+            while (
+                kc.get_shell_msg(timeout=1).get("parent_header", {}).get("msg_id")
+                != msg_id
+            ):
+                pass
+        except queue.Empty:
+            pass
