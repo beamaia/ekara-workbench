@@ -12,12 +12,67 @@ _ESCAPED_ON_WRITE = re.compile(r"^#(\s*)(\\*)%%")
 _ESCAPED_ON_READ = re.compile(r"^#(\s*)\\(\\*)%%")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)=")
-_WORD = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\])+""")
+_QUOTED = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*")+""")
+_KIND_TOKEN = re.compile(r"\[([^\]\s]*)\]")
 _KINDS: dict[str, CellKind] = {"markdown": "markdown", "md": "markdown", "sql": "sql"}
 
 
-def _tokenize(rest: str, lineno: int) -> tuple[dict[str, str], list[str]]:
-    """Tolerant header tokenizer: `key=value` pairs and free title words, never an error."""
+def _word_end(text: str, pos: int) -> int:
+    while pos < len(text) and not text[pos].isspace():
+        pos += 1
+    return pos
+
+
+def _balanced_end(text: str, start: int) -> int | None:
+    """Index just past the bracket that closes `text[start]`, or None if it never closes.
+
+    Brackets inside JSON double-quoted strings do not count.
+    """
+    depth, in_str, i = 0, False, start
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _read_value(rest: str, vstart: int) -> tuple[str, int]:
+    """Read the value of a `key=value` token starting at `vstart`; return (value, end)."""
+    if rest[vstart : vstart + 1] in ("[", "{"):
+        end = _balanced_end(rest, vstart)
+        if end is not None:
+            return rest[vstart:end], end
+    elif rest[vstart : vstart + 1] in ("'", '"'):
+        m = _QUOTED.match(rest, vstart)
+        if m and _word_end(rest, m.end()) == m.end():
+            try:
+                return shlex.split(m.group(0))[0], m.end()
+            except (ValueError, IndexError):
+                pass
+        # Not one whole quoted string (e.g. `"a"b`): keep it raw, spaces inside quotes included.
+        end = _word_end(rest, m.end() if m else vstart)
+        return rest[vstart:end], end
+    end = _word_end(rest, vstart)
+    return rest[vstart:end], end
+
+
+def _tokenize(
+    rest: str, kind: CellKind | None
+) -> tuple[CellKind | None, dict[str, str], list[str]]:
+    """Tolerant header tokenizer: `key=value` pairs, one `[kind]` token and free title
+    words. Never an error."""
     meta: dict[str, str] = {}
     words: list[str] = []
     pos, n = 0, len(rest)
@@ -27,35 +82,22 @@ def _tokenize(rest: str, lineno: int) -> tuple[dict[str, str], list[str]]:
             continue
         km = _KEY.match(rest, pos)
         if km:
-            vstart = km.end()
-            value = None
-            if vstart < n and rest[vstart] in "'\"":
-                wm = _WORD.match(rest, vstart)
-                if wm and (wm.end() == n or rest[wm.end()].isspace()):
-                    try:
-                        value = shlex.split(wm.group(0))[0]
-                        pos = wm.end()
-                    except (ValueError, IndexError):
-                        value = None
-            if value is None:
-                end = vstart
-                while end < n and not rest[end].isspace():
-                    end += 1
-                value = rest[vstart:end]
-                pos = end
-            meta[km.group(1)] = value
+            meta[km.group(1)], pos = _read_value(rest, km.end())
+            continue
+        end = _word_end(rest, pos)
+        word = rest[pos:end]
+        token = _KIND_TOKEN.fullmatch(word)
+        if kind is None and token and token.group(1) in _KINDS:
+            kind = _KINDS[token.group(1)]
         else:
-            end = pos
-            while end < n and not rest[end].isspace():
-                end += 1
-            words.append(rest[pos:end])
-            pos = end
-    return meta, words
+            words.append(word)
+        pos = end
+    return kind, meta, words
 
 
 def _parse_header(line: str, lineno: int) -> tuple[CellKind, str | None, dict[str, str]]:
     rest = line[_HEADER.match(line).end() :].strip()
-    kind: CellKind = "python"
+    kind: CellKind | None = None
     if rest.startswith("["):
         end = rest.find("]")
         if end == -1:
@@ -65,13 +107,13 @@ def _parse_header(line: str, lineno: int) -> tuple[CellKind, str | None, dict[st
             raise FormatError(f"line {lineno}: unknown cell kind [{name}]")
         kind = _KINDS[name]
         rest = rest[end + 1 :]
-    meta, words = _tokenize(rest, lineno)
+    kind, meta, words = _tokenize(rest, kind)
     if words:
         meta["title"] = " ".join(words)
     cell_id = meta.pop("id", None)
     if cell_id is not None and not _ID.fullmatch(cell_id):
         raise FormatError(f"line {lineno}: invalid cell id {cell_id!r}")
-    return kind, cell_id, meta
+    return kind or "python", cell_id, meta
 
 
 def _strip_trailing_blank(lines: list[str]) -> list[str]:
@@ -127,6 +169,16 @@ def parse_percent(text: str) -> Notebook:
     return Notebook(cells=cells, preamble=preamble)
 
 
+def _format_value(value: str) -> str:
+    """Write a meta value so that `_read_value` reads it back unchanged."""
+    if value[:1] in ("[", "{"):
+        # JSON-like values are written raw if they read back as exactly one balanced value.
+        return value if _balanced_end(value, 0) == len(value) else shlex.quote(value)
+    if value == "" or any(ch.isspace() for ch in value) or value[0] in "'\"":
+        return shlex.quote(value)
+    return value
+
+
 def _header_line(cell: Cell) -> str:
     parts = ["# %%"]
     if cell.kind != "python":
@@ -135,9 +187,7 @@ def _header_line(cell: Cell) -> str:
     for key, value in cell.meta.items():
         if key == "id":
             continue
-        if value == "" or any(ch.isspace() for ch in value) or value[0] in "'\"":
-            value = shlex.quote(value)
-        parts.append(f"{key}={value}")
+        parts.append(f"{key}={_format_value(value)}")
     return " ".join(parts)
 
 

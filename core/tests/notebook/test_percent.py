@@ -151,3 +151,66 @@ def test_only_line_start_markers_are_escaped():
     nb = parse_percent(text)
     assert nb.cells[0].source == 's = "# %% x"  # %% y\n#  x %%'
     assert serialize_percent(nb) == text
+
+
+# --- F3: Jupytext header grammar --------------------------------------------
+
+
+def test_jupytext_json_values_with_spaces_round_trip():
+    text = '# %% id=c000001 tags=["a", "b"] slideshow={"slide_type": "slide"}\nx = 1\n'
+    nb = parse_percent(text)
+    assert nb.cells[0].meta == {"tags": '["a", "b"]', "slideshow": '{"slide_type": "slide"}'}
+    assert "title" not in nb.cells[0].meta
+    assert serialize_percent(nb) == text
+
+
+def test_kind_token_after_title():
+    nb = parse_percent("# %% Intro [markdown]\n# hi\n")
+    cell = nb.cells[0]
+    assert cell.kind == "markdown" and cell.meta == {"title": "Intro"}
+    assert re.fullmatch(r"c[0-9a-f]{6}", cell.id)
+    text = serialize_percent(nb)
+    assert text == f"# %% [markdown] id={cell.id} title=Intro\n# hi\n"
+    assert parse_percent(text) == nb
+
+
+def test_unknown_bracket_after_title_is_title_text():
+    nb = parse_percent("# %% id=a Notes [raw] [md]\n# x\n")
+    assert nb.cells[0].kind == "markdown"
+    assert nb.cells[0].meta["title"] == "Notes [raw]"
+
+
+def test_second_kind_token_is_title_text():
+    nb = parse_percent("# %% [sql] id=a Totals [md]\n# SELECT 1\n")
+    assert nb.cells[0].kind == "sql"
+    assert nb.cells[0].meta["title"] == "Totals [md]"
+
+
+def test_brackets_inside_json_strings_are_ignored():
+    nb = parse_percent('# %% id=a x={"k": "]} ["} y=2\n')
+    assert nb.cells[0].meta == {"x": '{"k": "]} ["}', "y": "2"}
+
+
+def test_unbalanced_json_value_is_kept_raw():
+    nb = parse_percent("# %% id=a tags=[1, 2\n")
+    assert nb.cells[0].meta == {"tags": "[1,", "title": "2"}
+
+
+def test_partially_quoted_value_stays_raw():
+    nb = parse_percent("# %% id=a k=\"a\"b j='x'y\n")
+    assert nb.cells[0].meta == {"k": '"a"b', "j": "'x'y"}
+
+
+def test_whole_quoted_values_are_unwrapped():
+    nb = parse_percent("# %% id=a k=\"a b\" j='c d'\n")
+    assert nb.cells[0].meta == {"k": "a b", "j": "c d"}
+
+
+def test_json_like_values_are_written_raw_or_quoted_when_unsafe():
+    from ekara_core.notebook.model import Cell, Notebook
+
+    meta = {"t": '["a", "b"]', "u": "[a b", "v": "[a]b", "w": "{}", "x": '["]'}
+    nb = Notebook([Cell("a", "python", "", meta)])
+    text = serialize_percent(nb)
+    assert text == "# %% id=a t=[\"a\", \"b\"] u='[a b' v='[a]b' w={} x='[\"]'\n"
+    assert parse_percent(text).cells[0].meta == meta
