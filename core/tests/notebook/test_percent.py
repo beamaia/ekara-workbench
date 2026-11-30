@@ -1,0 +1,70 @@
+import re
+
+import pytest
+from ekara_core.notebook.model import FormatError
+from ekara_core.notebook.percent import parse_percent, serialize_percent
+
+CANONICAL = '''"""Churn analysis."""
+
+# %% id=c1a2b3c author=user
+import pandas as pd
+orders = pd.read_parquet("orders.parquet")
+
+# %% [markdown] id=c4d5e6f
+# # Churn
+#
+# Rate is $r = c / n$.
+
+# %% [sql] id=c7a8b9c as=monthly
+# SELECT month, count(*) AS n FROM orders GROUP BY month
+'''
+
+def test_round_trip_is_byte_identical():
+    assert serialize_percent(parse_percent(CANONICAL)) == CANONICAL
+
+def test_parses_kinds_ids_meta_and_bodies():
+    nb = parse_percent(CANONICAL)
+    assert nb.preamble == '"""Churn analysis."""'
+    assert [c.kind for c in nb.cells] == ["python", "markdown", "sql"]
+    assert [c.id for c in nb.cells] == ["c1a2b3c", "c4d5e6f", "c7a8b9c"]
+    assert nb.cells[0].meta == {"author": "user"}
+    assert nb.cells[0].source == 'import pandas as pd\norders = pd.read_parquet("orders.parquet")'
+    assert nb.cells[1].source == "# Churn\n\nRate is $r = c / n$."
+    assert nb.cells[2].source == "SELECT month, count(*) AS n FROM orders GROUP BY month"
+    assert nb.cells[2].meta == {"as": "monthly"}
+
+def test_vscode_file_gets_stable_ids_and_keeps_titles():
+    nb = parse_percent("# %% Load data\nx = 1\n\n# %% [md]\n# hi\n")
+    assert all(re.fullmatch(r"c[0-9a-f]{6}", c.id) for c in nb.cells)
+    assert len({c.id for c in nb.cells}) == 2
+    assert nb.cells[0].meta["title"] == "Load data"
+    assert nb.cells[1].kind == "markdown"
+    again = parse_percent(serialize_percent(nb))
+    assert [c.id for c in again.cells] == [c.id for c in nb.cells]
+    assert again.cells[0].meta["title"] == "Load data"
+
+def test_crlf_is_normalized():
+    assert parse_percent("# %% id=c000001\r\nx = 1\r\n").cells[0].source == "x = 1"
+
+def test_unknown_kind_reports_line():
+    with pytest.raises(FormatError, match="line 3"):
+        parse_percent("# %% id=a\nx = 1\n# %% [raw] id=b\n")
+
+def test_lookup_by_id():
+    nb = parse_percent(CANONICAL)
+    assert nb.index("c4d5e6f") == 1 and nb.cell("c7a8b9c").kind == "sql"
+    with pytest.raises(KeyError):
+        nb.cell("nope")
+
+def test_invalid_and_duplicate_ids_report_line():
+    with pytest.raises(FormatError, match="line 1"):
+        parse_percent("# %% id=bad/id\nx = 1\n")
+    with pytest.raises(FormatError, match="line 3"):
+        parse_percent("# %% id=a\nx = 1\n# %% id=a\ny = 2\n")
+
+def test_generated_ids_avoid_ids_appearing_later(monkeypatch):
+    from ekara_core.notebook import model
+    seq = iter(["c000001", "c000002"])
+    monkeypatch.setattr(model.secrets, "token_hex", lambda n: next(seq)[1:])
+    nb = parse_percent("# %%\nx = 1\n\n# %% id=c000001\ny = 2\n")
+    assert [c.id for c in nb.cells] == ["c000002", "c000001"]
