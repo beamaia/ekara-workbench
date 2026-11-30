@@ -166,28 +166,31 @@ class KernelSession:
         status: Status = "ok"
         grace_end: float | None = None
 
+        last_check = 0.0
         while True:
             try:
                 msg = kc.get_iopub_msg(timeout=_POLL_S)
             except queue.Empty:
+                msg = None
+            if msg is not None and msg["parent_header"].get("msg_id") == msg_id:
+                if msg["header"]["msg_type"] == "status":
+                    if msg["content"]["execution_state"] == "idle":
+                        break
+                else:
+                    collector.add(msg)
+            # Checked after every message, so continuous output cannot starve them.
+            now = time.monotonic()
+            if grace_end is not None and now >= grace_end:
+                break
+            if deadline is not None and not interrupted and now >= deadline:
+                interrupted = True
+                grace_end = now + _INTERRUPT_GRACE_S
+                self.interrupt()
+            if now - last_check >= _POLL_S:
+                last_check = now
                 if not km.is_alive():
                     status = "died"
                     break
-                now = time.monotonic()
-                if grace_end is not None and now >= grace_end:
-                    break
-                if deadline is not None and not interrupted and now >= deadline:
-                    interrupted = True
-                    grace_end = now + _INTERRUPT_GRACE_S
-                    self.interrupt()
-                continue
-            if msg["parent_header"].get("msg_id") != msg_id:
-                continue
-            if msg["header"]["msg_type"] == "status":
-                if msg["content"]["execution_state"] == "idle":
-                    break
-                continue
-            collector.add(msg)
 
         self._drain_shell(kc, msg_id, status)
         error = collector.error

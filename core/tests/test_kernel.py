@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 from ekara_core.kernel import KernelSession
@@ -57,3 +58,12 @@ def test_cwd_sets_kernel_working_directory(tmp_path):
     with KernelSession(cwd=tmp_path) as s:
         r = s.execute("import os; os.getcwd()")
     assert r.outputs[0]["data"]["text/plain"] == repr(str(tmp_path.resolve()))
+
+
+def test_timeout_fires_despite_continuous_output():
+    with KernelSession(max_output_bytes=1000) as s:
+        t0 = time.monotonic()
+        r = s.execute("while True: print('x' * 100, flush=True)", timeout=1)
+        assert time.monotonic() - t0 < 7
+        assert r.status == "interrupted"
+        assert s.execute("1").status == "ok"
