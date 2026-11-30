@@ -4,6 +4,7 @@ import ast
 import hashlib
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from ekara_core.notebook.model import Cell, FormatError, Notebook
 from ekara_core.sql import sql_result_name
@@ -13,9 +14,32 @@ _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda,
            ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
+# IPython's cell transformer: None until first use, False if IPython is unavailable.
+_transformer: Any = None
+
+
+def _to_python(src: str) -> str:
+    """Turn IPython syntax (`%magic`, `!cmd`, `x?`) into plain Python, as the kernel
+    does, so a cell that uses it still yields its names. Falls back to `src`."""
+    global _transformer
+    if _transformer is None:
+        try:
+            from IPython.core.inputtransformer2 import TransformerManager
+
+            _transformer = TransformerManager()
+        except ImportError:  # no IPython: parse the raw source
+            _transformer = False
+    if _transformer is False:
+        return src
+    try:
+        return _transformer.transform_cell(src)
+    except Exception:  # noqa: BLE001 - it can fail on malformed input; parse raw
+        return src
+
+
 def _parse(cell: Cell) -> ast.Module | None:
     try:
-        return ast.parse(cell.source)
+        return ast.parse(_to_python(cell.source))
     except (SyntaxError, ValueError):
         return None
 

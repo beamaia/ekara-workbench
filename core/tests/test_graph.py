@@ -74,3 +74,33 @@ def test_augassign_target_counts_as_use():
 def test_del_counts_as_use():
     g = build_graph(nb_of(("python", "x = 1"), ("python", "del x")))
     assert g.upstream_direct["b"] == {"a"}
+
+
+def test_line_magic_cell_still_defines_names():
+    nb = nb_of(("python", "%matplotlib inline\nx = 1"), ("python", "print(x)"))
+    assert "x" in defined_names(nb.cells[0])
+    assert build_graph(nb).upstream_direct["b"] == {"a"}
+
+
+def test_shell_escape_cell_still_defines_names():
+    nb = nb_of(("python", "!pip list\nx = 1"), ("python", "print(x)"))
+    assert "x" in defined_names(nb.cells[0])
+    assert build_graph(nb).upstream_direct["b"] == {"a"}
+
+
+def test_graph_falls_back_without_ipython(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_ipython(name, *args, **kwargs):
+        if name.startswith("IPython"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    from ekara_core import graph
+
+    monkeypatch.setattr(builtins, "__import__", no_ipython)
+    monkeypatch.setattr(graph, "_transformer", None)
+    assert defined_names(Cell("a", "python", "x = 1")) == {"x"}
+    assert defined_names(Cell("a", "python", "%matplotlib inline\nx = 1")) == set()
