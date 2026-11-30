@@ -143,3 +143,24 @@ def test_ipynb_id_with_trailing_newline_is_replaced():
     node.cells[0]["id"] = "abc\n"
     nb, _ = ipynb_to_notebook(node)
     assert nb.cells[0].id != "abc\n" and "\n" not in nb.cells[0].id
+
+
+def test_save_py_is_atomic(tmp_path, monkeypatch):
+    import os
+
+    py = tmp_path / "a.py"
+    py.write_text("old\n")
+    os.chmod(py, 0o640)
+    calls = []
+    real_replace = os.replace
+
+    def spy(src, dst):
+        calls.append((os.path.dirname(src), os.fspath(dst)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    save_notebook(parse_percent(CANONICAL), py)
+    assert calls == [(str(tmp_path), str(py))]
+    assert py.read_text("utf-8") == CANONICAL
+    assert os.stat(py).st_mode & 0o777 == 0o640
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.py"]

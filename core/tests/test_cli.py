@@ -86,3 +86,22 @@ def test_usage_error_exit_code(capsys):
     with pytest.raises(SystemExit) as e:
         main(["bogus"])
     assert e.value.code == 2
+
+
+def test_idless_notebook_gets_stable_ids(tmp_path, capsys):
+    import json
+
+    src = tmp_path / "nb.py"
+    src.write_text("# %% Load\nx = 1\n\n# %%\nprint(x)\n")
+    assert main(["run", str(src)]) == 0
+    assert f"ekara: assigned ids to 2 cell(s) in {src}" in capsys.readouterr().err
+    assert main(["run", str(src)]) == 0
+    assert "assigned ids" not in capsys.readouterr().err
+    log = (tmp_path / ".ekara" / "runlog.jsonl").read_text().splitlines()
+    ids = [json.loads(line)["cell_id"] for line in log]
+    assert ids[:2] == ids[2:] and len(set(ids)) == 2
+    assert src.read_text().count("id=") == 2
+    assert main(["convert", str(src), str(tmp_path / "nb.ipynb")]) == 0
+    node = nbformat.read(tmp_path / "nb.ipynb", as_version=4)
+    assert [c.id for c in node.cells] == ids[:2]
+    assert node.cells[1].outputs[0]["text"] == "1\n"

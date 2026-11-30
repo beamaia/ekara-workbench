@@ -21,6 +21,11 @@ def _run(args: argparse.Namespace) -> int:
     load_notebook(path)  # fail fast, before starting a kernel
     with KernelSession(cwd=path.resolve().parent) as kernel:
         runner = NotebookRunner(path, kernel)
+        if runner.assigned_ids:
+            print(
+                f"ekara: assigned ids to {runner.assigned_ids} cell(s) in {path}",
+                file=sys.stderr,
+            )
         results = runner.run_all(
             stop_on_error=not args.continue_on_error, timeout=args.timeout
         )

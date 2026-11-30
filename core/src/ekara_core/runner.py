@@ -9,7 +9,7 @@ from typing import Literal
 
 from ekara_core.graph import build_graph, code_hash, input_hashes
 from ekara_core.kernel import ErrorInfo, ExecResult, KernelSession
-from ekara_core.notebook.io import load_notebook
+from ekara_core.notebook.io import load_notebook, save_notebook
 from ekara_core.notebook.model import Cell, FormatError, Notebook
 from ekara_core.sql import sql_to_python
 from ekara_core.store import OutputStore, RunLog, RunRecord
@@ -27,10 +27,27 @@ class NotebookRunner:
         state_dir = self.project_dir / ".ekara"
         self.store = OutputStore(state_dir / "outputs")
         self.log = RunLog(state_dir / "runlog.jsonl")
-        self.notebook: Notebook = load_notebook(self.path)
+        self.assigned_ids = 0
+        self.notebook: Notebook = self._load()
+
+    def _load(self) -> Notebook:
+        """Load the notebook. Ids assigned to id-less cells of a `.py` file are written
+        back at once (atomically), so they stay the same on the next load; the count is
+        kept in `assigned_ids`.
+
+        Known limitation: `.ipynb` files are never written back, so a cell without a
+        valid id there gets a new id on every load.
+        """
+        nb = load_notebook(self.path)
+        self.assigned_ids = 0
+        if self.path.suffix == ".py" and nb.generated_ids:
+            save_notebook(nb, self.path)
+            self.assigned_ids = len(nb.generated_ids)
+            nb.generated_ids.clear()
+        return nb
 
     def reload(self) -> None:
-        self.notebook = load_notebook(self.path)
+        self.notebook = self._load()
 
     def run_cell(self, cell_id: str, timeout: float | None = None) -> ExecResult:
         cell = self.notebook.cell(cell_id)

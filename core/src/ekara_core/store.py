@@ -4,29 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from ekara_core._fsutil import atomic_write_text
 
 
 def _check_name(value: str) -> None:
     if "/" in value or "\\" in value or value in (".", ".."):
         raise ValueError(f"unsafe path component: {value!r}")
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=path.parent, delete=False
-    ) as f:
-        tmp = f.name
-        try:
-            f.write(text)
-        except BaseException:
-            f.close()
-            os.unlink(tmp)
-            raise
-    os.replace(tmp, path)
 
 
 class OutputStore:
@@ -37,8 +23,8 @@ class OutputStore:
         _check_name(cell_id)
         _check_name(input_hash)
         d = self.root / cell_id
-        _atomic_write(d / f"{input_hash}.json", json.dumps(outputs))
-        _atomic_write(d / "latest", input_hash)
+        atomic_write_text(d / f"{input_hash}.json", json.dumps(outputs))
+        atomic_write_text(d / "latest", input_hash)
 
     def load(self, cell_id: str, input_hash: str) -> list[dict] | None:
         _check_name(cell_id)

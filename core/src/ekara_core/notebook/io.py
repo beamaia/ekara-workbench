@@ -6,6 +6,7 @@ from pathlib import Path
 
 import nbformat
 
+from ekara_core._fsutil import atomic_write_text
 from ekara_core.notebook.ipynb import ipynb_to_notebook, notebook_to_ipynb
 from ekara_core.notebook.model import FormatError, Notebook
 from ekara_core.notebook.percent import parse_percent, serialize_percent
@@ -35,5 +36,4 @@ def save_notebook(nb: Notebook, path: Path) -> None:
         text = serialize_percent(nb)
     else:
         text = nbformat.writes(notebook_to_ipynb(nb))
-    with path.open("w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
+    atomic_write_text(path, text)

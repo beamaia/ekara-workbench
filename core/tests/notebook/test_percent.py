@@ -266,3 +266,12 @@ def test_carriage_return_in_source_cannot_inject_a_header():
     back = parse_percent(serialize_percent(nb))
     assert [c.id for c in back.cells] == ["a"]
     assert back.cells[0].source == "x = 1\n# %% id=evil\ny = 2"
+
+
+# --- C1: generated ids are tracked ------------------------------------------
+
+
+def test_generated_ids_are_recorded():
+    nb = parse_percent("# %% id=a\nx = 1\n\n# %%\ny = 2\n\n# %% [md]\n# hi\n")
+    assert nb.generated_ids == {nb.cells[1].id, nb.cells[2].id}
+    assert parse_percent(serialize_percent(nb)).generated_ids == set()

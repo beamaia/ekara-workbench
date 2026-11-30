@@ -25,6 +25,8 @@ class Cell:
 class Notebook:
     cells: list[Cell]
     preamble: str = ""
+    # Ids the reader assigned because the file had none; the runner writes them back.
+    generated_ids: set[str] = field(default_factory=set, compare=False, repr=False)
 
     def index(self, cell_id: str) -> int:
         for i, c in enumerate(self.cells):

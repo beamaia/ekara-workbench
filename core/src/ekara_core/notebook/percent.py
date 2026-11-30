@@ -187,12 +187,14 @@ def parse_percent(text: str) -> Notebook:
 
     cells: list[Cell] = []
     used = set(seen)
+    generated: set[str] = set()
     for kind, cell_id, meta, body in parsed:
         if cell_id is None:
             cell_id = new_cell_id(used)
             used.add(cell_id)
+            generated.add(cell_id)
         cells.append(Cell(id=cell_id, kind=kind, source="\n".join(body), meta=meta))
-    return Notebook(cells=cells, preamble=preamble)
+    return Notebook(cells=cells, preamble=preamble, generated_ids=generated)
 
 
 def _format_value(value: str) -> str:
