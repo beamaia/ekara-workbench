@@ -33,9 +33,23 @@ def test_raw_cells_round_trip_as_raw():
 
 
 def test_invalid_ipynb_id_is_replaced():
-    bad = nbformat.v4.new_code_cell("x = 1")
-    bad["id"] = "bad id!"
-    node = nbformat.v4.new_notebook(cells=[bad])
+    node = nbformat.from_dict(
+        {
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {},
+            "cells": [
+                {
+                    "id": "bad id!",
+                    "cell_type": "code",
+                    "source": "x = 1",
+                    "metadata": {},
+                    "outputs": [],
+                    "execution_count": None,
+                }
+            ],
+        }
+    )
     nb, _ = ipynb_to_notebook(node)
     assert nb.cells[0].id != "bad id!" and nb.cells[0].id.startswith("c")
 
