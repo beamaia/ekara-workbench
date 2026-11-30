@@ -70,3 +70,48 @@ def test_unknown_suffix_raises(tmp_path):
         load_notebook(tmp_path / "a.txt")
     with pytest.raises(FormatError):
         save_notebook(parse_percent(CANONICAL), tmp_path / "a.txt")
+
+
+def _rich_node():
+    cell = nbformat.v4.new_markdown_cell("![i](attachment:a.png)", id="m1")
+    cell["attachments"] = {"a.png": {"image/png": "iVBORw0KGgo="}}
+    cell.metadata.update({"tags": ["x"], "collapsed": True})
+    return nbformat.v4.new_notebook(cells=[cell])
+
+
+def _check_rich(node):
+    c = node.cells[0]
+    assert c["attachments"] == {"a.png": {"image/png": "iVBORw0KGgo="}}
+    assert c.metadata == {"tags": ["x"], "collapsed": True}
+
+
+def test_attachments_and_cell_metadata_round_trip():
+    nb, _ = ipynb_to_notebook(_rich_node())
+    assert "ipynb" in nb.cells[0].meta and "ekara" not in nb.cells[0].meta["ipynb"]
+    _check_rich(notebook_to_ipynb(nb))
+
+
+def test_attachments_and_metadata_survive_ipynb_py_ipynb(tmp_path):
+    first = tmp_path / "a.ipynb"
+    first.write_text(nbformat.writes(_rich_node()), encoding="utf-8")
+    py, second = tmp_path / "a.py", tmp_path / "b.ipynb"
+    save_notebook(load_notebook(first), py)
+    save_notebook(load_notebook(py), second)
+    _check_rich(nbformat.reads(second.read_text("utf-8"), as_version=4))
+
+
+def test_non_string_ekara_meta_is_json_encoded():
+    node = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("x", id="k1")])
+    node.cells[0].metadata["ekara"] = {"meta": {"n": [1, 2], "s": "plain"}}
+    nb, _ = ipynb_to_notebook(node)
+    assert nb.cells[0].meta == {"n": "[1, 2]", "s": "plain"}
+
+
+def test_malformed_ipynb_raises_format_error(tmp_path):
+    bad = tmp_path / "bad.ipynb"
+    bad.write_text("not json", encoding="utf-8")
+    with pytest.raises(FormatError, match="bad.ipynb"):
+        load_notebook(bad)
+    bad.write_text('{"nbformat": 4, "nbformat_minor": 5, "cells": 3, "metadata": {}}')
+    with pytest.raises(FormatError):
+        load_notebook(bad)

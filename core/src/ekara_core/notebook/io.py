@@ -22,7 +22,12 @@ def load_notebook(path: Path) -> Notebook:
     text = path.read_text(encoding="utf-8")
     if suffix == ".py":
         return parse_percent(text)
-    return ipynb_to_notebook(nbformat.reads(text, as_version=4))[0]
+    try:
+        node = nbformat.reads(text, as_version=4)
+        nbformat.validate(node)
+    except Exception as err:  # nbformat raises assorted errors on malformed input
+        raise FormatError(f"{path}: {err}") from err
+    return ipynb_to_notebook(node)[0]
 
 
 def save_notebook(nb: Notebook, path: Path) -> None:
