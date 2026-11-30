@@ -164,3 +164,12 @@ def test_save_py_is_atomic(tmp_path, monkeypatch):
     assert py.read_text("utf-8") == CANONICAL
     assert os.stat(py).st_mode & 0o777 == 0o640
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.py"]
+
+
+def test_save_ipynb_passes_outputs_through(tmp_path):
+    nb = parse_percent(CANONICAL)
+    out = {"c1a2b3c": [{"output_type": "stream", "name": "stdout", "text": "hi\n"}]}
+    dst = tmp_path / "a.ipynb"
+    save_notebook(nb, dst, outputs=out)
+    node = nbformat.read(dst, as_version=4)
+    assert node.cells[0].outputs[0]["text"] == "hi\n"

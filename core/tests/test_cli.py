@@ -153,3 +153,36 @@ def test_spyder_headers_run(tmp_path, capsys):
     assert main(["run", str(nb)]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert [line.split()[:2] for line in lines] == [["ok", "a"], ["ok", "b"]]
+
+
+def _ipynb_with_outputs(path):
+    code = nbformat.v4.new_code_cell("print('hi')\n", id="a")
+    code.outputs = [nbformat.v4.new_output("stream", name="stdout", text="hi\n")]
+    shown = nbformat.v4.new_code_cell("x = 1\nx", id="b")
+    shown.outputs = [
+        nbformat.v4.new_output("execute_result", data={"text/plain": "1"}, execution_count=1)
+    ]
+    md = nbformat.v4.new_markdown_cell("# T", id="m")
+    nbformat.write(nbformat.v4.new_notebook(cells=[md, code, shown]), path)
+
+
+def test_convert_ipynb_to_py_keeps_outputs(tmp_path):
+    first = tmp_path / "in" / "nb.ipynb"
+    first.parent.mkdir()
+    _ipynb_with_outputs(first)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    assert main(["convert", str(first), str(out_dir / "nb.py")]) == 0
+    assert (out_dir / ".ekara" / "outputs" / "a").is_dir()
+    assert main(["convert", str(out_dir / "nb.py"), str(out_dir / "nb.ipynb")]) == 0
+    node = nbformat.read(out_dir / "nb.ipynb", as_version=4)
+    assert node.cells[1].outputs[0]["text"] == "hi\n"
+    assert node.cells[2].outputs[0]["data"] == {"text/plain": "1"}
+
+
+def test_convert_ipynb_to_ipynb_keeps_imported_outputs(tmp_path):
+    first = tmp_path / "a.ipynb"
+    _ipynb_with_outputs(first)
+    assert main(["convert", str(first), str(tmp_path / "b.ipynb")]) == 0
+    node = nbformat.read(tmp_path / "b.ipynb", as_version=4)
+    assert node.cells[1].outputs[0]["text"] == "hi\n"

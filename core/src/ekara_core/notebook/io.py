@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import nbformat
@@ -31,9 +32,13 @@ def load_notebook(path: Path) -> Notebook:
     return ipynb_to_notebook(node)[0]
 
 
-def save_notebook(nb: Notebook, path: Path) -> None:
+def save_notebook(
+    nb: Notebook, path: Path, outputs: Mapping[str, list[dict]] | None = None
+) -> None:
+    """Write `nb` atomically. `outputs` (cell id -> outputs) are written into an
+    `.ipynb`; a `.py` file has no outputs, so they are ignored there."""
     if _suffix(path) == ".py":
         text = serialize_percent(nb)
     else:
-        text = nbformat.writes(notebook_to_ipynb(nb))
+        text = nbformat.writes(notebook_to_ipynb(nb, outputs))
     atomic_write_text(path, text)

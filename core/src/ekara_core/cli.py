@@ -12,8 +12,8 @@ import nbformat
 from ekara_core.graph import build_graph, input_hashes
 from ekara_core.kernel import ExecResult, KernelSession
 from ekara_core.notebook.io import load_notebook, save_notebook
-from ekara_core.notebook.ipynb import ipynb_to_notebook, notebook_to_ipynb
-from ekara_core.notebook.model import FormatError
+from ekara_core.notebook.ipynb import ipynb_to_notebook
+from ekara_core.notebook.model import FormatError, Notebook
 from ekara_core.runner import NotebookRunner
 from ekara_core.store import OutputStore
 
@@ -53,32 +53,49 @@ def _run(args: argparse.Namespace) -> int:
     return 0 if all(r.status == "ok" for _, r in results) else 1
 
 
+def _read_ipynb(src: Path) -> tuple[Notebook, dict[str, list[dict]]]:
+    try:
+        node = nbformat.read(src, as_version=4)
+    except OSError:
+        raise
+    except Exception as e:
+        raise FormatError(f"{src}: not a valid notebook: {e}") from e
+    return ipynb_to_notebook(node)
+
+
+def _current_outputs(nb: Notebook, store: OutputStore) -> dict[str, list[dict]]:
+    """Saved outputs of the current code and inputs; stale ones are left out."""
+    hashes = input_hashes(nb, build_graph(nb))
+    outputs: dict[str, list[dict]] = {}
+    for cell in nb.cells:
+        if cell.kind == "markdown":
+            continue
+        saved = store.load(cell.id, hashes[cell.id])
+        if saved is not None:
+            outputs[cell.id] = saved
+    return outputs
+
+
+def _store(notebook_path: Path) -> OutputStore:
+    return OutputStore(notebook_path.resolve().parent / ".ekara" / "outputs")
+
+
 def _convert(args: argparse.Namespace) -> int:
     src, dst = Path(args.src), Path(args.dst)
-    if dst.suffix != ".ipynb":
-        save_notebook(load_notebook(src), dst)
-        return 0
     if src.suffix == ".ipynb":
-        try:
-            node = nbformat.read(src, as_version=4)
-        except OSError:
-            raise
-        except Exception as e:
-            raise FormatError(f"{src}: not a valid notebook: {e}") from e
-        nb, outputs = ipynb_to_notebook(node)
+        nb, outputs = _read_ipynb(src)
     else:
         nb = load_notebook(src)
-        store = OutputStore(src.resolve().parent / ".ekara" / "outputs")
-        hashes = input_hashes(nb, build_graph(nb))
-        outputs = {}
-        for cell in nb.cells:
-            if cell.kind == "markdown":
-                continue
-            # Only outputs of the current code and inputs; stale ones are left out.
-            saved = store.load(cell.id, hashes[cell.id])
-            if saved is not None:
-                outputs[cell.id] = saved
-    nbformat.write(notebook_to_ipynb(nb, outputs), dst)  # nbformat writes UTF-8
+        outputs = _current_outputs(nb, _store(src)) if dst.suffix == ".ipynb" else {}
+    save_notebook(nb, dst, outputs)
+    if dst.suffix == ".py" and outputs:
+        # Keep imported outputs: store them under the input hashes of the file as
+        # written, so the next convert back to .ipynb finds them.
+        written = load_notebook(dst)
+        hashes = input_hashes(written, build_graph(written))
+        store = _store(dst)
+        for cell_id, cell_outputs in outputs.items():
+            store.save(cell_id, hashes[cell_id], cell_outputs)
     return 0
 
 
