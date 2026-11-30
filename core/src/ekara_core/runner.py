@@ -1,0 +1,136 @@
+"""Notebook runner: executes cells in a kernel and tracks which ones are stale."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from ekara_core.graph import build_graph, code_hash, input_hashes
+from ekara_core.kernel import ErrorInfo, ExecResult, KernelSession
+from ekara_core.notebook.io import load_notebook
+from ekara_core.notebook.model import Cell, FormatError, Notebook
+from ekara_core.sql import sql_to_python
+from ekara_core.store import OutputStore, RunLog, RunRecord
+
+CellState = Literal["never_run", "ok", "error", "stale"]
+
+
+class NotebookRunner:
+    def __init__(
+        self, path: Path, kernel: KernelSession, project_dir: Path | None = None
+    ):
+        self.path = Path(path)
+        self.kernel = kernel
+        self.project_dir = Path(project_dir) if project_dir else self.path.parent
+        state_dir = self.project_dir / ".ekara"
+        self.store = OutputStore(state_dir / "outputs")
+        self.log = RunLog(state_dir / "runlog.jsonl")
+        self.notebook: Notebook = load_notebook(self.path)
+
+    def reload(self) -> None:
+        self.notebook = load_notebook(self.path)
+
+    def run_cell(self, cell_id: str) -> ExecResult:
+        cell = self.notebook.cell(cell_id)
+        if cell.kind == "markdown":
+            raise ValueError(f"cannot run markdown cell {cell_id!r}")
+        nb = self.notebook
+        hashes = input_hashes(nb, build_graph(nb))
+        started_at = datetime.now(UTC).isoformat(timespec="microseconds")
+        try:
+            code = sql_to_python(cell) if cell.kind == "sql" else cell.source
+        except FormatError as e:
+            result = ExecResult(
+                status="error",
+                outputs=[
+                    {
+                        "output_type": "error",
+                        "ename": "FormatError",
+                        "evalue": str(e),
+                        "traceback": [],
+                    }
+                ],
+                duration_s=0.0,
+                error=ErrorInfo("FormatError", str(e), []),
+            )
+        else:
+            result = self.kernel.execute(code)
+        self.store.save(cell_id, hashes[cell_id], result.outputs)
+        self.log.append(
+            RunRecord(
+                run_id=uuid.uuid4().hex,
+                cell_id=cell_id,
+                session_id=self.kernel.session_id,
+                author=cell.meta.get("author", "user"),
+                code_hash=code_hash(cell),
+                input_hash=hashes[cell_id],
+                started_at=started_at,
+                duration_s=result.duration_s,
+                status=result.status,
+                error_name=result.error.ename if result.error else None,
+            )
+        )
+        return result
+
+    def _run_cells(
+        self, cells: list[Cell], stop_on_error: bool = True
+    ) -> list[tuple[str, ExecResult]]:
+        results: list[tuple[str, ExecResult]] = []
+        for cell in cells:
+            if cell.kind == "markdown":
+                continue
+            result = self.run_cell(cell.id)
+            results.append((cell.id, result))
+            if stop_on_error and result.status != "ok":
+                break
+        return results
+
+    def run_all(self, stop_on_error: bool = True) -> list[tuple[str, ExecResult]]:
+        return self._run_cells(list(self.notebook.cells), stop_on_error)
+
+    def run_above(self, cell_id: str) -> list[tuple[str, ExecResult]]:
+        i = self.notebook.index(cell_id)
+        return self._run_cells(self.notebook.cells[:i])
+
+    def run_below(self, cell_id: str) -> list[tuple[str, ExecResult]]:
+        i = self.notebook.index(cell_id)
+        return self._run_cells(self.notebook.cells[i:])
+
+    def cell_states(self) -> dict[str, CellState]:
+        nb = self.notebook
+        graph = build_graph(nb)
+        hashes = input_hashes(nb, graph)
+        sid = self.kernel.session_id
+        code_ids = {c.id for c in nb.cells if c.kind != "markdown"}
+        states: dict[str, CellState] = {}
+        for cell in nb.cells:
+            if cell.id not in code_ids:
+                continue
+            rec = self.log.last_for(cell.id, sid)
+            if rec is None:
+                states[cell.id] = "never_run"
+                continue
+            if rec.status != "ok":
+                states[cell.id] = "error"
+                continue
+            stale = rec.input_hash != hashes[cell.id]
+            if not stale:
+                for up in graph.upstream_direct[cell.id] & code_ids:
+                    up_rec = self.log.last_for(up, sid)
+                    if (
+                        states[up] != "ok"
+                        or up_rec is None
+                        or up_rec.started_at > rec.started_at
+                    ):
+                        stale = True
+                        break
+            states[cell.id] = "stale" if stale else "ok"
+        return states
+
+    def interrupt(self) -> None:
+        self.kernel.interrupt()
+
+    def restart(self) -> None:
+        self.kernel.restart()

@@ -1,0 +1,99 @@
+import pytest
+from ekara_core.kernel import KernelSession
+from ekara_core.runner import NotebookRunner
+
+pytestmark = pytest.mark.kernel
+
+NB = """# %% id=a
+import pandas as pd
+orders = pd.DataFrame({"m": [1, 1, 2]})
+
+# %% [sql] id=b
+# SELECT m, count(*) AS n FROM orders GROUP BY m ORDER BY m
+
+# %% id=c
+total = int(df_b.n.sum())
+
+# %% id=d
+other = 5
+"""
+
+
+@pytest.fixture
+def runner(tmp_path):
+    p = tmp_path / "nb.py"
+    p.write_text(NB)
+    with KernelSession(cwd=tmp_path) as k:
+        yield NotebookRunner(p, k)
+
+
+def test_run_all_sql_and_logging(runner, tmp_path):
+    assert [s.status for _, s in runner.run_all()] == ["ok"] * 4
+    assert runner.cell_states() == {"a": "ok", "b": "ok", "c": "ok", "d": "ok"}
+    assert len(runner.log.records()) == 4
+    assert (tmp_path / ".ekara" / "outputs" / "b").is_dir()
+
+
+def test_edit_marks_downstream_stale(runner, tmp_path):
+    runner.run_all()
+    (tmp_path / "nb.py").write_text(NB.replace("[1, 1, 2]", "[1, 2, 2]"))
+    runner.reload()
+    assert runner.cell_states() == {"a": "stale", "b": "stale", "c": "stale", "d": "ok"}
+    runner.run_cell("a")
+    assert runner.cell_states() == {"a": "ok", "b": "stale", "c": "stale", "d": "ok"}
+
+
+def test_stop_on_error_and_restart(runner, tmp_path):
+    (tmp_path / "nb.py").write_text(NB.replace("int(df_b.n.sum())", "1/0"))
+    runner.reload()
+    runner.run_all()
+    assert runner.cell_states() == {"a": "ok", "b": "ok", "c": "error", "d": "never_run"}
+    runner.restart()
+    assert set(runner.cell_states().values()) == {"never_run"}
+
+
+def test_run_above_and_below(runner):
+    assert [cid for cid, _ in runner.run_above("c")] == ["a", "b"]
+    assert [cid for cid, _ in runner.run_below("c")] == ["c", "d"]
+
+
+def test_reload_after_external_delete(runner, tmp_path):
+    runner.run_all()
+    (tmp_path / "nb.py").write_text(NB.split("# %% id=d")[0] + "# %% id=e\nnew = 1\n")
+    runner.reload()
+    assert runner.cell_states() == {"a": "ok", "b": "ok", "c": "ok", "e": "never_run"}
+
+
+MD_NB = "# %% [markdown] id=m\n# hi\n\n# %% id=a\nx = 1\n"
+
+
+def test_markdown_and_unknown_cells(tmp_path):
+    p = tmp_path / "nb.py"
+    p.write_text(MD_NB)
+    with KernelSession(cwd=tmp_path) as k:
+        r = NotebookRunner(p, k)
+        with pytest.raises(ValueError):
+            r.run_cell("m")
+        with pytest.raises(KeyError):
+            r.run_cell("zzz")
+        assert [cid for cid, _ in r.run_all()] == ["a"]
+        assert r.cell_states() == {"a": "ok"}
+
+
+def test_invalid_sql_alias_returns_error_and_logs(tmp_path):
+    p = tmp_path / "nb.py"
+    p.write_text("# %% [sql] id=q as=1bad\n# SELECT 1\n")
+    with KernelSession(cwd=tmp_path) as k:
+        r = NotebookRunner(p, k)
+        res = r.run_cell("q")
+        assert res.status == "error"
+        assert res.error.ename == "FormatError"
+        assert res.outputs[0]["ename"] == "FormatError"
+        assert len(r.log.records("q")) == 1
+        assert r.cell_states() == {"q": "error"}
+
+
+def test_upstream_rerun_makes_downstream_stale(runner):
+    runner.run_all()
+    runner.run_cell("a")
+    assert runner.cell_states() == {"a": "ok", "b": "stale", "c": "stale", "d": "ok"}
