@@ -67,3 +67,28 @@ def test_timeout_fires_despite_continuous_output():
         assert time.monotonic() - t0 < 7
         assert r.status == "interrupted"
         assert s.execute("1").status == "ok"
+
+
+def test_rich_outputs_are_capped():
+    import json
+
+    with KernelSession(max_output_bytes=2000) as s:
+        r = s.execute(
+            "from IPython.display import HTML, display\n"
+            "for i in range(500): display(HTML('<b>x</b>'))"
+        )
+    marker = {"output_type": "stream", "name": "stdout",
+              "text": "[ekara] output truncated after 2000 bytes\n"}
+    assert r.outputs[-1] == marker
+    assert sum(o == marker for o in r.outputs) == 1
+    total = sum(len(json.dumps(o).encode()) for o in r.outputs)
+    assert total <= 2000 + len(json.dumps(marker).encode())
+
+
+def test_clear_output_clears_collected_outputs():
+    with KernelSession() as s:
+        r = s.execute(
+            "from IPython.display import clear_output\n"
+            "for i in range(5):\n    clear_output()\n    print(i)"
+        )
+    assert r.outputs == [{"output_type": "stream", "name": "stdout", "text": "4\n"}]

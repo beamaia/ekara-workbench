@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import signal
@@ -37,7 +38,14 @@ class ExecResult:
 
 
 class _Collector:
-    """Accumulates outputs for one execution, merging streams and capping size."""
+    """Accumulates outputs for one execution, merging streams and capping size.
+
+    Every output counts against `max_bytes`: stream text by its UTF-8 size, any other
+    output by the size of its JSON. Once the budget is exhausted a single marker is
+    appended and every later output is dropped. `clear_output` empties the collected
+    outputs and resets the budget, right away or, with `wait=True`, just before the
+    next output arrives.
+    """
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
@@ -45,9 +53,17 @@ class _Collector:
         self.error: ErrorInfo | None = None
         self._used = 0
         self._truncated = False
+        self._clear_pending = False
 
     def add(self, msg: dict[str, Any]) -> None:
         msg_type = msg["header"]["msg_type"]
+        if msg_type == "clear_output":
+            if msg["content"].get("wait"):
+                self._clear_pending = True
+            else:
+                self._clear()
+            return
+        # update_display_data is ignored: outputs are not tracked by display id here.
         if msg_type not in ("stream", "display_data", "execute_result", "error"):
             return
         output = output_from_msg(msg)
@@ -55,19 +71,42 @@ class _Collector:
             self.error = ErrorInfo(
                 output["ename"], output["evalue"], list(output["traceback"])
             )
+        if self._clear_pending:
+            self._clear()
         if msg_type == "stream":
             self._add_stream(output["name"], output["text"])
         else:
-            self.outputs.append(output)
+            self._add_rich(output)
+
+    def _clear(self) -> None:
+        self.outputs = []
+        self._used = 0
+        self._truncated = False
+        self._clear_pending = False
+
+    def _truncate(self) -> None:
+        self._truncated = True
+        marker = f"[ekara] output truncated after {self.max_bytes} bytes\n"
+        self.outputs.append({"output_type": "stream", "name": "stdout", "text": marker})
+
+    def _add_rich(self, output: dict) -> None:
+        if self._truncated:
+            return
+        size = len(json.dumps(output, default=str).encode())
+        if size > self.max_bytes - self._used:
+            self._truncate()
+            return
+        self._used += size
+        self.outputs.append(output)
 
     def _add_stream(self, name: str, text: str) -> None:
         if self._truncated:
             return
         data = text.encode()
         room = self.max_bytes - self._used
-        if len(data) > room:
+        truncate = len(data) > room
+        if truncate:
             text = data[: max(room, 0)].decode(errors="ignore")
-            self._truncated = True
         self._used += len(text.encode())
         if text:
             last = self.outputs[-1] if self.outputs else None
@@ -77,11 +116,8 @@ class _Collector:
                 self.outputs.append(
                     {"output_type": "stream", "name": name, "text": text}
                 )
-        if self._truncated:
-            marker = f"[ekara] output truncated after {self.max_bytes} bytes\n"
-            self.outputs.append(
-                {"output_type": "stream", "name": "stdout", "text": marker}
-            )
+        if truncate:
+            self._truncate()
 
 
 class KernelSession:
