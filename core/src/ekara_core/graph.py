@@ -1,0 +1,119 @@
+"""Cell dependency graph and input hashes, used to decide which cells are stale."""
+
+import ast
+import hashlib
+import re
+from dataclasses import dataclass
+
+from ekara_core.notebook.model import Cell, FormatError, Notebook
+from ekara_core.sql import sql_result_name
+
+_IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda,
+           ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _parse(cell: Cell) -> ast.Module | None:
+    try:
+        return ast.parse(cell.source)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def defined_names(cell: Cell) -> set[str]:
+    if cell.kind == "sql":
+        try:
+            return {sql_result_name(cell)}
+        except FormatError:
+            return set()
+    if cell.kind != "python":
+        return set()
+    tree = _parse(cell)
+    if tree is None:
+        return set()
+    names: set[str] = set()
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+            return
+        if isinstance(node, _SCOPES):
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return names
+
+
+def used_names(cell: Cell, known: set[str]) -> set[str]:
+    if cell.kind == "sql":
+        return set(_IDENT.findall(cell.source)) & known
+    if cell.kind != "python":
+        return set()
+    tree = _parse(cell)
+    if tree is None:
+        return set()
+    loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    return loaded & known
+
+
+@dataclass(frozen=True)
+class CellGraph:
+    upstream_direct: dict[str, frozenset[str]]
+
+    def upstream(self, cell_id: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(self.upstream_direct.get(cell_id, ()))
+        while stack:
+            cid = stack.pop()
+            if cid not in seen:
+                seen.add(cid)
+                stack.extend(self.upstream_direct.get(cid, ()))
+        return seen
+
+    def downstream(self, cell_id: str) -> set[str]:
+        children: dict[str, set[str]] = {}
+        for cid, ups in self.upstream_direct.items():
+            for u in ups:
+                children.setdefault(u, set()).add(cid)
+        seen: set[str] = set()
+        stack = list(children.get(cell_id, ()))
+        while stack:
+            cid = stack.pop()
+            if cid not in seen:
+                seen.add(cid)
+                stack.extend(children.get(cid, ()))
+        return seen
+
+
+def build_graph(nb: Notebook) -> CellGraph:
+    defs = [defined_names(c) for c in nb.cells]
+    known = set().union(*defs) if defs else set()
+    latest: dict[str, str] = {}
+    upstream: dict[str, frozenset[str]] = {}
+    for cell, defined in zip(nb.cells, defs):
+        used = used_names(cell, known)
+        upstream[cell.id] = frozenset(latest[n] for n in used if n in latest)
+        for n in defined:
+            latest[n] = cell.id
+    return CellGraph(upstream)
+
+
+def code_hash(cell: Cell) -> str:
+    return hashlib.sha256((cell.kind + "\0" + cell.source).encode()).hexdigest()
+
+
+def input_hashes(nb: Notebook, graph: CellGraph) -> dict[str, str]:
+    h: dict[str, str] = {}
+    for cell in nb.cells:
+        ups = "".join(h[u] for u in sorted(graph.upstream_direct[cell.id]))
+        h[cell.id] = hashlib.sha256((code_hash(cell) + ups).encode()).hexdigest()
+    return h
