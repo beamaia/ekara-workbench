@@ -27,14 +27,15 @@ def test_error(k):
 
 def test_interrupt_from_other_thread_keeps_kernel(k):
     threading.Timer(0.5, k.interrupt).start()
-    assert (
-        k.execute("import time\nwhile True: time.sleep(0.05)").status == "interrupted"
-    )
+    r = k.execute("import time\nwhile True: time.sleep(0.05)", timeout=30)
+    assert r.status == "interrupted"
     assert k.execute("1").status == "ok"
 
 
 def test_timeout_interrupts(k):
-    assert k.execute("import time; time.sleep(5)", timeout=0.5).status == "interrupted"
+    r = k.execute("import time; time.sleep(5)", timeout=0.5)
+    assert r.status == "interrupted"
+    assert r.duration_s < 3
     assert k.execute("1").status == "ok"
 
 
