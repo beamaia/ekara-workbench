@@ -214,3 +214,55 @@ def test_json_like_values_are_written_raw_or_quoted_when_unsafe():
     text = serialize_percent(nb)
     assert text == "# %% id=a t=[\"a\", \"b\"] u='[a b' v='[a]b' w={} x='[\"]'\n"
     assert parse_percent(text).cells[0].meta == meta
+
+
+# --- F4: injection guard ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"bad key": "x"},
+        {"9k": "x"},
+        {"k": "a\n# %% id=evil"},
+        {"k": "a\rb"},
+        {"k": "a\x00b"},
+        {"title": "T\n# %% id=evil"},
+    ],
+)
+def test_serialize_rejects_unsafe_meta(meta):
+    from ekara_core.notebook.model import Cell, Notebook
+
+    with pytest.raises(FormatError):
+        serialize_percent(Notebook([Cell("a", "python", "x", meta)]))
+
+
+def test_serialize_allows_tab_in_values():
+    from ekara_core.notebook.model import Cell, Notebook
+
+    nb = Notebook([Cell("a", "python", "x", {"k": "a\tb"})])
+    assert parse_percent(serialize_percent(nb)) == nb
+
+
+@pytest.mark.parametrize("preamble", ["x\n# %% id=evil\ny = 1", "#%%", "a\r# %% id=evil"])
+def test_serialize_rejects_header_in_preamble(preamble):
+    from ekara_core.notebook.model import Cell, Notebook
+
+    with pytest.raises(FormatError):
+        serialize_percent(Notebook([Cell("a", "python", "x")], preamble=preamble))
+
+
+def test_serialize_rejects_invalid_cell_id():
+    from ekara_core.notebook.model import Cell, Notebook
+
+    with pytest.raises(FormatError):
+        serialize_percent(Notebook([Cell("a\n# %% id=evil", "python", "x")]))
+
+
+def test_carriage_return_in_source_cannot_inject_a_header():
+    from ekara_core.notebook.model import Cell, Notebook
+
+    nb = Notebook([Cell("a", "python", "x = 1\r# %% id=evil\ry = 2")])
+    back = parse_percent(serialize_percent(nb))
+    assert [c.id for c in back.cells] == ["a"]
+    assert back.cells[0].source == "x = 1\n# %% id=evil\ny = 2"

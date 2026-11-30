@@ -11,7 +11,9 @@ _HEADER = re.compile(r"#\s*%%")
 _ESCAPED_ON_WRITE = re.compile(r"^#(\s*)(\\*)%%")
 _ESCAPED_ON_READ = re.compile(r"^#(\s*)\\(\\*)%%")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)=")
+_META_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_KEY = re.compile(rf"({_META_KEY.pattern})=")
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
 _QUOTED = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*")+""")
 _KIND_TOKEN = re.compile(r"\[([^\]\s]*)\]")
 _KINDS: dict[str, CellKind] = {"markdown": "markdown", "md": "markdown", "sql": "sql"}
@@ -116,6 +118,30 @@ def _parse_header(line: str, lineno: int) -> tuple[CellKind, str | None, dict[st
     return kind or "python", cell_id, meta
 
 
+def _normalize_newlines(text: str) -> str:
+    return _LINE_BREAK.sub("\n", text)
+
+
+def check_meta(meta: dict[str, str], where: str) -> None:
+    """Raise FormatError unless every key and value can be written into a header line."""
+    for key, value in meta.items():
+        if not isinstance(key, str) or not _META_KEY.fullmatch(key):
+            raise FormatError(f"{where}: invalid meta key {key!r}")
+        if not isinstance(value, str):
+            raise FormatError(f"{where}: meta {key!r} is not a string")
+        if any(ord(ch) < 32 and ch != "\t" for ch in value):
+            raise FormatError(f"{where}: meta {key!r} contains a control character")
+
+
+def check_preamble(preamble: str) -> None:
+    """Raise FormatError if a preamble line would be read back as a cell header."""
+    if not isinstance(preamble, str):
+        raise FormatError("preamble is not a string")
+    for lineno, line in enumerate(_LINE_BREAK.split(preamble), start=1):
+        if _HEADER.match(line):
+            raise FormatError(f"preamble line {lineno}: looks like a cell header")
+
+
 def _strip_trailing_blank(lines: list[str]) -> list[str]:
     while lines and lines[-1].strip() == "":
         lines.pop()
@@ -140,7 +166,7 @@ def _unescape(line: str) -> str:
 
 
 def parse_percent(text: str) -> Notebook:
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = _normalize_newlines(text).split("\n")
     header_idx = [i for i, ln in enumerate(lines) if _HEADER.match(ln)]
     first = header_idx[0] if header_idx else len(lines)
     preamble = "\n".join(lines[:first]).rstrip("\n")
@@ -180,6 +206,9 @@ def _format_value(value: str) -> str:
 
 
 def _header_line(cell: Cell) -> str:
+    if not _ID.fullmatch(cell.id):
+        raise FormatError(f"invalid cell id {cell.id!r}")
+    check_meta(cell.meta, f"cell {cell.id!r}")
     parts = ["# %%"]
     if cell.kind != "python":
         parts.append(f"[{cell.kind}]")
@@ -192,14 +221,17 @@ def _header_line(cell: Cell) -> str:
 
 
 def serialize_percent(nb: Notebook) -> str:
+    """Write `nb` in percent format. Raises FormatError for anything that would not read
+    back as the same cells (bad ids or meta, a header-like preamble line)."""
+    check_preamble(nb.preamble)
     chunks: list[str] = []
     for cell in nb.cells:
         out = _header_line(cell) + "\n"
         if cell.source:
-            body = cell.source.split("\n")
+            body = _normalize_newlines(cell.source).split("\n")
             if cell.kind != "python":
                 body = ["#" if b == "" else "# " + b for b in body]
             out += "\n".join(_escape(b) for b in body) + "\n"
         chunks.append(out)
-    prefix = nb.preamble + "\n\n" if nb.preamble else ""
+    prefix = _normalize_newlines(nb.preamble) + "\n\n" if nb.preamble else ""
     return prefix + "\n".join(chunks)

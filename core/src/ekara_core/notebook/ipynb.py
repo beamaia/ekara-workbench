@@ -14,8 +14,9 @@ from collections.abc import Mapping
 import nbformat
 
 from ekara_core.notebook.model import Cell, FormatError, Notebook, new_cell_id
+from ekara_core.notebook.percent import check_meta, check_preamble
 
-_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _RAW = "ipynb_kind"
 _PASS = "ipynb"
 
@@ -76,7 +77,7 @@ def ipynb_to_notebook(
     used: set[str] = set()
     for raw_cell in node.cells:
         cid = raw_cell.get("id", "")
-        if not _ID_RE.match(cid) or cid in used:
+        if not isinstance(cid, str) or not _ID_RE.fullmatch(cid) or cid in used:
             cid = new_cell_id(used)
         used.add(cid)
         ekara = raw_cell.get("metadata", {}).get("ekara", {})
@@ -101,6 +102,8 @@ def ipynb_to_notebook(
             kind = "markdown"
             if raw_cell.cell_type == "raw":
                 meta[_RAW] = "raw"
+        check_meta(meta, f"cell {cid}")
         cells.append(Cell(cid, kind, source, meta))
     preamble = node.get("metadata", {}).get("ekara", {}).get("preamble", "")
+    check_preamble(preamble)
     return Notebook(cells, preamble), outputs

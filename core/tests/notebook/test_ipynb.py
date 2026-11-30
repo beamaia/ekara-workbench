@@ -115,3 +115,31 @@ def test_malformed_ipynb_raises_format_error(tmp_path):
     bad.write_text('{"nbformat": 4, "nbformat_minor": 5, "cells": 3, "metadata": {}}')
     with pytest.raises(FormatError):
         load_notebook(bad)
+
+
+def test_import_rejects_header_in_preamble():
+    node = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("x", id="k1")])
+    node.metadata["ekara"] = {"preamble": '"""doc"""\n# %% id=evil\nimport os'}
+    with pytest.raises(FormatError):
+        ipynb_to_notebook(node)
+
+
+def test_import_rejects_newline_in_ekara_meta():
+    node = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("x", id="k1")])
+    node.cells[0].metadata["ekara"] = {"meta": {"title": "t\n# %% id=evil"}}
+    with pytest.raises(FormatError):
+        ipynb_to_notebook(node)
+
+
+def test_import_rejects_bad_ekara_meta_key():
+    node = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("x", id="k1")])
+    node.cells[0].metadata["ekara"] = {"meta": {"a b": "x"}}
+    with pytest.raises(FormatError):
+        ipynb_to_notebook(node)
+
+
+def test_ipynb_id_with_trailing_newline_is_replaced():
+    node = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("x")])
+    node.cells[0]["id"] = "abc\n"
+    nb, _ = ipynb_to_notebook(node)
+    assert nb.cells[0].id != "abc\n" and "\n" not in nb.cells[0].id
