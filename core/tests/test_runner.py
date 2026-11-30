@@ -97,3 +97,29 @@ def test_upstream_rerun_makes_downstream_stale(runner):
     runner.run_all()
     runner.run_cell("a")
     assert runner.cell_states() == {"a": "ok", "b": "stale", "c": "stale", "d": "ok"}
+
+
+def test_on_result_is_called_after_each_cell(runner):
+    seen = []
+
+    def on_result(cell_id, result):
+        seen.append((cell_id, result.status, len(runner.log.records())))
+
+    results = runner.run_all(on_result=on_result)
+    assert seen == [(cid, r.status, n) for n, (cid, r) in enumerate(results, start=1)]
+    assert [cid for cid, *_ in seen] == ["a", "b", "c", "d"]
+
+
+def test_run_above_and_below_take_run_options(runner, tmp_path):
+    (tmp_path / "nb.py").write_text(NB.replace("int(df_b.n.sum())", "1/0"))
+    runner.reload()
+    seen = []
+    res = runner.run_below("b", stop_on_error=False, timeout=30, on_result=lambda c, r: seen.append(c))
+    assert [(cid, r.status) for cid, r in res] == [("b", "error"), ("c", "error"), ("d", "ok")]
+    assert seen == ["b", "c", "d"]
+    assert [cid for cid, _ in runner.run_below("b")] == ["b"]  # stops on error by default
+    assert [cid for cid, _ in runner.run_above("d", timeout=30, on_result=lambda c, r: None)] == [
+        "a",
+        "b",
+        "c",
+    ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,7 @@ from ekara_core.sql import sql_to_python
 from ekara_core.store import OutputStore, RunLog, RunRecord
 
 CellState = Literal["never_run", "ok", "error", "stale"]
+OnResult = Callable[[str, ExecResult], None]
 
 
 class NotebookRunner:
@@ -96,6 +98,7 @@ class NotebookRunner:
         cells: list[Cell],
         stop_on_error: bool = True,
         timeout: float | None = None,
+        on_result: OnResult | None = None,
     ) -> list[tuple[str, ExecResult]]:
         results: list[tuple[str, ExecResult]] = []
         for cell in cells:
@@ -103,22 +106,49 @@ class NotebookRunner:
                 continue
             result = self.run_cell(cell.id, timeout=timeout)
             results.append((cell.id, result))
+            if on_result is not None:
+                on_result(cell.id, result)
             if stop_on_error and result.status != "ok":
                 break
         return results
 
     def run_all(
-        self, stop_on_error: bool = True, timeout: float | None = None
+        self,
+        stop_on_error: bool = True,
+        timeout: float | None = None,
+        on_result: OnResult | None = None,
     ) -> list[tuple[str, ExecResult]]:
-        return self._run_cells(list(self.notebook.cells), stop_on_error, timeout)
+        """Run every code cell in order. `on_result(cell_id, result)` is called right
+        after each cell finishes."""
+        return self._run_cells(
+            list(self.notebook.cells), stop_on_error, timeout, on_result
+        )
 
-    def run_above(self, cell_id: str) -> list[tuple[str, ExecResult]]:
+    def run_above(
+        self,
+        cell_id: str,
+        stop_on_error: bool = True,
+        timeout: float | None = None,
+        on_result: OnResult | None = None,
+    ) -> list[tuple[str, ExecResult]]:
+        """Run the code cells before `cell_id`."""
         i = self.notebook.index(cell_id)
-        return self._run_cells(self.notebook.cells[:i])
+        return self._run_cells(
+            self.notebook.cells[:i], stop_on_error, timeout, on_result
+        )
 
-    def run_below(self, cell_id: str) -> list[tuple[str, ExecResult]]:
+    def run_below(
+        self,
+        cell_id: str,
+        stop_on_error: bool = True,
+        timeout: float | None = None,
+        on_result: OnResult | None = None,
+    ) -> list[tuple[str, ExecResult]]:
+        """Run `cell_id` and every code cell after it."""
         i = self.notebook.index(cell_id)
-        return self._run_cells(self.notebook.cells[i:])
+        return self._run_cells(
+            self.notebook.cells[i:], stop_on_error, timeout, on_result
+        )
 
     def cell_states(self) -> dict[str, CellState]:
         nb = self.notebook

@@ -118,3 +118,38 @@ def test_convert_exports_only_current_outputs(tmp_path):
     node = nbformat.read(tmp_path / "nb.ipynb", as_version=4)
     assert [len(c.outputs) for c in node.cells] == [0, 0, 1]
     assert node.cells[2].outputs[0]["text"] == "c\n"
+
+
+def test_failing_cell_is_diagnosed_on_stderr(tmp_path, capsys):
+    bad = tmp_path / "bad.py"
+    bad.write_text("# %% id=a\ndef f():\n    return 1/0\nf()\n")
+    assert main(["run", str(bad)]) == 1
+    out, err = capsys.readouterr()
+    assert out.split()[:2] == ["error", "a"]
+    assert "  ZeroDivisionError: division by zero" in err
+    assert "return 1/0" in err
+    assert "\x1b[" not in err
+
+
+def test_dead_kernel_is_reported(tmp_path, capsys):
+    nb = tmp_path / "die.py"
+    nb.write_text("# %% id=a\nimport os\nos._exit(1)\n")
+    assert main(["run", str(nb), "--timeout", "20"]) == 1
+    out, err = capsys.readouterr()
+    assert out.split()[:2] == ["died", "a"]
+    assert "  kernel died" in err
+
+
+def test_markdown_only_notebook_is_an_error(tmp_path, capsys):
+    nb = tmp_path / "md.py"
+    nb.write_text("# %% [md] id=m\n# hi\n")
+    assert main(["run", str(nb)]) == 2
+    assert capsys.readouterr().err == f"ekara: error: no code cells in {nb}\n"
+
+
+def test_spyder_headers_run(tmp_path, capsys):
+    nb = tmp_path / "spyder.py"
+    nb.write_text("#%% id=a\nx = 1\n\n#%% id=b\nprint(x)\n")
+    assert main(["run", str(nb)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[:2] for line in lines] == [["ok", "a"], ["ok", "b"]]

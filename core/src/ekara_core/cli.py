@@ -3,23 +3,41 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
 import nbformat
 
 from ekara_core.graph import build_graph, input_hashes
-from ekara_core.kernel import KernelSession
+from ekara_core.kernel import ExecResult, KernelSession
 from ekara_core.notebook.io import load_notebook, save_notebook
 from ekara_core.notebook.ipynb import ipynb_to_notebook, notebook_to_ipynb
 from ekara_core.notebook.model import FormatError
 from ekara_core.runner import NotebookRunner
 from ekara_core.store import OutputStore
 
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _report(cell_id: str, r: ExecResult) -> None:
+    print(f"{r.status:<11} {cell_id}  {r.duration_s:.2f}s", flush=True)
+    if r.status == "ok":
+        return
+    if r.error is not None:
+        print(f"  {r.error.ename}: {r.error.evalue}", file=sys.stderr)
+        for line in r.error.traceback:
+            print(_ANSI.sub("", line), file=sys.stderr)
+    elif r.status == "died":
+        print("  kernel died", file=sys.stderr)
+    sys.stderr.flush()
+
 
 def _run(args: argparse.Namespace) -> int:
     path = Path(args.notebook)
-    load_notebook(path)  # fail fast, before starting a kernel
+    nb = load_notebook(path)  # fail fast, before starting a kernel
+    if not any(c.kind != "markdown" for c in nb.cells):
+        raise FormatError(f"no code cells in {path}")
     with KernelSession(cwd=path.resolve().parent) as kernel:
         runner = NotebookRunner(path, kernel)
         if runner.assigned_ids:
@@ -28,10 +46,10 @@ def _run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
         results = runner.run_all(
-            stop_on_error=not args.continue_on_error, timeout=args.timeout
+            stop_on_error=not args.continue_on_error,
+            timeout=args.timeout,
+            on_result=_report,
         )
-    for cell_id, r in results:
-        print(f"{r.status:<11} {cell_id}  {r.duration_s:.2f}s")
     return 0 if all(r.status == "ok" for _, r in results) else 1
 
 
