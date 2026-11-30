@@ -1,0 +1,39 @@
+# M1 follow-ups (carried into M2+ planning)
+
+Decisions and deferred items from the M1 build. Source: the M1 execution ledger.
+
+## Rulings
+- Ruling R1: Task 1 skips `git init`; it appends to the existing `.gitignore` (keep `.superpowers/`) — controller already created repo/branch — cost if wrong: none.
+- Ruling R2: pytest configuration (markers `kernel`) goes in a repo-root `pytest.ini` (testpaths `core/tests scripts/tests`), not core/pyproject — all plan commands run from repo root — cost if wrong: trivial move.
+- Ruling R3: execute Task 5 before Task 4 (order 1,2,3,5,4,6,7,8,9) — the plan itself offers this — cost if wrong: none.
+- Ruling R4: header parsing must be tolerant (F1 apostrophe `# %% Don't panic` crashed; F2 Jupytext `tags=["a","b"]` altered). Replace plain shlex.split with a tolerant tokenizer: `key=value` tokens (key `[A-Za-z_][A-Za-z0-9_-]*`) keep their value raw unless the WHOLE value is wrapped in matching single or double quotes (then unwrap); a quoted value may contain spaces; any other text (incl. stray quotes) is title text, never an error. On write, a value is shlex.quote'd only if it contains whitespace or is empty; otherwise written raw. — spec (VS Code/Jupytext files open without loss) outranks the plan's "shlex" wording — cost if wrong: one function rewrite + format-spec text.
+- Ruling R5 (I1/I2): keep Cell.meta dict[str,str]. On ipynb import, cell metadata other than `ekara` plus markdown `attachments` are kept as one JSON string in meta["ipynb"] (json.dumps compact, only when non-empty) and restored on export. Non-string values inside ekara.meta are json.dumps'd. execution_count and notebook-level metadata (kernelspec, language_info) are NOT preserved — regenerated on export. load_notebook returns cells only; outputs flow via notebook_to_ipynb/ipynb_to_notebook (CLI in Task 9). — NB-02 requires no loss of code/markdown/outputs; attachments are markdown content — cost if wrong: base64 attachments make long .py header lines.
+- Ruling R6: AugAssign (and `del x`) targets count as uses of that name — spec NB-05/NB-06 (staleness, cache key) outranks the brief's literal "Load context" rule — cost if wrong: extra edges, conservative.
+- Ruling R7: fix wave covers C1, I1-I9, format decisions F1-F6, and the triage's "before merge" minors — full text in final-fix-brief.md — spec (NB-02/04/05/11, Review Focus 1-4, NF-05 freeze) outranks plan text P1-P4 — cost if wrong: extra M1 scope, ~1 day.
+- Ruling R8: format v0.1 additions — `#%%` is a header; body-line escape `# \%%`; Jupytext `Title [kind]` grammar and balanced JSON values; serializer rejects newline/control chars in meta/title and header-like preamble lines; no version marker in 0.1 (future `# ekara: format=X`); unknown kinds remain FormatError until an M6 RFC — decided now because NF-05 makes later changes RFC-bound — cost if wrong: an RFC later.
+- Ruling R9: generated ids are written back for .py only (atomic); .ipynb files lacking valid ids are not rewritten (known limitation) — avoids clobbering a user's .ipynb outputs — cost if wrong: unstable ids for pre-4.5 ipynb.
+- Ruling R10: run-log readers ignore unknown keys (reverses Task 7 clarification); records gain v=1 and notebook — forward compatibility for M4's append-only trust log (TR-03) — cost if wrong: none significant.
+- Ruling R11: deferred to M2/M4 (recorded in roadmap follow-ups, not fixed now): per-run output addressing + content-addressed code (M4, TR-02); kernel executor thread & foreign-thread is_alive; run-log index cache; process-group interrupt; transport=ipc; update_display_data; ruff format in CI; Arrow/Parquet outputs (M3, NB-06 remainder); actor+model as a run parameter (M4, NB-07 remainder) — out of M1 scope — cost if wrong: these surface in M2/M4 planning.
+- Final: parked — atomic write replaces symlinked notebooks / ignores read-only bit (_fsutil.py:26-29) — Ruling: real, deferred to M2 (resolve realpath before write; M2 owns notebook saving) — cost if wrong: a symlinked id-less notebook gets copied instead of updated.
+- Final: parked — C1 write-back canonicalizes the whole file (headers, blank lines, CRLF), lossless — Ruling: acceptable, document "file is re-serialized" in README/spec in M2 — cost if wrong: surprising diffs on first run.
+
+## Deferred minors
+- Task 2: minor (deferred): md/sql body lines without '#' are rewritten with '# ' on save (no text lost) — document in format spec
+- Task 2: minor (deferred): preamble-only file serializes with an extra trailing '\n'
+- Task 2: minor (deferred): `title=` plus bare words collide; multiple spaces in bare title collapse
+- Task 2: minor (deferred): edge-case tests thin (empty text, preamble-only, unclosed '[', [Markdown] case)
+- Task 2: minor (deferred): tokenizer unwraps partially-quoted values (`t="a"b` → `ab`); unused `lineno` param on _tokenize; duplicate id= keeps last
+- Task 3: minor (deferred): list `source` not normalized in ipynb_to_notebook; non-dict `ekara` metadata crashes; uppercase .IPYNB rejected; save_notebook write not atomic; test gaps (duplicate ids, list source); commit 159a88e has failing test
+- Task 3: minor (deferred): ensure_ascii escapes in meta["ipynb"]; large base64 attachments make long .py header lines (R5 consequence)
+- Task 5: minor (deferred): DDL/empty SQL (no relation) → AttributeError on .df() instead of clear message — user-facing, triage at final review
+- Task 5: minor (deferred): non-str meta["as"] → AttributeError; replacement scan won't see function locals (kernel runs top level)
+- Task 4: minor (deferred): `from m import *` defines "*"; match-statement captures and comprehension walrus targets not definitions; SQL regex matches names in strings/comments (conservative); function-local shadowing makes false edges (conservative)
+- Task 6: minor (deferred): `ruff format --check` flags 9 pre-existing files; plan/CI only runs `ruff check` — decide at final review
+- Task 6: minor (deferred): test_timeout_interrupts can't detect no-op interrupt (assert duration/ename); test_interrupt_from_other_thread has no timeout safety net (CI hang risk)
+- Task 6: minor (deferred): interrupt() signals PID not process group (children like os.system('sleep') not interrupted); ignores interrupt_mode=message
+- Task 6: minor (deferred): execute() before start() returns "died" instead of RuntimeError; public is_alive() uses run_sync (foreign-thread leak); TCP-without-encryption warning each start (consider transport="ipc"); busy kernel after grace expiry → document restart
+- Task 7: minor (deferred): _atomic_write leaves temp file if flush/close/replace fails; temp files mode 0600; empty cell_id/input_hash accepted; NUL raise-vs-None inconsistent; records() UnicodeDecodeError on invalid UTF-8; field types not validated
+- Task 7: minor (deferred, re-raised by re-reviewer as important-but-preexisting): records() UnicodeDecodeError on invalid UTF-8 makes whole log unreadable. Note: our writer uses ensure_ascii so our own torn writes are ASCII; only external corruption triggers it — triage at final review.
+- Task 8: minor (deferred): cell_states re-reads whole runlog per last_for call ((cells+edges)×log) — index once; run_all rebuilds graph per cell (O(n²)); started_at wall clock (NTP jumps); redundant up_rec None check runner.py:121
+- Task 8: minor (deferred): test gaps — author from meta (NB-07), stop_on_error=False, run_above/below stop on error, outputs under run-time hash, deleted-upstream stale, interrupt()
+- Task 9: minor (deferred): redundant `except OSError: raise` before broad except (cli.py:56-61); kernel start failure shows traceback; `run` prints only after run_all returns (no streaming in CI); missing regression tests (kernel died exit, run on .ipynb, convert markdown, missing dest folder); terse errno message for missing dest folder
