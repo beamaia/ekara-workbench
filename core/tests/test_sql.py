@@ -37,3 +37,9 @@ def test_non_sql_cell_rejected():
 def test_does_not_pollute_namespace():
     ns = run(Cell("s", "sql", "SELECT 1 AS a"), {})
     assert not [k for k in ns if k not in ("__builtins__", "df_s", "__ekara_duckdb")]
+
+
+@pytest.mark.parametrize("src", ["-- just a comment", ""])
+def test_sql_without_result_assigns_none(src):
+    ns = run(Cell("s", "sql", src), {})
+    assert ns["df_s"] is None

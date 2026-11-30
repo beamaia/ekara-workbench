@@ -148,3 +148,11 @@ def test_notebook_path_is_relative_to_project_dir(tmp_path):
         r.run_all()
         assert r.cell_states() == {"a": "ok"}
     assert [rec.notebook for rec in r.log.records()] == ["sub/nb.py"]
+
+
+def test_comment_only_sql_cell_runs_ok(tmp_path):
+    p = tmp_path / "nb.py"
+    p.write_text("# %% [sql] id=q\n# -- nothing to run yet\n")
+    with KernelSession(cwd=tmp_path) as k:
+        res = NotebookRunner(p, k).run_cell("q")
+    assert res.status == "ok" and res.outputs == []

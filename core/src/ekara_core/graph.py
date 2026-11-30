@@ -135,7 +135,11 @@ def build_graph(nb: Notebook) -> CellGraph:
 
 
 def code_hash(cell: Cell) -> str:
-    return hashlib.sha256((cell.kind + "\0" + cell.source).encode()).hexdigest()
+    text = cell.kind + "\0" + cell.source
+    if cell.kind == "sql":
+        # The result name is part of what the cell does: renaming it makes it stale.
+        text += "\0" + cell.meta.get("as", "")
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def input_hashes(nb: Notebook, graph: CellGraph) -> dict[str, str]:

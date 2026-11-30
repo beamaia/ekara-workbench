@@ -2,7 +2,8 @@
 
 Cell metadata other than `ekara`, and markdown `attachments`, are carried through
 `Cell.meta["ipynb"]` as one compact JSON string. `execution_count` and notebook-level
-metadata (kernelspec, language_info) are NOT preserved: they are regenerated on export.
+metadata are NOT preserved: export always writes a Python 3 kernelspec and
+language_info.
 """
 
 from __future__ import annotations
@@ -64,6 +65,12 @@ def notebook_to_ipynb(
             cell.metadata["ekara"] = ekara
         cells.append(cell)
     node = nbformat.v4.new_notebook(cells=cells)
+    node.metadata["kernelspec"] = {
+        "name": "python3",
+        "display_name": "Python 3",
+        "language": "python",
+    }
+    node.metadata["language_info"] = {"name": "python"}
     if nb.preamble:
         node.metadata["ekara"] = {"preamble": nb.preamble}
     return node

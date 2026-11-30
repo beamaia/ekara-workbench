@@ -104,3 +104,10 @@ def test_graph_falls_back_without_ipython(monkeypatch):
     monkeypatch.setattr(graph, "_transformer", None)
     assert defined_names(Cell("a", "python", "x = 1")) == {"x"}
     assert defined_names(Cell("a", "python", "%matplotlib inline\nx = 1")) == set()
+
+
+def test_renaming_sql_result_changes_input_hash():
+    nb = Notebook([Cell("a", "sql", "SELECT 1", {"as": "one"})])
+    before = input_hashes(nb, build_graph(nb))
+    nb.cells[0].meta["as"] = "uno"
+    assert input_hashes(nb, build_graph(nb))["a"] != before["a"]

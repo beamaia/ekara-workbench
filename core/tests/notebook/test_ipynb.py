@@ -173,3 +173,14 @@ def test_save_ipynb_passes_outputs_through(tmp_path):
     save_notebook(nb, dst, outputs=out)
     node = nbformat.read(dst, as_version=4)
     assert node.cells[0].outputs[0]["text"] == "hi\n"
+
+
+def test_export_sets_kernelspec_and_language_info():
+    node = notebook_to_ipynb(parse_percent(CANONICAL))
+    assert node.metadata["kernelspec"] == {
+        "name": "python3",
+        "display_name": "Python 3",
+        "language": "python",
+    }
+    assert node.metadata["language_info"] == {"name": "python"}
+    nbformat.validate(node)

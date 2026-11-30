@@ -16,8 +16,10 @@ def sql_to_python(cell: Cell) -> str:
     if cell.kind != "sql":
         raise FormatError(f"cell {cell.id!r} is not a SQL cell")
     name = sql_result_name(cell)
+    # duckdb.sql returns None when there is no result (empty or comment-only SQL, DDL
+    # on some versions); the name is then None, which displays nothing.
     return (
         "import duckdb as __ekara_duckdb\n"
-        f"{name} = __ekara_duckdb.sql({cell.source!r}).df()\n"
+        f"{name} = getattr(__ekara_duckdb.sql({cell.source!r}), 'df', lambda: None)()\n"
         f"{name}\n"
     )
