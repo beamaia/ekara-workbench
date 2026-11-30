@@ -8,6 +8,7 @@ from pathlib import Path
 
 import nbformat
 
+from ekara_core.graph import build_graph, input_hashes
 from ekara_core.kernel import KernelSession
 from ekara_core.notebook.io import load_notebook, save_notebook
 from ekara_core.notebook.ipynb import ipynb_to_notebook, notebook_to_ipynb
@@ -50,13 +51,15 @@ def _convert(args: argparse.Namespace) -> int:
     else:
         nb = load_notebook(src)
         store = OutputStore(src.resolve().parent / ".ekara" / "outputs")
+        hashes = input_hashes(nb, build_graph(nb))
         outputs = {}
         for cell in nb.cells:
             if cell.kind == "markdown":
                 continue
-            latest = store.latest(cell.id)
-            if latest is not None:
-                outputs[cell.id] = latest[1]
+            # Only outputs of the current code and inputs; stale ones are left out.
+            saved = store.load(cell.id, hashes[cell.id])
+            if saved is not None:
+                outputs[cell.id] = saved
     nbformat.write(notebook_to_ipynb(nb, outputs), dst)  # nbformat writes UTF-8
     return 0
 

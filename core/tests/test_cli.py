@@ -105,3 +105,16 @@ def test_idless_notebook_gets_stable_ids(tmp_path, capsys):
     node = nbformat.read(tmp_path / "nb.ipynb", as_version=4)
     assert [c.id for c in node.cells] == ids[:2]
     assert node.cells[1].outputs[0]["text"] == "1\n"
+
+
+def test_convert_exports_only_current_outputs(tmp_path):
+    src = tmp_path / "nb.py"
+    src.write_text(
+        "# %% id=a\nx = 1\nprint('a')\n\n# %% id=b\nprint(x)\n\n# %% id=c\nprint('c')\n"
+    )
+    assert main(["run", str(src)]) == 0
+    src.write_text(src.read_text().replace("x = 1", "x = 2"))
+    assert main(["convert", str(src), str(tmp_path / "nb.ipynb")]) == 0
+    node = nbformat.read(tmp_path / "nb.ipynb", as_version=4)
+    assert [len(c.outputs) for c in node.cells] == [0, 0, 1]
+    assert node.cells[2].outputs[0]["text"] == "c\n"
