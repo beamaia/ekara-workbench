@@ -61,7 +61,10 @@ def used_names(cell: Cell, known: set[str]) -> set[str]:
     tree = _parse(cell)
     if tree is None:
         return set()
-    loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Load, ast.Del))}
+    loaded |= {
+        n.target.id for n in ast.walk(tree) if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)
+    }
     return loaded & known
 
 

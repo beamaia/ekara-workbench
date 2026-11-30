@@ -64,3 +64,13 @@ def test_invalid_sql_alias_defines_nothing():
 def test_defined_names_nested_blocks_and_imports():
     src = "import os, numpy as np\nfor i in range(3):\n    a = i\nwith open('f') as fh:\n    pass\nclass K:\n    z = 1\ntry:\n    b = 1\nexcept Exception:\n    c = 2"
     assert defined_names(Cell("a", "python", src)) == {"os", "np", "i", "a", "fh", "K", "b", "c"}
+
+
+def test_augassign_target_counts_as_use():
+    g = build_graph(nb_of(("python", "x = 1"), ("python", "x += 1")))
+    assert g.upstream_direct["b"] == {"a"}
+
+
+def test_del_counts_as_use():
+    g = build_graph(nb_of(("python", "x = 1"), ("python", "del x")))
+    assert g.upstream_direct["b"] == {"a"}
