@@ -81,8 +81,15 @@ class RunLog:
 
     def append(self, rec: RunRecord) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(asdict(rec)) + "\n")
+        line = json.dumps(asdict(rec)) + "\n"
+        with open(self.path, "a+b") as f:
+            # A crash can leave a partial last line with no newline; start a
+            # fresh line so the new record is not glued onto the fragment.
+            if f.seek(0, os.SEEK_END) > 0:
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    line = "\n" + line
+            f.write(line.encode("utf-8"))
             f.flush()
             os.fsync(f.fileno())
 

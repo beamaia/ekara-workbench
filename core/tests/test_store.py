@@ -70,3 +70,13 @@ def test_run_log_skips_bad_fields_and_keeps_order(tmp_path):
     got = log.records()
     assert [r.started_at for r in got] == ["t1", "t2"]
     assert got[0].error_name is None
+
+
+def test_run_log_append_after_torn_line(tmp_path):
+    p = tmp_path / "runlog.jsonl"
+    log = RunLog(p)
+    log.append(rec("a", t="t1"))
+    with open(p, "a", encoding="utf-8") as f:
+        f.write('{"run_id": "torn')
+    log.append(rec("a", t="t2"))
+    assert [r.started_at for r in log.records()] == ["t1", "t2"]
