@@ -9,8 +9,46 @@ from .model import Cell, CellKind, FormatError, Notebook, new_cell_id
 
 _HEADER = re.compile(r"# %%(?:\s|$)")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_KV = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)=(.*)", re.DOTALL)
+_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)=")
+_WORD = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\])+""")
 _KINDS: dict[str, CellKind] = {"markdown": "markdown", "md": "markdown", "sql": "sql"}
+
+
+def _tokenize(rest: str, lineno: int) -> tuple[dict[str, str], list[str]]:
+    """Tolerant header tokenizer: `key=value` pairs and free title words, never an error."""
+    meta: dict[str, str] = {}
+    words: list[str] = []
+    pos, n = 0, len(rest)
+    while pos < n:
+        if rest[pos].isspace():
+            pos += 1
+            continue
+        km = _KEY.match(rest, pos)
+        if km:
+            vstart = km.end()
+            value = None
+            if vstart < n and rest[vstart] in "'\"":
+                wm = _WORD.match(rest, vstart)
+                if wm and (wm.end() == n or rest[wm.end()].isspace()):
+                    try:
+                        value = shlex.split(wm.group(0))[0]
+                        pos = wm.end()
+                    except (ValueError, IndexError):
+                        value = None
+            if value is None:
+                end = vstart
+                while end < n and not rest[end].isspace():
+                    end += 1
+                value = rest[vstart:end]
+                pos = end
+            meta[km.group(1)] = value
+        else:
+            end = pos
+            while end < n and not rest[end].isspace():
+                end += 1
+            words.append(rest[pos:end])
+            pos = end
+    return meta, words
 
 
 def _parse_header(line: str, lineno: int) -> tuple[CellKind, str | None, dict[str, str]]:
@@ -25,18 +63,7 @@ def _parse_header(line: str, lineno: int) -> tuple[CellKind, str | None, dict[st
             raise FormatError(f"line {lineno}: unknown cell kind [{name}]")
         kind = _KINDS[name]
         rest = rest[end + 1 :]
-    try:
-        tokens = shlex.split(rest)
-    except ValueError as e:
-        raise FormatError(f"line {lineno}: bad header quoting ({e})") from e
-    meta: dict[str, str] = {}
-    words: list[str] = []
-    for tok in tokens:
-        m = _KV.fullmatch(tok)
-        if m:
-            meta[m.group(1)] = m.group(2)
-        else:
-            words.append(tok)
+    meta, words = _tokenize(rest, lineno)
     if words:
         meta["title"] = " ".join(words)
     cell_id = meta.pop("id", None)
@@ -97,7 +124,9 @@ def _header_line(cell: Cell) -> str:
     for key, value in cell.meta.items():
         if key == "id":
             continue
-        parts.append(f"{key}={shlex.quote(value)}")
+        if value == "" or any(ch.isspace() for ch in value) or value[0] in "'\"":
+            value = shlex.quote(value)
+        parts.append(f"{key}={value}")
     return " ".join(parts)
 
 

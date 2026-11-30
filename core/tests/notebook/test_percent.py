@@ -68,3 +68,25 @@ def test_generated_ids_avoid_ids_appearing_later(monkeypatch):
     monkeypatch.setattr(model.secrets, "token_hex", lambda n: next(seq)[1:])
     nb = parse_percent("# %%\nx = 1\n\n# %% id=c000001\ny = 2\n")
     assert [c.id for c in nb.cells] == ["c000002", "c000001"]
+
+
+def test_apostrophe_title_parses_and_round_trips():
+    nb = parse_percent("# %% Don't panic\nx = 1\n")
+    assert nb.cells[0].meta["title"] == "Don't panic"
+    again = parse_percent(serialize_percent(nb))
+    assert again.cells[0].meta["title"] == "Don't panic"
+    assert again.cells[0].id == nb.cells[0].id
+
+
+def test_jupytext_json_metadata_is_preserved_raw():
+    text = '# %% id=c000001 title=\'Load data\' tags=["a","b"]\nx = 1\n'
+    nb = parse_percent(text)
+    assert nb.cells[0].meta["tags"] == '["a","b"]'
+    assert serialize_percent(nb) == text
+    text2 = '# %% id=c000001 tags=["a","b"]\nx = 1\n'
+    assert serialize_percent(parse_percent(text2)) == text2
+
+
+def test_quoted_title_value_is_unwrapped():
+    nb = parse_percent("# %% id=c000001 title='Load data'\nx = 1\n")
+    assert nb.cells[0].meta["title"] == "Load data"
