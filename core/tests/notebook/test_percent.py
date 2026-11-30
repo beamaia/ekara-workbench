@@ -90,3 +90,64 @@ def test_jupytext_json_metadata_is_preserved_raw():
 def test_quoted_title_value_is_unwrapped():
     nb = parse_percent("# %% id=c000001 title='Load data'\nx = 1\n")
     assert nb.cells[0].meta["title"] == "Load data"
+
+
+# --- F1: header detection -------------------------------------------------
+
+
+def test_spyder_header_without_space_is_a_header():
+    nb = parse_percent("#%% id=a\nx = 1\n\n#%%\ny = 2\n")
+    assert [c.source for c in nb.cells] == ["x = 1", "y = 2"]
+    assert nb.cells[0].id == "a"
+    assert serialize_percent(nb).startswith("# %% id=a\nx = 1\n\n# %% id=")
+
+
+# --- F2: escaping body lines that look like headers -------------------------
+
+ESCAPED = """# %% id=p
+x = 1
+# \\%% stale marker
+#\\%%
+# \\\\%% already escaped
+
+# %% [markdown] id=m
+# \\%%{init: {"theme": "dark"}}%%
+# \\\\%% literal
+
+# %% [sql] id=s
+# \\%% not a header
+# SELECT 1
+"""
+
+
+def test_header_like_body_lines_are_escaped_and_round_trip():
+    nb = parse_percent(ESCAPED)
+    assert [c.id for c in nb.cells] == ["p", "m", "s"]
+    assert nb.cells[0].source == "x = 1\n# %% stale marker\n#%%\n# \\%% already escaped"
+    assert nb.cells[1].source == '%%{init: {"theme": "dark"}}%%\n\\%% literal'
+    assert nb.cells[2].source == "%% not a header\nSELECT 1"
+    assert serialize_percent(nb) == ESCAPED
+
+
+def test_serializer_escapes_header_like_lines():
+    from ekara_core.notebook.model import Cell, Notebook
+
+    nb = Notebook(
+        [
+            Cell("p", "python", "# %% x\n# \\%% y\n#%%"),
+            Cell("m", "markdown", "%% mermaid\n \\%%"),
+        ]
+    )
+    text = serialize_percent(nb)
+    assert text == (
+        "# %% id=p\n# \\%% x\n# \\\\%% y\n#\\%%\n\n"
+        "# %% [markdown] id=m\n# \\%% mermaid\n#  \\\\%%\n"
+    )
+    assert parse_percent(text) == nb
+
+
+def test_only_line_start_markers_are_escaped():
+    text = '# %% id=p\ns = "# %% x"  # %% y\n#  x %%\n'
+    nb = parse_percent(text)
+    assert nb.cells[0].source == 's = "# %% x"  # %% y\n#  x %%'
+    assert serialize_percent(nb) == text

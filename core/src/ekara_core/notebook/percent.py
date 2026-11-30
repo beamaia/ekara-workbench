@@ -7,7 +7,9 @@ import shlex
 
 from .model import Cell, CellKind, FormatError, Notebook, new_cell_id
 
-_HEADER = re.compile(r"# %%(?:\s|$)")
+_HEADER = re.compile(r"#\s*%%")
+_ESCAPED_ON_WRITE = re.compile(r"^#(\s*)(\\*)%%")
+_ESCAPED_ON_READ = re.compile(r"^#(\s*)\\(\\*)%%")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)=")
 _WORD = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\])+""")
@@ -52,7 +54,7 @@ def _tokenize(rest: str, lineno: int) -> tuple[dict[str, str], list[str]]:
 
 
 def _parse_header(line: str, lineno: int) -> tuple[CellKind, str | None, dict[str, str]]:
-    rest = line[4:].strip()
+    rest = line[_HEADER.match(line).end() :].strip()
     kind: CellKind = "python"
     if rest.startswith("["):
         end = rest.find("]")
@@ -86,6 +88,15 @@ def _uncomment(line: str) -> str:
     return line
 
 
+def _escape(line: str) -> str:
+    """Add one backslash before `%%` so a body line is never read as a header."""
+    return _ESCAPED_ON_WRITE.sub(r"#\1\2\\%%", line, count=1)
+
+
+def _unescape(line: str) -> str:
+    return _ESCAPED_ON_READ.sub(r"#\1\2%%", line, count=1)
+
+
 def parse_percent(text: str) -> Notebook:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     header_idx = [i for i, ln in enumerate(lines) if _HEADER.match(ln)]
@@ -101,7 +112,7 @@ def parse_percent(text: str) -> Notebook:
             if cell_id in seen:
                 raise FormatError(f"line {start + 1}: duplicate cell id {cell_id!r}")
             seen.add(cell_id)
-        body = lines[start + 1 : end]
+        body = [_unescape(b) for b in lines[start + 1 : end]]
         if kind != "python":
             body = [_uncomment(b) for b in body]
         parsed.append((kind, cell_id, meta, _strip_trailing_blank(body)))
@@ -138,7 +149,7 @@ def serialize_percent(nb: Notebook) -> str:
             body = cell.source.split("\n")
             if cell.kind != "python":
                 body = ["#" if b == "" else "# " + b for b in body]
-            out += "\n".join(body) + "\n"
+            out += "\n".join(_escape(b) for b in body) + "\n"
         chunks.append(out)
     prefix = nb.preamble + "\n\n" if nb.preamble else ""
     return prefix + "\n".join(chunks)
