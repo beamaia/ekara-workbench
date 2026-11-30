@@ -32,7 +32,7 @@ class NotebookRunner:
     def reload(self) -> None:
         self.notebook = load_notebook(self.path)
 
-    def run_cell(self, cell_id: str) -> ExecResult:
+    def run_cell(self, cell_id: str, timeout: float | None = None) -> ExecResult:
         cell = self.notebook.cell(cell_id)
         if cell.kind == "markdown":
             raise ValueError(f"cannot run markdown cell {cell_id!r}")
@@ -56,7 +56,7 @@ class NotebookRunner:
                 error=ErrorInfo("FormatError", str(e), []),
             )
         else:
-            result = self.kernel.execute(code)
+            result = self.kernel.execute(code, timeout=timeout)
         self.store.save(cell_id, hashes[cell_id], result.outputs)
         self.log.append(
             RunRecord(
@@ -75,20 +75,25 @@ class NotebookRunner:
         return result
 
     def _run_cells(
-        self, cells: list[Cell], stop_on_error: bool = True
+        self,
+        cells: list[Cell],
+        stop_on_error: bool = True,
+        timeout: float | None = None,
     ) -> list[tuple[str, ExecResult]]:
         results: list[tuple[str, ExecResult]] = []
         for cell in cells:
             if cell.kind == "markdown":
                 continue
-            result = self.run_cell(cell.id)
+            result = self.run_cell(cell.id, timeout=timeout)
             results.append((cell.id, result))
             if stop_on_error and result.status != "ok":
                 break
         return results
 
-    def run_all(self, stop_on_error: bool = True) -> list[tuple[str, ExecResult]]:
-        return self._run_cells(list(self.notebook.cells), stop_on_error)
+    def run_all(
+        self, stop_on_error: bool = True, timeout: float | None = None
+    ) -> list[tuple[str, ExecResult]]:
+        return self._run_cells(list(self.notebook.cells), stop_on_error, timeout)
 
     def run_above(self, cell_id: str) -> list[tuple[str, ExecResult]]:
         i = self.notebook.index(cell_id)

@@ -1,0 +1,88 @@
+import nbformat
+import pytest
+from ekara_core.cli import main
+
+pytestmark = pytest.mark.kernel
+
+
+def test_run_ok_and_failing(tmp_path, capsys):
+    ok = tmp_path / "ok.py"
+    ok.write_text("# %% id=a\nx = 1\n\n# %% id=b\nprint(x)\n")
+    assert main(["run", str(ok)]) == 0
+    assert (tmp_path / ".ekara" / "runlog.jsonl").exists()
+    capsys.readouterr()
+    bad = tmp_path / "bad.py"
+    bad.write_text("# %% id=a\n1/0\n\n# %% id=b\nx = 2\n")
+    assert main(["run", str(bad)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[:2] for line in lines] == [["error", "a"]]
+
+
+def test_run_continue_on_error(tmp_path, capsys):
+    bad = tmp_path / "bad.py"
+    bad.write_text("# %% id=a\n1/0\n\n# %% id=b\nx = 2\n")
+    assert main(["run", str(bad), "--continue-on-error"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[:2] for line in lines] == [["error", "a"], ["ok", "b"]]
+
+
+def test_run_timeout_interrupts(tmp_path, capsys):
+    nb = tmp_path / "slow.py"
+    nb.write_text("# %% id=a\nimport time\ntime.sleep(5)\n")
+    assert main(["run", str(nb), "--timeout", "0.5"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[:2] for line in lines] == [["interrupted", "a"]]
+
+
+def test_convert_round_trip_with_outputs(tmp_path):
+    src = tmp_path / "nb.py"
+    src.write_text("# %% id=a\nprint('hi')\n")
+    main(["run", str(src)])
+    assert main(["convert", str(src), str(tmp_path / "nb.ipynb")]) == 0
+    node = nbformat.read(tmp_path / "nb.ipynb", as_version=4)
+    assert node.cells[0].outputs[0]["text"] == "hi\n"
+    assert main(["convert", str(tmp_path / "nb.ipynb"), str(tmp_path / "back.py")]) == 0
+    assert (tmp_path / "back.py").read_text() == src.read_text()
+
+
+def test_convert_ipynb_to_ipynb_keeps_outputs(tmp_path):
+    src = tmp_path / "nb.py"
+    src.write_text("# %% id=a\nprint('hi')\n")
+    main(["run", str(src)])
+    a = tmp_path / "a.ipynb"
+    b = tmp_path / "b.ipynb"
+    main(["convert", str(src), str(a)])
+    assert main(["convert", str(a), str(b)]) == 0
+    node = nbformat.read(b, as_version=4)
+    assert node.cells[0].outputs[0]["text"] == "hi\n"
+
+
+def test_convert_py_to_py(tmp_path):
+    src = tmp_path / "nb.py"
+    src.write_text("# %% id=a\nx = 1\n")
+    dst = tmp_path / "copy.py"
+    assert main(["convert", str(src), str(dst)]) == 0
+    assert dst.read_text() == src.read_text()
+
+
+def test_missing_file_is_clean_error(tmp_path, capsys):
+    assert main(["run", str(tmp_path / "nope.py")]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ekara: error: ")
+    assert "Traceback" not in err
+    assert main(["convert", str(tmp_path / "nope.py"), str(tmp_path / "x.ipynb")]) == 2
+
+
+def test_format_error_is_clean_error(tmp_path, capsys):
+    bad = tmp_path / "x.txt"
+    bad.write_text("hi")
+    assert main(["run", str(bad)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ekara: error: ")
+    assert "Traceback" not in err
+
+
+def test_usage_error_exit_code(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["bogus"])
+    assert e.value.code == 2
