@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from ekara_core._fsutil import atomic_write_text
@@ -59,6 +59,11 @@ class RunRecord:
     duration_s: float
     status: str
     error_name: str | None = None
+    v: int = 1  # record format version
+    notebook: str = ""  # notebook path relative to the project dir, POSIX form
+
+
+_RECORD_FIELDS = frozenset(f.name for f in fields(RunRecord))
 
 
 class RunLog:
@@ -80,14 +85,21 @@ class RunLog:
             os.fsync(f.fileno())
 
     def records(self, cell_id: str | None = None) -> list[RunRecord]:
+        """All readable records, oldest first. A line that is not JSON or lacks a
+        required field is skipped; unknown keys (from newer writers) are ignored."""
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            data = self.path.read_bytes()
         except OSError:
             return []
         out: list[RunRecord] = []
-        for line in lines:
+        for raw in data.split(b"\n"):
+            # Decoded per line, so one bad byte costs at most its own line.
+            line = raw.decode("utf-8", errors="replace")
             try:
-                rec = RunRecord(**json.loads(line))
+                obj = json.loads(line)
+                if not isinstance(obj, dict):
+                    continue
+                rec = RunRecord(**{k: v for k, v in obj.items() if k in _RECORD_FIELDS})
             except (ValueError, TypeError):
                 continue
             if cell_id is None or rec.cell_id == cell_id:
@@ -95,9 +107,15 @@ class RunLog:
         return out
 
     def last_for(
-        self, cell_id: str, session_id: str | None = None
+        self,
+        cell_id: str,
+        session_id: str | None = None,
+        notebook: str | None = None,
     ) -> RunRecord | None:
         for rec in reversed(self.records(cell_id)):
-            if session_id is None or rec.session_id == session_id:
-                return rec
+            if session_id is not None and rec.session_id != session_id:
+                continue
+            if notebook is not None and rec.notebook != notebook:
+                continue
+            return rec
         return None

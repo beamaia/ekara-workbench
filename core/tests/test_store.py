@@ -58,18 +58,57 @@ def test_run_log_missing_file(tmp_path):
     assert log.last_for("a") is None
 
 
-def test_run_log_skips_bad_fields_and_keeps_order(tmp_path):
+def test_run_log_skips_missing_fields_keeps_extra_keys_and_order(tmp_path):
     p = tmp_path / "sub" / "runlog.jsonl"
     log = RunLog(p)
     log.append(rec("a", t="t1"))
+    first = json.loads(p.read_text().splitlines()[0])
     with open(p, "a", encoding="utf-8") as f:
         f.write(json.dumps({"run_id": "x"}) + "\n")
-        f.write(json.dumps({**json.loads(p.read_text().splitlines()[0]), "extra": 1}) + "\n")
+        f.write(json.dumps({**first, "started_at": "t1b", "extra": 1}) + "\n")
+        f.write("[1, 2]\n")
         f.write("\n")
     log.append(rec("a", t="t2"))
     got = log.records()
-    assert [r.started_at for r in got] == ["t1", "t2"]
+    assert [r.started_at for r in got] == ["t1", "t1b", "t2"]
     assert got[0].error_name is None
+
+
+def test_run_record_versions_and_notebook_default():
+    r = rec("a")
+    assert r.v == 1 and r.notebook == ""
+
+
+def test_run_log_line_from_older_writer_is_kept(tmp_path):
+    p = tmp_path / "runlog.jsonl"
+    old = {k: v for k, v in rec("a").__dict__.items() if k not in ("v", "notebook")}
+    p.write_text(json.dumps(old) + "\n")
+    (got,) = RunLog(p).records()
+    assert got.v == 1 and got.notebook == ""
+
+
+def test_run_log_survives_invalid_utf8(tmp_path):
+    p = tmp_path / "runlog.jsonl"
+    log = RunLog(p)
+    log.append(rec("a", t="t1"))
+    with open(p, "ab") as f:
+        f.write(b'{"run_id": "\xff\xfe broken\n')
+    log.append(rec("a", t="t2"))
+    assert [r.started_at for r in log.records()] == ["t1", "t2"]
+
+
+def test_last_for_filters_by_notebook(tmp_path):
+    log = RunLog(tmp_path / "runlog.jsonl")
+    one = rec("a", t="t1")
+    one.notebook = "one.py"
+    two = rec("a", t="t2")
+    two.notebook = "two.py"
+    log.append(one)
+    log.append(two)
+    assert log.last_for("a").notebook == "two.py"
+    assert log.last_for("a", notebook="one.py").started_at == "t1"
+    assert log.last_for("a", session_id="s1", notebook="two.py").started_at == "t2"
+    assert log.last_for("a", notebook="three.py") is None
 
 
 def test_run_log_append_after_torn_line(tmp_path):

@@ -123,3 +123,28 @@ def test_run_above_and_below_take_run_options(runner, tmp_path):
         "b",
         "c",
     ]
+
+
+def test_notebooks_sharing_a_folder_and_cell_id_are_independent(tmp_path):
+    one, two = tmp_path / "one.py", tmp_path / "two.py"
+    one.write_text("# %% id=a\nx = 1\n")
+    two.write_text("# %% id=a\n1/0\n")
+    with KernelSession(cwd=tmp_path) as k:
+        r1, r2 = NotebookRunner(one, k), NotebookRunner(two, k)
+        r1.run_all()
+        r2.run_all()
+        assert r1.cell_states() == {"a": "ok"}
+        assert r2.cell_states() == {"a": "error"}
+    assert [r.notebook for r in r1.log.records()] == ["one.py", "two.py"]
+
+
+def test_notebook_path_is_relative_to_project_dir(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    p = sub / "nb.py"
+    p.write_text("# %% id=a\nx = 1\n")
+    with KernelSession(cwd=sub) as k:
+        r = NotebookRunner(p, k, project_dir=tmp_path)
+        r.run_all()
+        assert r.cell_states() == {"a": "ok"}
+    assert [rec.notebook for rec in r.log.records()] == ["sub/nb.py"]

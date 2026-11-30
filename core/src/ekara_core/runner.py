@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -29,6 +30,12 @@ class NotebookRunner:
         state_dir = self.project_dir / ".ekara"
         self.store = OutputStore(state_dir / "outputs")
         self.log = RunLog(state_dir / "runlog.jsonl")
+        # Run-log key: two notebooks in one project may share cell ids.
+        try:
+            rel = os.path.relpath(self.path.resolve(), self.project_dir.resolve())
+        except ValueError:  # Windows: notebook on another drive
+            rel = str(self.path.resolve())
+        self.notebook_key = Path(rel).as_posix()
         self.assigned_ids = 0
         self.notebook: Notebook = self._load()
 
@@ -89,6 +96,7 @@ class NotebookRunner:
                 duration_s=result.duration_s,
                 status=result.status,
                 error_name=result.error.ename if result.error else None,
+                notebook=self.notebook_key,
             )
         )
         return result
@@ -160,7 +168,7 @@ class NotebookRunner:
         for cell in nb.cells:
             if cell.id not in code_ids:
                 continue
-            rec = self.log.last_for(cell.id, sid)
+            rec = self.log.last_for(cell.id, sid, self.notebook_key)
             if rec is None:
                 states[cell.id] = "never_run"
                 continue
@@ -170,7 +178,7 @@ class NotebookRunner:
             stale = rec.input_hash != hashes[cell.id]
             if not stale:
                 for up in graph.upstream_direct[cell.id] & code_ids:
-                    up_rec = self.log.last_for(up, sid)
+                    up_rec = self.log.last_for(up, sid, self.notebook_key)
                     if (
                         states[up] != "ok"
                         or up_rec is None
