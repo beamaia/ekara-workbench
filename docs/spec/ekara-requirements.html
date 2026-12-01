@@ -85,7 +85,7 @@ code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px}
     <div class="pr"><h3>Verifiable by default</h3><p>The agent shows its work as cells. Any figure it states links to the run that produced it.</p></div>
     <div class="pr"><h3>Standalone and local-first</h3><p>A desktop app of its own, not an editor extension. It runs offline with a local model and needs no account.</p></div>
     <div class="pr"><h3>Open formats</h3><p>Percent-format <code>.py</code> notebooks, <code>.ipynb</code> export, Arrow and Parquet outputs, and a versioned spec.</p></div>
-    <div class="pr"><h3>Model-agnostic</h3><p>Claude, GPT, Gemini 4 Neon, DeepSeek, OpenRouter credits, local models, or external coding agents.</p></div>
+    <div class="pr"><h3>Model-agnostic</h3><p>Claude, GPT, Gemini 4 Neon, DeepSeek, OpenRouter credits, local models, or external coding agents. Each model's work is reviewed by a different one.</p></div>
     <div class="pr"><h3>Plugin-first</h3><p>Integrations, cell types and renderers are plugins. Persona packs bundle them.</p></div>
     <div class="pr"><h3>Two themes, no more</h3><p>Light and dark from a single token set. No custom themes, so every surface can be tested in both.</p></div>
   </div>
@@ -112,7 +112,7 @@ code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <script>
 {
 const P=[["DA","Data analyst"],["MLE","ML engineer"],["CV","Computer vision engineer"]];
-const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
+const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
 const G=[
 {k:"GEN",n:"General: desktop app",w:"A standalone app like the Claude Code desktop app, with no VS Code dependency.",r:[
 ["APP-01","Standalone desktop app (Tauri) with its own window, layout and settings; no editor extension required.","M","MVP"],
@@ -144,7 +144,13 @@ const G=[
 ["TR-06","Transformation diff after each step: rows and columns before and after, reasons for dropped rows, new nulls.","M","MVP"],
 ["TR-07","Verifier pass: a second model recomputes key figures independently and flags disagreements.","S","v1"],
 ["TR-08","Session snapshot of code, lockfile, data hashes and seeds that reproduces any result.","S","v1"],
-["TR-09","Check cells (assertions) re-run automatically, and a failing check blocks the agent from reporting done.","S","v1"]]},
+["TR-09","Check cells (assertions) re-run automatically, and a failing check blocks the agent from reporting done.","S","v1"],
+["TR-10","Cross-model review: before code an agent wrote is accepted, a reviewer from a different model family audits it. Findings appear next to the proposal (TR-04) and flag silent changes: added rules or filters, changed hyperparameters, removed or skipped steps.","M","v1"],
+["TR-11","Reviewer fallback chain, picking the first available: another configured provider (e.g. Gemini 4 Neon, GPT, DeepSeek); a different-family model through OpenRouter credits; a local open-weights model through Ollama; and if none exists, a same-provider review.","M","v1"],
+["TR-12","Every review shows which model and family reviewed it. A same-family review is visibly labelled as not independent.","M","v1"],
+["TR-13","The local reviewer adapts to the machine. Ekara detects RAM, GPU memory and CPU, recommends the largest open-weights model that fits, and shows its download size before an opt-in install. Reviews run at low priority, never block the notebook, can be paused, and can be limited to cells the user chooses.","S","v1"],
+["TR-14","Spec-to-code consistency: when a cell claims to implement a method from an attached paper, a doc or the agent's own research notes, Ekara checks the code against the cited span and lists the mismatches (e.g. 'notes say multi-resolution training; code trains at one resolution').","M","v1"],
+["TR-15","Model-free checks keep working with no reviewer available: config diff against the previous run, seed and environment capture, and the check cells from TR-09.","M","v1"]]},
 {k:"GEN",n:"General: context & conversation",w:"The user decides what the model sees.",r:[
 ["CX-01","@-mention cells, outputs, files, papers and runs into the chat.","M","MVP"],
 ["CX-02","Summarize large outputs for context (schema, profile, sample rows); the user can expand them.","M","MVP"],
@@ -222,7 +228,8 @@ const G=[
 ["ML-13","Generate Dockerfile and serving config (BentoML, Triton, KServe).","S","v2"],
 ["ML-14","Generate a model card from notebook metadata.","C","v2"],
 ["ML-15","Drift monitoring view (Evidently).","C","v2"],
-["ML-16","Feature store integration (Feast).","C","v2"]]},
+["ML-16","Feature store integration (Feast).","C","v2"],
+["ML-17","Training sanity checks that need no model: overfit one batch, compare early loss against a known baseline, and flag divergence or a suspiciously slow-learning run within the first steps.","S","v1"]]},
 {k:"CV",n:"Computer vision engineer",w:"You, working with images and video: every metric opens the pixels behind it.",r:[
 ["CV-01","Image and video grid cell with box, mask and keypoint overlays.","M","v1"],
 ["CV-02","Click a metric (mAP, per-class recall) to see the images behind it.","M","v1"],
