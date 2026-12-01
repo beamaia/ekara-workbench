@@ -103,7 +103,8 @@ code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px}
 
 <section class="band" style="border-top:1px solid var(--rule)"><div class="wrap">
   <h2 class="sec">Open questions before planning</h2>
-  <div class="oq"><b>Can subscriptions be reused?</b>Gemini 4 Neon works through the API (<code>gemini-4-neon</code>, paid tier). Whether a Pro or Ultra subscription, or a Claude or ChatGPT plan, can power a third-party app depends on each vendor's CLI and terms. Check before promising it.</div>
+  <div class="oq"><b>Can subscriptions be reused?</b>Gemini 4 Neon works through the API (<code>gemini-4-neon</code>, paid tier). T3 Code shows a working pattern for Claude and ChatGPT plans: it drives the user's own signed-in Claude Code or Codex through their SDKs, never handling the credentials itself. Ekara can follow it, but confirm each vendor's current terms before promising it.</div>
+  <div class="oq"><b>How much to borrow from T3 Code?</b>Its code is MIT, so its Claude adapter, usage pricing and plan-limit reading can be studied or adapted with attribution. Its name, logo and branding cannot be used. It is TypeScript, so the ideas carry over more easily than the code to Ekara's Python core.</div>
   <div class="oq"><b>Which integration ships first?</b>MLflow or W&B for MLE, a warehouse for DA, CVAT or FiftyOne for CV. One per persona is enough for v1.</div>
   <div class="oq"><b>Agent SDK licensing.</b>Check the terms of each vendor SDK before it becomes a core dependency, and keep them as optional backends.</div>
   <p style="color:var(--mute);font-size:14px;margin-top:20px">Priority: Must / Should / Could. Phase: MVP (shared core), v1 (launch persona packs), v2 (later). IDs are stable so issues and RFCs can refer to them. The data engineer, research engineer and research scientist personas are deferred. Their paper and research requirements now sit under General and ML engineer.</p>
@@ -112,7 +113,7 @@ code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <script>
 {
 const P=[["DA","Data analyst"],["MLE","ML engineer"],["CV","Computer vision engineer"]];
-const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Files & scratch",[2,2,2]],["Claude Code integration",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
+const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Files & scratch",[2,2,2]],["Claude Code integration",[2,2,2]],["Usage & cost",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
 const G=[
 {k:"GEN",n:"General: desktop app",w:"A standalone app like the Claude Code desktop app, with no VS Code dependency.",r:[
 ["APP-01","Standalone desktop app (Tauri) with its own window, layout and settings; no editor extension required.","M","MVP"],
@@ -161,14 +162,23 @@ const G=[
 ["FS-07","External agents driven through ACP (AG-06): their file writes go through Ekara where the protocol allows; otherwise the folder watch catches them and attributes them to that agent.","S","v1"],
 ["FS-08","Optional extra watched folders (e.g. /tmp, ~/Downloads) for writes by executed code, clearly labelled best-effort.","C","v2"]]},
 {k:"GEN",n:"General: Claude Code",w:"Claude Code works inside Ekara as a first-class agent, under the same file, trust and review rules as Ekara's own agent.",r:[
-["CC-01","Run Claude Code as an agent inside Ekara, using the user's own Claude Code install and sign-in. Ekara drives it in the project folder (Claude Agent SDK or ACP), and its replies appear in the chat panel.","M","v1"],
+["CC-01","Run Claude Code as an agent inside Ekara, using the user's own Claude Code install and sign-in. Ekara drives it through the Claude Agent SDK pointed at the user's installed claude executable, signed in with 'claude auth login' (the pattern T3 Code uses), in the project folder, and its replies appear in the chat panel.","M","v1"],
 ["CC-02","Every Claude Code tool call (file write, edit, notebook edit, shell command) appears in the run log, and every file it touches appears in the files panel (FS-01, FS-02) with its full path, captured from Claude Code's tool events.","M","v1"],
 ["CC-03","Files written by shell commands Claude Code runs are caught by the folder watch (FS-03) and credited to that command.","M","v1"],
 ["CC-04","Claude Code's temp files land in .ekara/scratch/<session>/: Ekara launches it with TMPDIR (TEMP and TMP on Windows) pointing there, and adds a project instruction asking it to use that folder.","M","v1"],
-["CC-05","Write boundary for Claude Code: a write outside the project pauses for Ekara's approval (FS-04) through Claude Code's permission callback, showing the full path.","M","v1"],
+["CC-05","Write boundary for Claude Code: a write outside the project pauses for Ekara's approval (FS-04) through the Agent SDK's canUseTool permission callback, showing the full path.","M","v1"],
 ["CC-06","Code Claude Code writes goes through cross-model review (TR-10) with a reviewer from a different model family, like any agent's code.","M","v1"],
 ["CC-07","Claude Code can run cells and read outputs through an Ekara MCP server (run cell, cell states, read output, cite run), so the figures it reports cite Ekara runs (TR-01).","S","v1"],
 ["CC-08","Claude Code running in a terminal outside Ekara is covered too: 'ekara hooks install' adds project hooks to .claude/settings.json that report its file writes to Ekara's activity log.","S","v1"]]},
+{k:"GEN",n:"General: usage & cost",w:"You always know what a turn, a cell or a whole project cost you, in tokens, in dollars, or in plan limits, and whether that number is reported or estimated.",r:[
+["UC-01","Token usage for every message, agent turn, review and cell: input, cached input (read and write), output and thinking tokens, per model.","M","MVP"],
+["UC-02","Cost in dollars next to each turn: the provider-reported cost when there is one, otherwise computed from a bundled price table you can edit. Each figure is labelled 'reported' or 'estimated'.","M","MVP"],
+["UC-03","Usage is stored locally in .ekara, never sent anywhere (NF-03), and exportable as CSV.","M","MVP"],
+["UC-04","Subscription sign-ins (Claude Code, Codex): show plan limits instead of dollars, such as the 5-hour session and weekly windows, and how much of each a turn used. Where a provider exposes no limits, show tokens and say so.","M","v1"],
+["UC-05","Usage dashboard: totals by day, project, notebook, model, provider and feature (chat, cross-model review, local reviewer). The local reviewer shows tokens and time at $0.","S","v1"],
+["UC-06","Context meter: how full the current model's context window is, so you see when a long session is getting expensive or about to be compacted.","S","v1"],
+["UC-07","Warning before an expensive action (a large attachment, a long agent run, a review of a whole branch) with its estimated tokens and cost, plus the budget caps of AG-08.","S","v1"],
+["UC-08","Opt-in: include usage from Claude Code sessions run outside Ekara by reading their local transcripts.","C","v2"]]},
 {k:"GEN",n:"General: context & conversation",w:"The user decides what the model sees.",r:[
 ["CX-01","@-mention cells, outputs, files, papers and runs into the chat.","M","MVP"],
 ["CX-02","Summarize large outputs for context (schema, profile, sample rows); the user can expand them.","M","MVP"],
