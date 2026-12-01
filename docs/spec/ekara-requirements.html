@@ -112,7 +112,7 @@ code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <script>
 {
 const P=[["DA","Data analyst"],["MLE","ML engineer"],["CV","Computer vision engineer"]];
-const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Files & scratch",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
+const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Files & scratch",[2,2,2]],["Claude Code integration",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
 const G=[
 {k:"GEN",n:"General: desktop app",w:"A standalone app like the Claude Code desktop app, with no VS Code dependency.",r:[
 ["APP-01","Standalone desktop app (Tauri) with its own window, layout and settings; no editor extension required.","M","MVP"],
@@ -160,6 +160,15 @@ const G=[
 ["FS-06","Scratch cleanup at the end of a session: a list of scratch files with keep, move into the project, or delete for each. Never silent.","S","MVP"],
 ["FS-07","External agents driven through ACP (AG-06): their file writes go through Ekara where the protocol allows; otherwise the folder watch catches them and attributes them to that agent.","S","v1"],
 ["FS-08","Optional extra watched folders (e.g. /tmp, ~/Downloads) for writes by executed code, clearly labelled best-effort.","C","v2"]]},
+{k:"GEN",n:"General: Claude Code",w:"Claude Code works inside Ekara as a first-class agent, under the same file, trust and review rules as Ekara's own agent.",r:[
+["CC-01","Run Claude Code as an agent inside Ekara, using the user's own Claude Code install and sign-in. Ekara drives it in the project folder (Claude Agent SDK or ACP), and its replies appear in the chat panel.","M","v1"],
+["CC-02","Every Claude Code tool call (file write, edit, notebook edit, shell command) appears in the run log, and every file it touches appears in the files panel (FS-01, FS-02) with its full path, captured from Claude Code's tool events.","M","v1"],
+["CC-03","Files written by shell commands Claude Code runs are caught by the folder watch (FS-03) and credited to that command.","M","v1"],
+["CC-04","Claude Code's temp files land in .ekara/scratch/<session>/: Ekara launches it with TMPDIR (TEMP and TMP on Windows) pointing there, and adds a project instruction asking it to use that folder.","M","v1"],
+["CC-05","Write boundary for Claude Code: a write outside the project pauses for Ekara's approval (FS-04) through Claude Code's permission callback, showing the full path.","M","v1"],
+["CC-06","Code Claude Code writes goes through cross-model review (TR-10) with a reviewer from a different model family, like any agent's code.","M","v1"],
+["CC-07","Claude Code can run cells and read outputs through an Ekara MCP server (run cell, cell states, read output, cite run), so the figures it reports cite Ekara runs (TR-01).","S","v1"],
+["CC-08","Claude Code running in a terminal outside Ekara is covered too: 'ekara hooks install' adds project hooks to .claude/settings.json that report its file writes to Ekara's activity log.","S","v1"]]},
 {k:"GEN",n:"General: context & conversation",w:"The user decides what the model sees.",r:[
 ["CX-01","@-mention cells, outputs, files, papers and runs into the chat.","M","MVP"],
 ["CX-02","Summarize large outputs for context (schema, profile, sample rows); the user can expand them.","M","MVP"],
