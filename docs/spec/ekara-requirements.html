@@ -112,7 +112,7 @@ code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <script>
 {
 const P=[["DA","Data analyst"],["MLE","ML engineer"],["CV","Computer vision engineer"]];
-const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
+const AREAS=[["Notebook & cells",[2,2,2]],["Citations & run log",[2,2,2]],["Cross-model review",[2,2,2]],["Files & scratch",[2,2,2]],["Data grid & profiling",[2,1,1]],["SQL & warehouses",[2,1,0]],["Stats & leakage guards",[2,2,1]],["Papers & span citations",[0,2,2]],["Experiment tracking",[0,2,2]],["Jobs & compute",[0,2,2]],["Pipelines & deploy",[1,2,1]],["Media & labeling",[0,0,2]]];
 const G=[
 {k:"GEN",n:"General: desktop app",w:"A standalone app like the Claude Code desktop app, with no VS Code dependency.",r:[
 ["APP-01","Standalone desktop app (Tauri) with its own window, layout and settings; no editor extension required.","M","MVP"],
@@ -151,6 +151,15 @@ const G=[
 ["TR-13","The local reviewer adapts to the machine. Ekara detects RAM, GPU memory and CPU, recommends the largest open-weights model that fits, and shows its download size before an opt-in install. Reviews run at low priority, never block the notebook, can be paused, and can be limited to cells the user chooses.","S","v1"],
 ["TR-14","Spec-to-code consistency: when a cell claims to implement a method from an attached paper, a doc or the agent's own research notes, Ekara checks the code against the cited span and lists the mismatches (e.g. 'notes say multi-resolution training; code trains at one resolution').","M","v1"],
 ["TR-15","Model-free checks keep working with no reviewer available: config diff against the previous run, seed and environment capture, and the check cells from TR-09.","M","v1"]]},
+{k:"GEN",n:"General: files & scratch",w:"Every file the agent or a cell writes is visible, attributable, and yours to open, move or remove. Nothing lands in a random place unseen.",r:[
+["FS-01","File activity log: every file the agent creates, modifies, moves or deletes is recorded with its absolute path, time, size, the chat turn or cell that caused it, and a diff for text files.","M","MVP"],
+["FS-02","Files panel grouped by turn and cell. Actions on each file: open in Ekara or the OS default app, reveal in Finder or the file manager, copy path, move or rename, delete.","M","MVP"],
+["FS-03","Cell runs are watched too: files created, changed or deleted in the project folder while a cell runs (checkpoints, plots, exports) are attributed to that cell and recorded in its run log entry.","M","MVP"],
+["FS-04","Write boundary: the agent writes only inside the project folder. Its temporary files go to .ekara/scratch/<session>/. A write anywhere else is asked first, showing the full absolute path.","M","MVP"],
+["FS-05","The agent never deletes permanently: deletions go to the OS trash or .ekara/trash and can be restored from the files panel.","M","MVP"],
+["FS-06","Scratch cleanup at the end of a session: a list of scratch files with keep, move into the project, or delete for each. Never silent.","S","MVP"],
+["FS-07","External agents driven through ACP (AG-06): their file writes go through Ekara where the protocol allows; otherwise the folder watch catches them and attributes them to that agent.","S","v1"],
+["FS-08","Optional extra watched folders (e.g. /tmp, ~/Downloads) for writes by executed code, clearly labelled best-effort.","C","v2"]]},
 {k:"GEN",n:"General: context & conversation",w:"The user decides what the model sees.",r:[
 ["CX-01","@-mention cells, outputs, files, papers and runs into the chat.","M","MVP"],
 ["CX-02","Summarize large outputs for context (schema, profile, sample rows); the user can expand them.","M","MVP"],
