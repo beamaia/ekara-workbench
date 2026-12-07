@@ -1,0 +1,2056 @@
+{
+  "milestones": {
+    "M1": {
+      "title": "M1 · Core engine (headless)",
+      "acceptance": "Write `analysis.py` with Python and SQL cells in any editor. `ekara run analysis.py` runs it, writes `.ekara/runlog.jsonl`, exits 1 on a failing cell. `ekara convert` round-trips to `.ipynb` and opens in Jupyter.",
+      "done": true
+    },
+    "M2": {
+      "title": "M2 · Desktop shell",
+      "acceptance": "Install the app on macOS or Linux, open a folder, have Ekara create its environment, edit and run cells, see stale badges, switch light and dark. No terminal needed.",
+      "done": false
+    },
+    "M3": {
+      "title": "M3 · Data viewing",
+      "acceptance": "Open a 1M-row Parquet file: grid sorts and filters, every column has a profile. A filter cell shows \"rows before → after\". A chart has show-data and show-code, and reads well in both themes.",
+      "done": false
+    },
+    "M4": {
+      "title": "M4 · Agent & trust",
+      "acceptance": "As **data analyst**: ask \"what's the monthly churn rate?\" with Claude, then gemini-4-neon, then a local Ollama model. Every figure has a citation chip that opens its cell. Agent cells arrive as proposals. The context inspector shows what was sent. Local-only mode blocks remote models. Every file the agent wrote appears in the files panel with its path, and can be opened, moved or sent to trash. Each turn shows its tokens and cost, labelled reported or estimated.",
+      "done": false
+    },
+    "M5": {
+      "title": "M5 · Documents",
+      "acceptance": "Attach a research paper PDF and ask about its method. The answer cites page and span, and clicking it highlights the passage. **MVP release (v0.1).**",
+      "done": false
+    },
+    "M6": {
+      "title": "M6 · Plugin platform, Claude Code & cross-model review",
+      "acceptance": "Install a sample plugin that adds a cell type and a renderer. It reads theme tokens and stores its secret in the keychain. Then run Claude Code inside Ekara: every file it writes shows in the files panel with its path, its temp files land in `.ekara/scratch/`, a write outside the project asks first, its code gets a cross-model review, and the numbers it reports cite Ekara runs. Each turn shows its tokens and how much of the session and weekly plan limits it used.",
+      "done": false
+    },
+    "M7": {
+      "title": "M7 · Data analyst pack",
+      "acceptance": "Connect Postgres or BigQuery, see the cost estimate, run a cohort template. A bad join warns about row explosion. Export a shareable HTML report with citations.",
+      "done": false
+    },
+    "M8": {
+      "title": "M8 · ML engineer pack",
+      "acceptance": "Train a model: seeds and environment are captured, leakage checks run. It logs to MLflow or W&B. Compare two runs (config diff and curves). The candidate goes through an eval gate against the champion.",
+      "done": false
+    },
+    "M9": {
+      "title": "M9 · Computer vision pack",
+      "acceptance": "Load a detection dataset with box and mask overlays. Click per-class recall to see the failing images. Send 50 to CVAT, pull the fixed labels back, open the same set in FiftyOne.",
+      "done": false
+    },
+    "M10": {
+      "title": "M10 · v1 general",
+      "acceptance": "Drive Claude Code / Codex / Gemini CLI from the chat through ACP. A verifier model catches a deliberately wrong figure. Reactive mode, remote kernel over SSH, Windows build. **v1.0 release.**",
+      "done": false
+    },
+    "Backlog": {
+      "title": "v2 backlog",
+      "acceptance": "",
+      "done": false
+    }
+  },
+  "issues": [
+    {
+      "id": "APP-01",
+      "title": "[APP-01] Standalone desktop app (Tauri) with its own window, layout and settings; no editor exte...",
+      "body": "**Requirement APP-01** (General: desktop app)\n\nStandalone desktop app (Tauri) with its own window, layout and settings; no editor extension required.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `APP-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/app",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "app",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "APP-02",
+      "title": "[APP-02] Open a folder as a project, with a file browser, notebook tabs and recent projects.",
+      "body": "**Requirement APP-02** (General: desktop app)\n\nOpen a folder as a project, with a file browser, notebook tabs and recent projects.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `APP-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/app",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "app",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "APP-03",
+      "title": "[APP-03] Managed Python environments: create or select an env per project (uv) and start kernels...",
+      "body": "**Requirement APP-03** (General: desktop app)\n\nManaged Python environments: create or select an env per project (uv) and start kernels from it, with no terminal setup.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `APP-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "APP-04",
+      "title": "[APP-04] Signed builds with an in-app updater; updates can be disabled.",
+      "body": "**Requirement APP-04** (General: desktop app)\n\nSigned builds with an in-app updater; updates can be disabled.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `APP-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/app",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "app",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "APP-05",
+      "title": "[APP-05] macOS and Linux at MVP; Windows in v1.",
+      "body": "**Requirement APP-05** (General: desktop app)\n\nmacOS and Linux at MVP; Windows in v1.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `APP-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/app",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "app",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "APP-06",
+      "title": "[APP-06] Several windows, one project each, running independent kernels.",
+      "body": "**Requirement APP-06** (General: desktop app)\n\nSeveral windows, one project each, running independent kernels.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `APP-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/app",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "app",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "APP-07",
+      "title": "[APP-07] Built-in terminal panel bound to the project environment.",
+      "body": "**Requirement APP-07** (General: desktop app)\n\nBuilt-in terminal panel bound to the project environment.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `APP-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/app",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "app",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "NB-01",
+      "title": "[NB-01] Store notebooks as percent-format .py files (# %%) with a stable id and metadata per cell.",
+      "body": "**Requirement NB-01** (General: notebook & execution)\n\nStore notebooks as percent-format .py files (# %%) with a stable id and metadata per cell.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-02",
+      "title": "[NB-02] Import and export .ipynb without losing code, markdown or outputs.",
+      "body": "**Requirement NB-02** (General: notebook & execution)\n\nImport and export .ipynb without losing code, markdown or outputs.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-03",
+      "title": "[NB-03] Run Python cells on a Jupyter kernel through jupyter_client.",
+      "body": "**Requirement NB-03** (General: notebook & execution)\n\nRun Python cells on a Jupyter kernel through jupyter_client.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-04",
+      "title": "[NB-04] Run SQL cells on DuckDB against local files; each result becomes a dataframe named afte...",
+      "body": "**Requirement NB-04** (General: notebook & execution)\n\nRun SQL cells on DuckDB against local files; each result becomes a dataframe named after its cell.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-05",
+      "title": "[NB-05] Track dependencies between cells and mark downstream cells stale when an upstream cell...",
+      "body": "**Requirement NB-05** (General: notebook & execution)\n\nTrack dependencies between cells and mark downstream cells stale when an upstream cell changes.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-06",
+      "title": "[NB-06] Cache outputs outside the source file, keyed by cell id plus a hash of code and inputs...",
+      "body": "**Requirement NB-06** (General: notebook & execution)\n\nCache outputs outside the source file, keyed by cell id plus a hash of code and inputs (Arrow, Parquet, PNG).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-07",
+      "title": "[NB-07] Record per cell: author (user or agent and model), time, duration, status.",
+      "body": "**Requirement NB-07** (General: notebook & execution)\n\nRecord per cell: author (user or agent and model), time, duration, status.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-08",
+      "title": "[NB-08] Interrupt, restart, run all, run above and run below.",
+      "body": "**Requirement NB-08** (General: notebook & execution)\n\nInterrupt, restart, run all, run above and run below.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-09",
+      "title": "[NB-09] Markdown cells with LaTeX math.",
+      "body": "**Requirement NB-09** (General: notebook & execution)\n\nMarkdown cells with LaTeX math.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-09`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-10",
+      "title": "[NB-10] Optional reactive mode that re-runs stale downstream cells automatically.",
+      "body": "**Requirement NB-10** (General: notebook & execution)\n\nOptional reactive mode that re-runs stale downstream cells automatically.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-10`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/notebook",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-11",
+      "title": "[NB-11] Run a notebook headless from the CLI (ekara run) for CI and scheduling.",
+      "body": "**Requirement NB-11** (General: notebook & execution)\n\nRun a notebook headless from the CLI (ekara run) for CI and scheduling.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M1 · Core engine (headless) |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-11`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/notebook",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "NB-12",
+      "title": "[NB-12] Remote kernels over SSH, Kubernetes or a Ray cluster.",
+      "body": "**Requirement NB-12** (General: notebook & execution)\n\nRemote kernels over SSH, Kubernetes or a Ray cluster.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/01-notebook-and-execution.md](../design/01-notebook-and-execution.md). Look for `NB-12`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/notebook",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "notebook",
+      "design": "01-notebook-and-execution.md"
+    },
+    {
+      "id": "TR-01",
+      "title": "[TR-01] The agent states computed figures only with a citation to a cell or run; an uncited fig...",
+      "body": "**Requirement TR-01** (General: verifiability & trust)\n\nThe agent states computed figures only with a citation to a cell or run; an uncited figure is marked as an estimate.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-02",
+      "title": "[TR-02] Clicking a citation opens the cell's code, inputs and raw output.",
+      "body": "**Requirement TR-02** (General: verifiability & trust)\n\nClicking a citation opens the cell's code, inputs and raw output.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-03",
+      "title": "[TR-03] A run log lists everything the agent executed, including failed and discarded attempts.",
+      "body": "**Requirement TR-03** (General: verifiability & trust)\n\nA run log lists everything the agent executed, including failed and discarded attempts.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-04",
+      "title": "[TR-04] Agent-written cells arrive as proposals the user accepts, edits or rejects.",
+      "body": "**Requirement TR-04** (General: verifiability & trust)\n\nAgent-written cells arrive as proposals the user accepts, edits or rejects.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-05",
+      "title": "[TR-05] A context inspector shows exactly what was sent to the model each turn, with token counts.",
+      "body": "**Requirement TR-05** (General: verifiability & trust)\n\nA context inspector shows exactly what was sent to the model each turn, with token counts.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-06",
+      "title": "[TR-06] Transformation diff after each step: rows and columns before and after, reasons for dro...",
+      "body": "**Requirement TR-06** (General: verifiability & trust)\n\nTransformation diff after each step: rows and columns before and after, reasons for dropped rows, new nulls.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M3 · Data viewing |\n\n**Design:** [docs/design/03-data-viewing.md](../design/03-data-viewing.md). Look for `TR-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M3 acceptance test still passes\n",
+      "labels": [
+        "area/data-viewing",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M3",
+      "state": "open",
+      "area": "data-viewing",
+      "design": "03-data-viewing.md"
+    },
+    {
+      "id": "TR-07",
+      "title": "[TR-07] Verifier pass: a second model recomputes key figures independently and flags disagreeme...",
+      "body": "**Requirement TR-07** (General: verifiability & trust)\n\nVerifier pass: a second model recomputes key figures independently and flags disagreements.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-08",
+      "title": "[TR-08] Session snapshot of code, lockfile, data hashes and seeds that reproduces any result.",
+      "body": "**Requirement TR-08** (General: verifiability & trust)\n\nSession snapshot of code, lockfile, data hashes and seeds that reproduces any result.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-09",
+      "title": "[TR-09] Check cells (assertions) re-run automatically, and a failing check blocks the agent fro...",
+      "body": "**Requirement TR-09** (General: verifiability & trust)\n\nCheck cells (assertions) re-run automatically, and a failing check blocks the agent from reporting done.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-09`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-10",
+      "title": "[TR-10] Cross-model review: before code an agent wrote is accepted, a reviewer from a different...",
+      "body": "**Requirement TR-10** (General: verifiability & trust)\n\nCross-model review: before code an agent wrote is accepted, a reviewer from a different model family audits it. Findings appear next to the proposal (TR-04) and flag silent changes: added rules or filters, changed hyperparameters, removed or skipped steps.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-10`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-11",
+      "title": "[TR-11] Reviewer fallback chain, picking the first available: another configured provider (e.g....",
+      "body": "**Requirement TR-11** (General: verifiability & trust)\n\nReviewer fallback chain, picking the first available: another configured provider (e.g. Gemini 4 Neon, GPT, DeepSeek); a different-family model through OpenRouter credits; a local open-weights model through Ollama; and if none exists, a same-provider review.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-11`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-12",
+      "title": "[TR-12] Every review shows which model and family reviewed it. A same-family review is visibly...",
+      "body": "**Requirement TR-12** (General: verifiability & trust)\n\nEvery review shows which model and family reviewed it. A same-family review is visibly labelled as not independent.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-12`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-13",
+      "title": "[TR-13] The local reviewer adapts to the machine. Ekara detects RAM, GPU memory and CPU, recomm...",
+      "body": "**Requirement TR-13** (General: verifiability & trust)\n\nThe local reviewer adapts to the machine. Ekara detects RAM, GPU memory and CPU, recommends the largest open-weights model that fits, and shows its download size before an opt-in install. Reviews run at low priority, never block the notebook, can be paused, and can be limited to cells the user chooses.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-13`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-14",
+      "title": "[TR-14] Spec-to-code consistency: when a cell claims to implement a method from an attached pap...",
+      "body": "**Requirement TR-14** (General: verifiability & trust)\n\nSpec-to-code consistency: when a cell claims to implement a method from an attached paper, a doc or the agent's own research notes, Ekara checks the code against the cited span and lists the mismatches (e.g. 'notes say multi-resolution training; code trains at one resolution').\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-14`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "TR-15",
+      "title": "[TR-15] Model-free checks keep working with no reviewer available: config diff against the prev...",
+      "body": "**Requirement TR-15** (General: verifiability & trust)\n\nModel-free checks keep working with no reviewer available: config diff against the previous run, seed and environment capture, and the check cells from TR-09.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/05-trust-and-review.md](../design/05-trust-and-review.md). Look for `TR-15`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/trust",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "trust",
+      "design": "05-trust-and-review.md"
+    },
+    {
+      "id": "FS-01",
+      "title": "[FS-01] File activity log: every file the agent creates, modifies, moves or deletes is recorded...",
+      "body": "**Requirement FS-01** (General: files & scratch)\n\nFile activity log: every file the agent creates, modifies, moves or deletes is recorded with its absolute path, time, size, the chat turn or cell that caused it, and a diff for text files.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-02",
+      "title": "[FS-02] Files panel grouped by turn and cell. Actions on each file: open in Ekara or the OS def...",
+      "body": "**Requirement FS-02** (General: files & scratch)\n\nFiles panel grouped by turn and cell. Actions on each file: open in Ekara or the OS default app, reveal in Finder or the file manager, copy path, move or rename, delete.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-03",
+      "title": "[FS-03] Cell runs are watched too: files created, changed or deleted in the project folder whil...",
+      "body": "**Requirement FS-03** (General: files & scratch)\n\nCell runs are watched too: files created, changed or deleted in the project folder while a cell runs (checkpoints, plots, exports) are attributed to that cell and recorded in its run log entry.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-04",
+      "title": "[FS-04] Write boundary: the agent writes only inside the project folder. Its temporary files go...",
+      "body": "**Requirement FS-04** (General: files & scratch)\n\nWrite boundary: the agent writes only inside the project folder. Its temporary files go to .ekara/scratch/<session>/. A write anywhere else is asked first, showing the full absolute path.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-05",
+      "title": "[FS-05] The agent never deletes permanently: deletions go to the OS trash or .ekara/trash and c...",
+      "body": "**Requirement FS-05** (General: files & scratch)\n\nThe agent never deletes permanently: deletions go to the OS trash or .ekara/trash and can be restored from the files panel.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-06",
+      "title": "[FS-06] Scratch cleanup at the end of a session: a list of scratch files with keep, move into t...",
+      "body": "**Requirement FS-06** (General: files & scratch)\n\nScratch cleanup at the end of a session: a list of scratch files with keep, move into the project, or delete for each. Never silent.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/should",
+        "phase/mvp"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-07",
+      "title": "[FS-07] External agents driven through ACP (AG-06): their file writes go through Ekara where th...",
+      "body": "**Requirement FS-07** (General: files & scratch)\n\nExternal agents driven through ACP (AG-06): their file writes go through Ekara where the protocol allows; otherwise the folder watch catches them and attributes them to that agent.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/files",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "FS-08",
+      "title": "[FS-08] Optional extra watched folders (e.g. /tmp, ~/Downloads) for writes by executed code, cl...",
+      "body": "**Requirement FS-08** (General: files & scratch)\n\nOptional extra watched folders (e.g. /tmp, ~/Downloads) for writes by executed code, clearly labelled best-effort.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/07-files-and-scratch.md](../design/07-files-and-scratch.md). Look for `FS-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/files",
+        "priority/could",
+        "phase/v2"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "files",
+      "design": "07-files-and-scratch.md"
+    },
+    {
+      "id": "CC-01",
+      "title": "[CC-01] Run Claude Code as an agent inside Ekara, using the user's own Claude Code install and...",
+      "body": "**Requirement CC-01** (General: Claude Code)\n\nRun Claude Code as an agent inside Ekara, using the user's own Claude Code install and sign-in. Ekara drives it through the Claude Agent SDK pointed at the user's installed claude executable, signed in with 'claude auth login' (the pattern T3 Code uses), in the project folder, and its replies appear in the chat panel.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-02",
+      "title": "[CC-02] Every Claude Code tool call (file write, edit, notebook edit, shell command) appears in...",
+      "body": "**Requirement CC-02** (General: Claude Code)\n\nEvery Claude Code tool call (file write, edit, notebook edit, shell command) appears in the run log, and every file it touches appears in the files panel (FS-01, FS-02) with its full path, captured from Claude Code's tool events.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-03",
+      "title": "[CC-03] Files written by shell commands Claude Code runs are caught by the folder watch (FS-03)...",
+      "body": "**Requirement CC-03** (General: Claude Code)\n\nFiles written by shell commands Claude Code runs are caught by the folder watch (FS-03) and credited to that command.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-04",
+      "title": "[CC-04] Claude Code's temp files land in .ekara/scratch/<session>/: Ekara launches it with TMPD...",
+      "body": "**Requirement CC-04** (General: Claude Code)\n\nClaude Code's temp files land in .ekara/scratch/<session>/: Ekara launches it with TMPDIR (TEMP and TMP on Windows) pointing there, and adds a project instruction asking it to use that folder.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-05",
+      "title": "[CC-05] Write boundary for Claude Code: a write outside the project pauses for Ekara's approval...",
+      "body": "**Requirement CC-05** (General: Claude Code)\n\nWrite boundary for Claude Code: a write outside the project pauses for Ekara's approval (FS-04) through the Agent SDK's canUseTool permission callback, showing the full path.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-06",
+      "title": "[CC-06] Code Claude Code writes goes through cross-model review (TR-10) with a reviewer from a...",
+      "body": "**Requirement CC-06** (General: Claude Code)\n\nCode Claude Code writes goes through cross-model review (TR-10) with a reviewer from a different model family, like any agent's code.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-07",
+      "title": "[CC-07] Claude Code can run cells and read outputs through an Ekara MCP server (run cell, cell...",
+      "body": "**Requirement CC-07** (General: Claude Code)\n\nClaude Code can run cells and read outputs through an Ekara MCP server (run cell, cell states, read output, cite run), so the figures it reports cite Ekara runs (TR-01).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "CC-08",
+      "title": "[CC-08] Claude Code running in a terminal outside Ekara is covered too: 'ekara hooks install' a...",
+      "body": "**Requirement CC-08** (General: Claude Code)\n\nClaude Code running in a terminal outside Ekara is covered too: 'ekara hooks install' adds project hooks to .claude/settings.json that report its file writes to Ekara's activity log.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/08-claude-code.md](../design/08-claude-code.md). Look for `CC-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/claude-code",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "claude-code",
+      "design": "08-claude-code.md"
+    },
+    {
+      "id": "UC-01",
+      "title": "[UC-01] Token usage for every message, agent turn, review and cell: input, cached input (read a...",
+      "body": "**Requirement UC-01** (General: usage & cost)\n\nToken usage for every message, agent turn, review and cell: input, cached input (read and write), output and thinking tokens, per model.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-02",
+      "title": "[UC-02] Cost in dollars next to each turn: the provider-reported cost when there is one, otherw...",
+      "body": "**Requirement UC-02** (General: usage & cost)\n\nCost in dollars next to each turn: the provider-reported cost when there is one, otherwise computed from a bundled price table you can edit. Each figure is labelled 'reported' or 'estimated'.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-03",
+      "title": "[UC-03] Usage is stored locally in .ekara, never sent anywhere (NF-03), and exportable as CSV.",
+      "body": "**Requirement UC-03** (General: usage & cost)\n\nUsage is stored locally in .ekara, never sent anywhere (NF-03), and exportable as CSV.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-04",
+      "title": "[UC-04] Subscription sign-ins (Claude Code, Codex): show plan limits instead of dollars, such a...",
+      "body": "**Requirement UC-04** (General: usage & cost)\n\nSubscription sign-ins (Claude Code, Codex): show plan limits instead of dollars, such as the 5-hour session and weekly windows, and how much of each a turn used. Where a provider exposes no limits, show tokens and say so.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-05",
+      "title": "[UC-05] Usage dashboard: totals by day, project, notebook, model, provider and feature (chat, c...",
+      "body": "**Requirement UC-05** (General: usage & cost)\n\nUsage dashboard: totals by day, project, notebook, model, provider and feature (chat, cross-model review, local reviewer). The local reviewer shows tokens and time at $0.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-06",
+      "title": "[UC-06] Context meter: how full the current model's context window is, so you see when a long s...",
+      "body": "**Requirement UC-06** (General: usage & cost)\n\nContext meter: how full the current model's context window is, so you see when a long session is getting expensive or about to be compacted.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-07",
+      "title": "[UC-07] Warning before an expensive action (a large attachment, a long agent run, a review of a...",
+      "body": "**Requirement UC-07** (General: usage & cost)\n\nWarning before an expensive action (a large attachment, a long agent run, a review of a whole branch) with its estimated tokens and cost, plus the budget caps of AG-08.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/usage",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "UC-08",
+      "title": "[UC-08] Opt-in: include usage from Claude Code sessions run outside Ekara by reading their loca...",
+      "body": "**Requirement UC-08** (General: usage & cost)\n\nOpt-in: include usage from Claude Code sessions run outside Ekara by reading their local transcripts.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/09-usage-and-cost.md](../design/09-usage-and-cost.md). Look for `UC-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/usage",
+        "priority/could",
+        "phase/v2"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "usage",
+      "design": "09-usage-and-cost.md"
+    },
+    {
+      "id": "CX-01",
+      "title": "[CX-01] @-mention cells, outputs, files, papers and runs into the chat.",
+      "body": "**Requirement CX-01** (General: context & conversation)\n\n@-mention cells, outputs, files, papers and runs into the chat.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `CX-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "CX-02",
+      "title": "[CX-02] Summarize large outputs for context (schema, profile, sample rows); the user can expand...",
+      "body": "**Requirement CX-02** (General: context & conversation)\n\nSummarize large outputs for context (schema, profile, sample rows); the user can expand them.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `CX-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "CX-03",
+      "title": "[CX-03] Show token count and cost estimate before sending.",
+      "body": "**Requirement CX-03** (General: context & conversation)\n\nShow token count and cost estimate before sending.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `CX-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "CX-04",
+      "title": "[CX-04] Project memory for metric definitions, table notes and data quirks, kept as an editable...",
+      "body": "**Requirement CX-04** (General: context & conversation)\n\nProject memory for metric definitions, table notes and data quirks, kept as an editable file in the project.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `CX-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "CX-05",
+      "title": "[CX-05] Several chat threads per notebook.",
+      "body": "**Requirement CX-05** (General: context & conversation)\n\nSeveral chat threads per notebook.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `CX-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "DV-01",
+      "title": "[DV-01] Virtualized grid for dataframes up to 10M rows with sort, filter, search and column res...",
+      "body": "**Requirement DV-01** (General: data viewing)\n\nVirtualized grid for dataframes up to 10M rows with sort, filter, search and column resize.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M3 · Data viewing |\n\n**Design:** [docs/design/03-data-viewing.md](../design/03-data-viewing.md). Look for `DV-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M3 acceptance test still passes\n",
+      "labels": [
+        "area/data-viewing",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M3",
+      "state": "open",
+      "area": "data-viewing",
+      "design": "03-data-viewing.md"
+    },
+    {
+      "id": "DV-02",
+      "title": "[DV-02] Automatic column profile: type, nulls, unique values, range and histogram.",
+      "body": "**Requirement DV-02** (General: data viewing)\n\nAutomatic column profile: type, nulls, unique values, range and histogram.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M3 · Data viewing |\n\n**Design:** [docs/design/03-data-viewing.md](../design/03-data-viewing.md). Look for `DV-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M3 acceptance test still passes\n",
+      "labels": [
+        "area/data-viewing",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M3",
+      "state": "open",
+      "area": "data-viewing",
+      "design": "03-data-viewing.md"
+    },
+    {
+      "id": "DV-03",
+      "title": "[DV-03] Charts stored as Vega-Lite specs, each with show-data and show-code.",
+      "body": "**Requirement DV-03** (General: data viewing)\n\nCharts stored as Vega-Lite specs, each with show-data and show-code.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M3 · Data viewing |\n\n**Design:** [docs/design/03-data-viewing.md](../design/03-data-viewing.md). Look for `DV-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M3 acceptance test still passes\n",
+      "labels": [
+        "area/data-viewing",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M3",
+      "state": "open",
+      "area": "data-viewing",
+      "design": "03-data-viewing.md"
+    },
+    {
+      "id": "DV-04",
+      "title": "[DV-04] Show the rows behind any statistic.",
+      "body": "**Requirement DV-04** (General: data viewing)\n\nShow the rows behind any statistic.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/03-data-viewing.md](../design/03-data-viewing.md). Look for `DV-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/data-viewing",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "data-viewing",
+      "design": "03-data-viewing.md"
+    },
+    {
+      "id": "DV-05",
+      "title": "[DV-05] Compare two dataframes: schema diff and value diff.",
+      "body": "**Requirement DV-05** (General: data viewing)\n\nCompare two dataframes: schema diff and value diff.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/03-data-viewing.md](../design/03-data-viewing.md). Look for `DV-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/data-viewing",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "data-viewing",
+      "design": "03-data-viewing.md"
+    },
+    {
+      "id": "DOC-01",
+      "title": "[DOC-01] Attach PDF, Markdown, HTML and DOCX files, parsed with layout coordinates (Docling, GRO...",
+      "body": "**Requirement DOC-01** (General: documents & papers)\n\nAttach PDF, Markdown, HTML and DOCX files, parsed with layout coordinates (Docling, GROBID).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M5 · Documents |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M5 acceptance test still passes\n",
+      "labels": [
+        "area/documents",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M5",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "DOC-02",
+      "title": "[DOC-02] Answers about a document cite page and span; clicking a citation highlights the passage.",
+      "body": "**Requirement DOC-02** (General: documents & papers)\n\nAnswers about a document cite page and span; clicking a citation highlights the passage.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M5 · Documents |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M5 acceptance test still passes\n",
+      "labels": [
+        "area/documents",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M5",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "DOC-03",
+      "title": "[DOC-03] Fetch papers by arXiv id or DOI and extract metadata, references, figures, tables and e...",
+      "body": "**Requirement DOC-03** (General: documents & papers)\n\nFetch papers by arXiv id or DOI and extract metadata, references, figures, tables and equations.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/documents",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "DOC-04",
+      "title": "[DOC-04] Project library with topic collections and a local vector index.",
+      "body": "**Requirement DOC-04** (General: documents & papers)\n\nProject library with topic collections and a local vector index.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/documents",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "DOC-05",
+      "title": "[DOC-05] Paper library across ML fields, with Zotero import and BibTeX export.",
+      "body": "**Requirement DOC-05** (General: documents & papers)\n\nPaper library across ML fields, with Zotero import and BibTeX export.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/documents",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "DOC-06",
+      "title": "[DOC-06] Search arXiv, Semantic Scholar and OpenReview from the chat.",
+      "body": "**Requirement DOC-06** (General: documents & papers)\n\nSearch arXiv, Semantic Scholar and OpenReview from the chat.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/documents",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "DOC-07",
+      "title": "[DOC-07] Comparison tables across papers in which every cell is cited.",
+      "body": "**Requirement DOC-07** (General: documents & papers)\n\nComparison tables across papers in which every cell is cited.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/06-documents-and-papers.md](../design/06-documents-and-papers.md). Look for `DOC-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/documents",
+        "priority/could",
+        "phase/v2"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "documents",
+      "design": "06-documents-and-papers.md"
+    },
+    {
+      "id": "AG-01",
+      "title": "[AG-01] Provider-agnostic model layer: Anthropic, OpenAI, Google (including Gemini 4 Neon, gemi...",
+      "body": "**Requirement AG-01** (General: agents & models)\n\nProvider-agnostic model layer: Anthropic, OpenAI, Google (including Gemini 4 Neon, gemini-4-neon), DeepSeek, and local models through Ollama or vLLM.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-02",
+      "title": "[AG-02] Bring-your-own keys stored in the OS keychain, never in project files.",
+      "body": "**Requirement AG-02** (General: agents & models)\n\nBring-your-own keys stored in the OS keychain, never in project files.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-03",
+      "title": "[AG-03] Pay with OpenRouter credits as one balance across providers.",
+      "body": "**Requirement AG-03** (General: agents & models)\n\nPay with OpenRouter credits as one balance across providers.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-04",
+      "title": "[AG-04] Local-only mode in which no data leaves the machine.",
+      "body": "**Requirement AG-04** (General: agents & models)\n\nLocal-only mode in which no data leaves the machine.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-05",
+      "title": "[AG-05] Read-only access to external systems by default; any write needs approval.",
+      "body": "**Requirement AG-05** (General: agents & models)\n\nRead-only access to external systems by default; any write needs approval.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-06",
+      "title": "[AG-06] Drive external coding agents (Claude Code, Codex CLI, Gemini CLI) through the Agent Cli...",
+      "body": "**Requirement AG-06** (General: agents & models)\n\nDrive external coding agents (Claude Code, Codex CLI, Gemini CLI) through the Agent Client Protocol, inside the same notebook.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-07",
+      "title": "[AG-07] Configurable model routing per task (summarize, analyze, write code).",
+      "body": "**Requirement AG-07** (General: agents & models)\n\nConfigurable model routing per task (summarize, analyze, write code).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "AG-08",
+      "title": "[AG-08] Spend shown per message and per session, with an optional budget cap.",
+      "body": "**Requirement AG-08** (General: agents & models)\n\nSpend shown per message and per session, with an optional budget cap.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/04-agent-and-models.md](../design/04-agent-and-models.md). Look for `AG-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/agent",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "agent",
+      "design": "04-agent-and-models.md"
+    },
+    {
+      "id": "INT-01",
+      "title": "[INT-01] MCP client: any MCP server's tools become available to the agent.",
+      "body": "**Requirement INT-01** (General: integrations & plugins)\n\nMCP client: any MCP server's tools become available to the agent.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/10-plugins-and-integrations.md](../design/10-plugins-and-integrations.md). Look for `INT-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/plugins",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "plugins",
+      "design": "10-plugins-and-integrations.md"
+    },
+    {
+      "id": "INT-02",
+      "title": "[INT-02] Plugin API for cell types, output renderers and agent tools.",
+      "body": "**Requirement INT-02** (General: integrations & plugins)\n\nPlugin API for cell types, output renderers and agent tools.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/10-plugins-and-integrations.md](../design/10-plugins-and-integrations.md). Look for `INT-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/plugins",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "plugins",
+      "design": "10-plugins-and-integrations.md"
+    },
+    {
+      "id": "INT-03",
+      "title": "[INT-03] Per-project integration secrets stored in the keychain.",
+      "body": "**Requirement INT-03** (General: integrations & plugins)\n\nPer-project integration secrets stored in the keychain.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/10-plugins-and-integrations.md](../design/10-plugins-and-integrations.md). Look for `INT-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/plugins",
+        "priority/must",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "plugins",
+      "design": "10-plugins-and-integrations.md"
+    },
+    {
+      "id": "INT-04",
+      "title": "[INT-04] Persona packs that bundle plugins, cell types and skills.",
+      "body": "**Requirement INT-04** (General: integrations & plugins)\n\nPersona packs that bundle plugins, cell types and skills.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M6 · Plugin platform, Claude Code & cross-model review |\n\n**Design:** [docs/design/10-plugins-and-integrations.md](../design/10-plugins-and-integrations.md). Look for `INT-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M6 acceptance test still passes\n",
+      "labels": [
+        "area/plugins",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M6",
+      "state": "open",
+      "area": "plugins",
+      "design": "10-plugins-and-integrations.md"
+    },
+    {
+      "id": "UI-01",
+      "title": "[UI-01] Exactly two themes, light and dark. The default follows the OS, and a toggle overrides it.",
+      "body": "**Requirement UI-01** (General: interface & theme)\n\nExactly two themes, light and dark. The default follows the OS, and a toggle overrides it.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "UI-02",
+      "title": "[UI-02] No user-defined themes, theme marketplace or per-user colour settings. All colours come...",
+      "body": "**Requirement UI-02** (General: interface & theme)\n\nNo user-defined themes, theme marketplace or per-user colour settings. All colours come from one design-token file.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "UI-03",
+      "title": "[UI-03] Every surface works in both themes: grid, charts, editor, PDF viewer and plugin rendere...",
+      "body": "**Requirement UI-03** (General: interface & theme)\n\nEvery surface works in both themes: grid, charts, editor, PDF viewer and plugin renderers. Plugins read theme tokens and never hardcode colours.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "UI-04",
+      "title": "[UI-04] Chart palette validated in both themes and safe for colour-blind users.",
+      "body": "**Requirement UI-04** (General: interface & theme)\n\nChart palette validated in both themes and safe for colour-blind users.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M3 · Data viewing |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M3 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M3",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "UI-05",
+      "title": "[UI-05] WCAG 2.2 AA contrast in both themes.",
+      "body": "**Requirement UI-05** (General: interface & theme)\n\nWCAG 2.2 AA contrast in both themes.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "UI-06",
+      "title": "[UI-06] Layout of notebook, chat panel and run-log/context panel, each resizable and collapsible.",
+      "body": "**Requirement UI-06** (General: interface & theme)\n\nLayout of notebook, chat panel and run-log/context panel, each resizable and collapsible.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M2 · Desktop shell |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M2 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M2",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "UI-07",
+      "title": "[UI-07] Command palette and cell shortcuts compatible with Jupyter and VS Code.",
+      "body": "**Requirement UI-07** (General: interface & theme)\n\nCommand palette and cell shortcuts compatible with Jupyter and VS Code.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/02-desktop-app-and-ui.md](../design/02-desktop-app-and-ui.md). Look for `UI-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/ui",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "ui",
+      "design": "02-desktop-app-and-ui.md"
+    },
+    {
+      "id": "NF-01",
+      "title": "[NF-01] Apache-2.0 license; a CI license check rejects GPL and AGPL dependencies.",
+      "body": "**Requirement NF-01** (General: open source & non-functional)\n\nApache-2.0 license; a CI license check rejects GPL and AGPL dependencies.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/open-source",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "NF-02",
+      "title": "[NF-02] Works fully offline with a local model; no account required.",
+      "body": "**Requirement NF-02** (General: open source & non-functional)\n\nWorks fully offline with a local model; no account required.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/open-source",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "NF-03",
+      "title": "[NF-03] Telemetry off by default, opt-in only, and documented.",
+      "body": "**Requirement NF-03** (General: open source & non-functional)\n\nTelemetry off by default, opt-in only, and documented.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M4 · Agent & trust |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M4 acceptance test still passes\n",
+      "labels": [
+        "area/open-source",
+        "priority/must",
+        "phase/mvp",
+        "mvp-blocker"
+      ],
+      "milestone": "M4",
+      "state": "open",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "NF-04",
+      "title": "[NF-04] Python core (ekara-core) installable with pip and usable without the desktop app.",
+      "body": "**Requirement NF-04** (General: open source & non-functional)\n\nPython core (ekara-core) installable with pip and usable without the desktop app.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/open-source",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "NF-05",
+      "title": "[NF-05] Notebook file format documented and versioned; changes go through an RFC.",
+      "body": "**Requirement NF-05** (General: open source & non-functional)\n\nNotebook file format documented and versioned; changes go through an RFC.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | MVP | M1 · Core engine (headless) |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M1 acceptance test still passes\n\nImplemented in M1 on branch `m1-core-engine`.\n",
+      "labels": [
+        "area/open-source",
+        "priority/must",
+        "phase/mvp"
+      ],
+      "milestone": "M1",
+      "state": "closed",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "NF-06",
+      "title": "[NF-06] A 10M-row Parquet file opens in the grid in under 2 s; a cell output renders in under 2...",
+      "body": "**Requirement NF-06** (General: open source & non-functional)\n\nA 10M-row Parquet file opens in the grid in under 2 s; a cell output renders in under 200 ms.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/open-source",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "NF-07",
+      "title": "[NF-07] Detect and mask PII before data is sent to a remote model.",
+      "body": "**Requirement NF-07** (General: open source & non-functional)\n\nDetect and mask PII before data is sent to a remote model.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M10 · v1 general |\n\n**Design:** [docs/design/14-open-source-and-quality.md](../design/14-open-source-and-quality.md). Look for `NF-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M10 acceptance test still passes\n",
+      "labels": [
+        "area/open-source",
+        "priority/should",
+        "phase/v1"
+      ],
+      "milestone": "M10",
+      "state": "open",
+      "area": "open-source",
+      "design": "14-open-source-and-quality.md"
+    },
+    {
+      "id": "DA-01",
+      "title": "[DA-01] Warehouse SQL cells (Postgres, Snowflake, BigQuery, Databricks) with estimated cost or...",
+      "body": "**Requirement DA-01** (Data analyst)\n\nWarehouse SQL cells (Postgres, Snowflake, BigQuery, Databricks) with estimated cost or bytes scanned before running.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/must",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-02",
+      "title": "[DA-02] Warn about join explosions and unexpected row-count changes.",
+      "body": "**Requirement DA-02** (Data analyst)\n\nWarn about join explosions and unexpected row-count changes.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/must",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-03",
+      "title": "[DA-03] Statistical guardrails: confidence intervals by default, small-sample warnings, multipl...",
+      "body": "**Requirement DA-03** (Data analyst)\n\nStatistical guardrails: confidence intervals by default, small-sample warnings, multiple-comparison prompts.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/must",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-04",
+      "title": "[DA-04] The agent uses metric definitions from the semantic layer and states which definition i...",
+      "body": "**Requirement DA-04** (Data analyst)\n\nThe agent uses metric definitions from the semantic layer and states which definition it used.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/must",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-05",
+      "title": "[DA-05] Templates for cohort, funnel and retention analysis.",
+      "body": "**Requirement DA-05** (Data analyst)\n\nTemplates for cohort, funnel and retention analysis.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/should",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-06",
+      "title": "[DA-06] A/B test analysis with power calculation and sample-ratio-mismatch check.",
+      "body": "**Requirement DA-06** (Data analyst)\n\nA/B test analysis with power calculation and sample-ratio-mismatch check.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/should",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-07",
+      "title": "[DA-07] Read-only shareable report view (HTML export) that keeps citations.",
+      "body": "**Requirement DA-07** (Data analyst)\n\nRead-only shareable report view (HTML export) that keeps citations.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/should",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-08",
+      "title": "[DA-08] Export charts and tables to PNG/SVG, CSV, Google Sheets and slides.",
+      "body": "**Requirement DA-08** (Data analyst)\n\nExport charts and tables to PNG/SVG, CSV, Google Sheets and slides.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M7 · Data analyst pack |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M7 acceptance test still passes\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/should",
+        "phase/v1",
+        "persona/analyst"
+      ],
+      "milestone": "M7",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-09",
+      "title": "[DA-09] Scheduled reruns that produce a refreshed report.",
+      "body": "**Requirement DA-09** (Data analyst)\n\nScheduled reruns that produce a refreshed report.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-09`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/could",
+        "phase/v2",
+        "persona/analyst"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "DA-10",
+      "title": "[DA-10] Read dbt models and docs as context.",
+      "body": "**Requirement DA-10** (Data analyst)\n\nRead dbt models and docs as context.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/11-pack-data-analyst.md](../design/11-pack-data-analyst.md). Look for `DA-10`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-analyst",
+        "priority/could",
+        "phase/v2",
+        "persona/analyst"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-analyst",
+      "design": "11-pack-data-analyst.md"
+    },
+    {
+      "id": "ML-01",
+      "title": "[ML-01] MLflow and Weights & Biases plugins: log, browse and pin runs as cells.",
+      "body": "**Requirement ML-01** (ML engineer)\n\nMLflow and Weights & Biases plugins: log, browse and pin runs as cells.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/must",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-02",
+      "title": "[ML-02] Run comparison: config diff and overlaid metric curves.",
+      "body": "**Requirement ML-02** (ML engineer)\n\nRun comparison: config diff and overlaid metric curves.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/must",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-03",
+      "title": "[ML-03] Leakage checks: target leakage, train/test overlap, time-split violations.",
+      "body": "**Requirement ML-03** (ML engineer)\n\nLeakage checks: target leakage, train/test overlap, time-split violations.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/must",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-04",
+      "title": "[ML-04] Seeds and environment captured with every training cell.",
+      "body": "**Requirement ML-04** (ML engineer)\n\nSeeds and environment captured with every training cell.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/must",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-05",
+      "title": "[ML-05] Refactor notebook code into package modules with tests.",
+      "body": "**Requirement ML-05** (ML engineer)\n\nRefactor notebook code into package modules with tests.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/must",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-06",
+      "title": "[ML-06] Eval gates compare a candidate with the champion model before promotion.",
+      "body": "**Requirement ML-06** (ML engineer)\n\nEval gates compare a candidate with the champion model before promotion.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/must",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-07",
+      "title": "[ML-07] Paper-to-code: implement a method from an equation, with a link back to the source span.",
+      "body": "**Requirement ML-07** (ML engineer)\n\nPaper-to-code: implement a method from an equation, with a link back to the source span.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-08",
+      "title": "[ML-08] The agent builds a baseline model before any complex model.",
+      "body": "**Requirement ML-08** (ML engineer)\n\nThe agent builds a baseline model before any complex model.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-09",
+      "title": "[ML-09] Explainability renderers: SHAP, partial dependence, feature importance.",
+      "body": "**Requirement ML-09** (ML engineer)\n\nExplainability renderers: SHAP, partial dependence, feature importance.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-09`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-10",
+      "title": "[ML-10] Stream logs and metrics from long jobs live into a cell.",
+      "body": "**Requirement ML-10** (ML engineer)\n\nStream logs and metrics from long jobs live into a cell.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-10`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-11",
+      "title": "[ML-11] Training/serving skew check on feature distributions.",
+      "body": "**Requirement ML-11** (ML engineer)\n\nTraining/serving skew check on feature distributions.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-11`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-12",
+      "title": "[ML-12] Launch jobs and sweeps on Ray, SkyPilot or Slurm.",
+      "body": "**Requirement ML-12** (ML engineer)\n\nLaunch jobs and sweeps on Ray, SkyPilot or Slurm.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-12`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v2",
+        "persona/mle"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-13",
+      "title": "[ML-13] Generate Dockerfile and serving config (BentoML, Triton, KServe).",
+      "body": "**Requirement ML-13** (ML engineer)\n\nGenerate Dockerfile and serving config (BentoML, Triton, KServe).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-13`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v2",
+        "persona/mle"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-14",
+      "title": "[ML-14] Generate a model card from notebook metadata.",
+      "body": "**Requirement ML-14** (ML engineer)\n\nGenerate a model card from notebook metadata.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-14`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/could",
+        "phase/v2",
+        "persona/mle"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-15",
+      "title": "[ML-15] Drift monitoring view (Evidently).",
+      "body": "**Requirement ML-15** (ML engineer)\n\nDrift monitoring view (Evidently).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-15`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/could",
+        "phase/v2",
+        "persona/mle"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-16",
+      "title": "[ML-16] Feature store integration (Feast).",
+      "body": "**Requirement ML-16** (ML engineer)\n\nFeature store integration (Feast).\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-16`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/could",
+        "phase/v2",
+        "persona/mle"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "ML-17",
+      "title": "[ML-17] Training sanity checks that need no model: overfit one batch, compare early loss agains...",
+      "body": "**Requirement ML-17** (ML engineer)\n\nTraining sanity checks that need no model: overfit one batch, compare early loss against a known baseline, and flag divergence or a suspiciously slow-learning run within the first steps.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M8 · ML engineer pack |\n\n**Design:** [docs/design/12-pack-ml-engineer.md](../design/12-pack-ml-engineer.md). Look for `ML-17`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M8 acceptance test still passes\n",
+      "labels": [
+        "area/pack-mle",
+        "priority/should",
+        "phase/v1",
+        "persona/mle"
+      ],
+      "milestone": "M8",
+      "state": "open",
+      "area": "pack-mle",
+      "design": "12-pack-ml-engineer.md"
+    },
+    {
+      "id": "CV-01",
+      "title": "[CV-01] Image and video grid cell with box, mask and keypoint overlays.",
+      "body": "**Requirement CV-01** (Computer vision engineer)\n\nImage and video grid cell with box, mask and keypoint overlays.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M9 · Computer vision pack |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-01`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M9 acceptance test still passes\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/must",
+        "phase/v1",
+        "persona/cv"
+      ],
+      "milestone": "M9",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-02",
+      "title": "[CV-02] Click a metric (mAP, per-class recall) to see the images behind it.",
+      "body": "**Requirement CV-02** (Computer vision engineer)\n\nClick a metric (mAP, per-class recall) to see the images behind it.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M9 · Computer vision pack |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-02`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M9 acceptance test still passes\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/must",
+        "phase/v1",
+        "persona/cv"
+      ],
+      "milestone": "M9",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-03",
+      "title": "[CV-03] Confusion galleries and a false-positive/false-negative browser.",
+      "body": "**Requirement CV-03** (Computer vision engineer)\n\nConfusion galleries and a false-positive/false-negative browser.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Must | v1 | M9 · Computer vision pack |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-03`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M9 acceptance test still passes\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/must",
+        "phase/v1",
+        "persona/cv"
+      ],
+      "milestone": "M9",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-04",
+      "title": "[CV-04] CVAT and Label Studio round trip: send samples for relabeling and pull annotations back.",
+      "body": "**Requirement CV-04** (Computer vision engineer)\n\nCVAT and Label Studio round trip: send samples for relabeling and pull annotations back.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M9 · Computer vision pack |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-04`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M9 acceptance test still passes\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/should",
+        "phase/v1",
+        "persona/cv"
+      ],
+      "milestone": "M9",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-05",
+      "title": "[CV-05] Interoperate with FiftyOne datasets.",
+      "body": "**Requirement CV-05** (Computer vision engineer)\n\nInteroperate with FiftyOne datasets.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M9 · Computer vision pack |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-05`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M9 acceptance test still passes\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/should",
+        "phase/v1",
+        "persona/cv"
+      ],
+      "milestone": "M9",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-06",
+      "title": "[CV-06] Label quality checks: duplicates, likely mislabels, class imbalance.",
+      "body": "**Requirement CV-06** (Computer vision engineer)\n\nLabel quality checks: duplicates, likely mislabels, class imbalance.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v1 | M9 · Computer vision pack |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-06`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] M9 acceptance test still passes\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/should",
+        "phase/v1",
+        "persona/cv"
+      ],
+      "milestone": "M9",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-07",
+      "title": "[CV-07] Dataset versioning with DVC.",
+      "body": "**Requirement CV-07** (Computer vision engineer)\n\nDataset versioning with DVC.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Should | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-07`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/should",
+        "phase/v2",
+        "persona/cv"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-08",
+      "title": "[CV-08] Export to ONNX or TensorRT with an accuracy parity check.",
+      "body": "**Requirement CV-08** (Computer vision engineer)\n\nExport to ONNX or TensorRT with an accuracy parity check.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-08`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/could",
+        "phase/v2",
+        "persona/cv"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    },
+    {
+      "id": "CV-09",
+      "title": "[CV-09] Scrub video frame by frame with per-frame predictions.",
+      "body": "**Requirement CV-09** (Computer vision engineer)\n\nScrub video frame by frame with per-frame predictions.\n\n| Priority | Phase | Milestone |\n|---|---|---|\n| Could | v2 | Backlog · v2 backlog |\n\n**Design:** [docs/design/13-pack-computer-vision.md](../design/13-pack-computer-vision.md). Look for `CV-09`.\n\n**Done when**\n- [ ] Behaviour above implemented in `ekara-core` (and the app, if it has UI), behind tests that pin it\n- [ ] Design doc updated if the implementation diverged from it\n- [ ] Reviewed against the spec\n",
+      "labels": [
+        "area/pack-cv",
+        "priority/could",
+        "phase/v2",
+        "persona/cv"
+      ],
+      "milestone": "Backlog",
+      "state": "open",
+      "area": "pack-cv",
+      "design": "13-pack-computer-vision.md"
+    }
+  ]
+}

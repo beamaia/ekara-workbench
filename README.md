@@ -32,3 +32,10 @@ The notebook format (cell headers, ids, Markdown and SQL cells) is specified in 
 
 Run the tests from the repo root with `uv run --project core pytest`.
 Lint with `uv run --project core ruff check`, and check dependency licenses with `uv run --project core python scripts/check_licenses.py`.
+
+## Project docs
+
+- Requirements: `docs/spec/ekara-requirements.html`
+- Roadmap: `docs/superpowers/plans/2026-11-30-ekara-roadmap.md`
+- Designs, one per feature area: `docs/design/` (start at `00-architecture.md`)
+- Issues, one per requirement: `docs/issues/README.md`. Regenerate with `python3 scripts/issues/generate.py`; import to GitHub with `python3 scripts/issues/import_github.py --repo OWNER/NAME --apply`.

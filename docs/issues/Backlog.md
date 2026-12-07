@@ -1,0 +1,15 @@
+# v2 backlog
+
+- [ ] **FS-08** Optional extra watched folders (e.g. /tmp, ~/Downloads) for writes by executed code, cl...  `area/files` `priority/could` `phase/v2` · [design](../design/07-files-and-scratch.md)
+- [ ] **UC-08** Opt-in: include usage from Claude Code sessions run outside Ekara by reading their loca...  `area/usage` `priority/could` `phase/v2` · [design](../design/09-usage-and-cost.md)
+- [ ] **DOC-07** Comparison tables across papers in which every cell is cited.  `area/documents` `priority/could` `phase/v2` · [design](../design/06-documents-and-papers.md)
+- [ ] **DA-09** Scheduled reruns that produce a refreshed report.  `area/pack-analyst` `priority/could` `phase/v2` `persona/analyst` · [design](../design/11-pack-data-analyst.md)
+- [ ] **DA-10** Read dbt models and docs as context.  `area/pack-analyst` `priority/could` `phase/v2` `persona/analyst` · [design](../design/11-pack-data-analyst.md)
+- [ ] **ML-12** Launch jobs and sweeps on Ray, SkyPilot or Slurm.  `area/pack-mle` `priority/should` `phase/v2` `persona/mle` · [design](../design/12-pack-ml-engineer.md)
+- [ ] **ML-13** Generate Dockerfile and serving config (BentoML, Triton, KServe).  `area/pack-mle` `priority/should` `phase/v2` `persona/mle` · [design](../design/12-pack-ml-engineer.md)
+- [ ] **ML-14** Generate a model card from notebook metadata.  `area/pack-mle` `priority/could` `phase/v2` `persona/mle` · [design](../design/12-pack-ml-engineer.md)
+- [ ] **ML-15** Drift monitoring view (Evidently).  `area/pack-mle` `priority/could` `phase/v2` `persona/mle` · [design](../design/12-pack-ml-engineer.md)
+- [ ] **ML-16** Feature store integration (Feast).  `area/pack-mle` `priority/could` `phase/v2` `persona/mle` · [design](../design/12-pack-ml-engineer.md)
+- [ ] **CV-07** Dataset versioning with DVC.  `area/pack-cv` `priority/should` `phase/v2` `persona/cv` · [design](../design/13-pack-computer-vision.md)
+- [ ] **CV-08** Export to ONNX or TensorRT with an accuracy parity check.  `area/pack-cv` `priority/could` `phase/v2` `persona/cv` · [design](../design/13-pack-computer-vision.md)
+- [ ] **CV-09** Scrub video frame by frame with per-frame predictions.  `area/pack-cv` `priority/could` `phase/v2` `persona/cv` · [design](../design/13-pack-computer-vision.md)
