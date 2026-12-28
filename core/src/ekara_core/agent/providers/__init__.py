@@ -84,5 +84,7 @@ def make_provider(
         raise EkaraError("no_key", f"no API key is configured for {provider} (agent.set_key)")
     from ekara_core.agent.providers.openai_compat import OpenAICompatProvider
 
+    vision = cfg.get("vision")
     return OpenAICompatProvider(provider, name, key or "not-needed", url, local=local,
-                                http_client=http_client)
+                                http_client=http_client,
+                                vision=vision if isinstance(vision, bool) else None)

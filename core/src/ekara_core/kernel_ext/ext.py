@@ -532,6 +532,104 @@ def digest_frame(name, max_rows=20):
     display({PROFILE_MIME: {"table": table_json(obj, name, max_rows=max_rows)}, "text/plain": ""}, raw=True)
 
 
+# ---- full-frame slices (data.slice) -----------------------------------------------------
+
+SLICE_MIME = "application/vnd.ekara.slice+json"
+FILTER_OPS = ("contains", "eq", "ne", "gt", "lt", "isnull", "notnull")
+
+
+def flat_frame(df):
+    """The frame as the grid sees it: a non-default index as leading columns, flat
+    string column names (the same layout as `table_json`)."""
+    import pandas as pd
+
+    if not (isinstance(df.index, pd.RangeIndex) and df.index.start == 0 and df.index.step == 1):
+        names = list(df.index.names)
+        index_cols = [_flat(n) if n is not None else ("index" if len(names) == 1 else f"level_{i}")
+                      for i, n in enumerate(names)]
+        out = df.reset_index()
+        out.columns = index_cols + [_flat(c) for c in df.columns]
+        return out, index_cols
+    out = df.copy(deep=False)
+    out.columns = [_flat(c) for c in df.columns]
+    return out, []
+
+
+def _coerce(series, value):
+    import pandas as pd
+
+    if pd.api.types.is_bool_dtype(series):
+        return str(value).lower() in ("true", "1", "yes")
+    if pd.api.types.is_numeric_dtype(series):
+        return float(value)
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return pd.Timestamp(value)
+    return None  # compare as text
+
+
+def slice_frame(frame, offset=0, limit=200, sort=None, filter=None, index_cols=()):
+    """Filter, sort and page an already flat frame (see `flat_frame`)."""
+    import pandas as pd
+
+    mask = pd.Series(True, index=frame.index)
+    for f in filter or []:
+        col, op, value = f["col"], f["op"], f.get("value")
+        if col not in frame.columns:
+            raise KeyError(f"column {col!r} not found")
+        if op not in FILTER_OPS:
+            raise ValueError(f"unknown filter op {op!r}")
+        s = frame[col]
+        if op == "isnull":
+            m = s.isna()
+        elif op == "notnull":
+            m = s.notna()
+        elif op == "contains":
+            m = s.notna() & s.astype(str).str.contains(str(value), case=False, regex=False)
+        else:
+            v = _coerce(s, value)
+            left = s if v is not None else s.astype(str)
+            v = v if v is not None else str(value)
+            m = {"eq": left == v, "ne": left != v, "gt": left > v, "lt": left < v}[op]
+        mask &= m.fillna(False).astype(bool)
+    out = frame[mask]
+    if sort:
+        cols = [c["col"] for c in sort]
+        for c in cols:
+            if c not in out.columns:
+                raise KeyError(f"column {c!r} not found")
+        out = out.sort_values(cols, ascending=[not c.get("desc", False) for c in sort],
+                              na_position="last", kind="mergesort")
+    page = out.iloc[offset:offset + limit]
+    columns = []
+    for i, (col, dtype) in enumerate(zip(frame.columns, frame.dtypes, strict=False)):
+        entry = {"name": col, "dtype": str(dtype)}
+        if i < len(index_cols):
+            entry["index"] = True
+        columns.append(entry)
+    return {"columns": columns, "rows": _json_rows(page), "total_rows": len(frame),
+            "filtered_rows": len(out), "offset": int(offset)}
+
+
+def slice(name, expected_shape, offset, limit, sort, filter):
+    """Kernel side of data.slice: display the page, or `{"stale": true}` when the
+    variable is gone or no longer the frame the cell produced."""
+    from IPython.display import display
+
+    ip = _state["ip"]
+    obj = ip.user_ns.get(name)
+    if not _is_frame(obj) or (expected_shape and list(obj.shape) != list(expected_shape)):
+        display({SLICE_MIME: {"stale": True}, "text/plain": ""}, raw=True)
+        return
+    frame, index_cols = flat_frame(obj)
+    try:
+        result = slice_frame(frame, offset, limit, sort, filter, index_cols)
+    except (KeyError, ValueError, TypeError) as e:
+        display({SLICE_MIME: {"error": str(e)}, "text/plain": ""}, raw=True)
+        return
+    result["name"] = name
+    display({SLICE_MIME: result, "text/plain": ""}, raw=True)
+
+
 # ---- install ---------------------------------------------------------------------------
 
 

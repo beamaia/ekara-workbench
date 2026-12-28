@@ -18,12 +18,25 @@ def wire_messages(system: str, messages: list[dict[str, Any]]) -> list[dict[str,
     for m in messages:
         if m["role"] == "user":
             texts = []
+            images = []
             for b in m["content"]:
                 if b.get("type") == "tool_result":
-                    out.append({"role": "tool", "tool_call_id": b["tool_use_id"],
-                                "content": b.get("content", "")})
+                    content = b.get("content", "")
+                    if isinstance(content, list):
+                        images += [c for c in content if c.get("type") == "image"]
+                        content = "".join(c.get("text", "") for c in content if c.get("type") == "text")
+                    out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": content})
                 elif b.get("type") == "text":
                     texts.append(b["text"])
+            if images:
+                # Chat Completions has no images in tool messages: send them right after.
+                parts: list[dict[str, Any]] = [
+                    {"type": "text", "text": "Images from the tool results above:"}]
+                for img in images:
+                    src = img["source"]
+                    parts.append({"type": "image_url", "image_url": {
+                        "url": f"data:{src['media_type']};base64,{src['data']}"}})
+                out.append({"role": "user", "content": parts})
             if texts:
                 out.append({"role": "user", "content": "\n\n".join(texts)})
         else:
@@ -52,9 +65,13 @@ class OpenAICompatProvider:
         *,
         local: bool = False,
         http_client: Any = None,
+        vision: bool | None = None,
     ) -> None:
         import openai
 
+        # Most hosted OpenAI-compatible models read images; DeepSeek's and many local
+        # ones do not. `providers.<name>.vision` in settings overrides the default.
+        self.vision = vision if vision is not None else provider not in ("deepseek", "ollama")
         self.name = provider
         self.model = model
         self.base_url = base_url

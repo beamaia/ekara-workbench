@@ -192,6 +192,11 @@ class KernelExecutor:
             except Exception:
                 log.exception("forced kernel shutdown failed")
 
+    def busy(self) -> bool:
+        """True while cells are running or queued (a kernel call would wait for them)."""
+        with self._cond:
+            return any(v in ("running", "queued") for v in self.transient.values())
+
     def states(self) -> dict[str, str]:
         nb = self.doc.snapshot()
         log_ = self.service.runlog

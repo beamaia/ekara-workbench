@@ -88,7 +88,7 @@ def test_data_profile(project):
         assert amount["min"] == 10.0 and amount["max"] == 40.0
         assert sum(amount["histogram"]["counts"]) == 3
         assert next(c for c in prof["columns"] if c["name"] == "k")["top"][0][1] == 1
-        assert rpc.call("run.get", {"run_id": prof["run_id"]})["run"]["kind"] == "profile"
+        assert "run_id" not in prof  # not recorded unless asked (record: true)
 
         one = rpc.call("data.profile", {"path": "nb.py", "cell_id": "c000001", "column": "m"})
         assert [c["name"] for c in one["columns"]] == ["m"] and one["columns"][0]["distinct"] == 3
@@ -97,8 +97,11 @@ def test_data_profile(project):
         assert e.value.kind == "not_found"
 
         rpc.call("kernel.restart", {"path": "nb.py"})
-        sample = rpc.call("data.profile", {"path": "nb.py", "cell_id": "c000001"})
-        assert sample["source"] == "output_sample" and sample["total_rows"] == 4
+        # Cached per (cell run, column): the full-frame result survives the restart.
+        assert rpc.call("data.profile", {"path": "nb.py", "cell_id": "c000001"})["source"] == "kernel"
+        # Not profiled before: computed from the stored output, which holds all 4 rows.
+        stored = rpc.call("data.profile", {"path": "nb.py", "cell_id": "c000001", "column": "k"})
+        assert stored["source"] == "output" and stored["total_rows"] == 4
         with pytest.raises(RpcError) as e:
             rpc.call("data.profile", {"path": "nb.py", "cell_id": "c000006"})
         assert e.value.kind == "no_dataframe"

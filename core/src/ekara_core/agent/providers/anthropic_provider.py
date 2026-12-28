@@ -52,6 +52,7 @@ class AnthropicProvider:
     name = "anthropic"
     remote = True
     local = False
+    vision = True
 
     def __init__(
         self,

@@ -124,13 +124,13 @@ class Reviewer:
         provider = None
         reason = None
         if not model:
-            reason = "no reviewer available: no review_model is configured"
+            reason = "no review_model is configured"
         else:
             try:
                 provider = make_provider(model, settings, self.service.keys,
                                          http_client=self.service.agent.http_client)
             except EkaraError as e:
-                reason = f"no reviewer available: {e.message}"
+                reason = e.message
         if provider is None:
             review.update(status="unavailable", reason=reason, independent=False)
             self._finish(proposal, review)

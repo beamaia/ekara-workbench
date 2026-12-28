@@ -132,3 +132,9 @@ def test_review_families_and_parsing():
         parse_review('{"verdict": "maybe"}')
     m = mock_review([{"kind": "python", "source": "df = df.dropna()\ns = df.sample(5)"}])
     assert m["verdict"] == "concerns" and {f["kind"] for f in m["findings"]} == {"silent_change", "seed"}
+
+
+def test_small_counts_of_app_objects_are_not_figures():
+    _, uncited = verify("I proposed 1 cell and 2 new proposals; 3 files changed. "
+                        "Revenue grew by 12 and 250 cells were dropped.", "", get)
+    assert uncited == ["12", "250"]

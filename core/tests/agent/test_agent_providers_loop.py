@@ -31,7 +31,7 @@ def test_anthropic_turn_with_tool_call_and_cost(svc):
     turn = svc.agent.wait(sent["turn_id"], 30)
     assert turn["status"] == "ok", turn.get("error")
     assert turn["answer"] == "The notebook has 1 cell."
-    assert turn["uncited"] == ["1"]
+    assert turn["uncited"] == []  # "1 cell" counts an app object, not a figure
     assert turn["tool_calls"][0]["name"] == "notebook_read" and turn["tool_calls"][0]["status"] == "done"
     # The second request carries the tool result back.
     second = stub.json(1)["messages"]

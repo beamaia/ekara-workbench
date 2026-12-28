@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ekara_core.kernel import IMAGE_REF_MIME
 from ekara_core.kernel_ext import PROFILE_MIME, ROWCOUNT_MIME, TABLE_MIME, VEGA_MIME
 
 TEXT_LIMIT = 2000
@@ -69,11 +70,14 @@ def digest_outputs(outputs: list[dict[str, Any]]) -> dict[str, Any]:
                     {k: v for k, v in c.items() if k != "histogram"} for c in prof.get("columns", [])
                 ]
                 digest["profile"] = prof
-            elif "text/plain" in data:
-                text_parts.append(str(data["text/plain"]) + "\n")
-            elif any(k.startswith("image/") for k in data):
+            elif IMAGE_REF_MIME in data or any(k.startswith("image/") for k in data):
+                ref = data.get(IMAGE_REF_MIME) or {}
                 digest.setdefault("images", 0)
                 digest["images"] += 1
+                digest.setdefault("image_sizes", []).append(
+                    [ref.get("width"), ref.get("height")] if ref else None)
+            elif "text/plain" in data:
+                text_parts.append(str(data["text/plain"]) + "\n")
     if text_parts:
         digest["text"] = _clip("".join(text_parts))
     return digest

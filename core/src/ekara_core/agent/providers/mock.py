@@ -4,7 +4,7 @@ It follows the agent loop's tool protocol exactly as `docs/v1/rpc.md` describes 
 never makes a network call:
 1. On a user message it calls `notebook_read`, then proposes `<name>.describe()` for
    the first named DataFrame output, or `print("hello from mock")`, and finishes with
-   "I proposed 1 cell. Accept it to run."
+   "I proposed one cell. Accept it to run."
 2. On a continuation (accepted cells ran, or the user says "continue") it calls
    `cell_read_output` and answers with one figure from that output followed by
    `⟦run:<run_id>⟧`.
@@ -59,6 +59,7 @@ class MockProvider:
     name = "mock"
     remote = False
     local = True
+    vision = False
 
     def __init__(self, model: str = "ekara-mock") -> None:
         self.model = model
@@ -103,8 +104,11 @@ class MockProvider:
                 if b.get("type") == "tool_use":
                     last_tool = b["name"]
                 elif b.get("type") == "tool_result":
+                    content = b.get("content") or "null"
+                    if isinstance(content, list):  # text plus image blocks
+                        content = next((c["text"] for c in content if c.get("type") == "text"), "null")
                     try:
-                        last_result = json.loads(b.get("content") or "null")
+                        last_result = json.loads(content)
                     except ValueError:
                         last_result = None
         request = user_text.rsplit("## Message", 1)[-1].strip().lower()
@@ -124,7 +128,7 @@ class MockProvider:
                 "rationale": "Mock proposal: a quick look at the data.",
             }), "tool_use"
         if last_tool == "propose_cells":
-            return [{"type": "text", "text": "I proposed 1 cell. Accept it to run."}], "end_turn"
+            return [{"type": "text", "text": "I proposed one cell. Accept it to run."}], "end_turn"
         if last_tool == "cell_read_output":
             res = last_result if isinstance(last_result, dict) else {}
             run_id = res.get("run_id")

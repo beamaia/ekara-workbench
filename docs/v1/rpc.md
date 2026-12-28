@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.1)
+# Ekara v1 RPC contract (v0.2)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -11,18 +11,27 @@
 ```ts
 type CellKind = "python" | "markdown" | "sql"
 type CellState = "ok" | "stale" | "error" | "never_run" | "running" | "queued"
+               | "interrupted" | "dead"   // v0.2: state of the cell's last run
 interface Cell { id: string; kind: CellKind; source: string; meta: Record<string,string> }
 interface Output   // nbformat v4 output dict; extra MIME types below
-interface Actor { kind: "user" | "agent" | "external"; provider?: string; model?: string }
+interface Actor { kind: "user" | "agent" | "external" | "reviewer"; provider?: string; model?: string;
+                  via?: "edited agent proposal" }   // v0.2: a user-edited agent cell
 interface RunSummary { run_id: string; cell_id: string; status: "ok"|"error"|"interrupted"|"died";
-                       started_at: string; duration_s: number; actor: Actor; error_name?: string }
+                       started_at: string; duration_s: number; actor: Actor; error_name?: string;
+                       truncated?: true;              // v0.2: the output budget dropped something
+                       kind?: "profile"; notebook?: string }
 ```
 
 Extra output MIME types, produced by the kernel extension:
 - `application/vnd.ekara.table+json`, for pandas DataFrames:
   `{name?: string, shape: [rows, cols], columns: [{name, dtype}], rows: any[][] (first ≤ 500), truncated: bool}`
 - `application/vnd.vegalite.v5+json`: a Vega-Lite spec with inline `data.values`.
-- `application/vnd.ekara.rowcount+json`: `{inputs: [{name, rows}], outputs: [{name, rows}], new_nulls: {col: n}}` (TR-06).
+- `application/vnd.ekara.rowcount+json` (TR-06): `RowCount` below. **v0.2:** each output says which input it derives from and its change against that input; `fanout` appears only for a join or merge whose output has more rows than its left input.
+- `application/vnd.ekara.image-ref+json` (v0.2): `ImageRef` below. An image over 1 MB is stored as `.ekara/runs/<run_id>/media/<n>.<ext>` and the output's `data` becomes `{"application/vnd.ekara.image-ref+json": ImageRef, "text/plain": "<image WxH, N MB, stored at …>"}`. Fetch it from `GET /media/<run_id>/<n>.<ext>?token=<token>` (same token; served with a sandboxing CSP).
+
+**Outputs are never dropped silently (v0.2).** When a run's outputs exceed the budget (1 MB of non-image data), the run has `truncated: true` and a stream marker `[ekara] output truncated after N bytes: M more bytes in K more output(s) were not kept` is the last non-error output. Error outputs are always kept, after the marker.
+
+**Interruption and kernel death (v0.2).** A run with status `died` ends with an error output `{ename: "KernelDied", evalue: "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel."}`; output printed before the crash is kept. An `interrupted` run ends with `{ename: "Interrupted", evalue: "Interrupted by the user. …"}` (or "Stopped after the time limit.") carrying the KeyboardInterrupt traceback. `kernel.status` goes `dead`, then `starting` and `idle` when the next run restarts the kernel. The cell whose run killed the kernel shows `dead` until it runs again or the user restarts the kernel.
 
 ## Methods
 
@@ -31,9 +40,9 @@ Extra output MIME types, produced by the kernel extension:
 | `server.hello` | – | `{version, project: {root, name}, notebooks: string[], settings: Settings}` |
 | `project.notebooks` | – | `string[]` |
 | `notebook.create` | `{path}` | `NotebookView` |
-| `notebook.open` | `{path}` | `NotebookView = {path, revision, cells: Cell[], states: {[id]: CellState}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}}` |
+| `notebook.open` | `{path}` | `NotebookView = {path, revision, cells: Cell[], states: {[id]: CellState}, warnings: {[id]: string[]}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}, kernel}` |
 | `cell.insert` | `{path, after: string\|null, kind, source}` | `{cell: Cell, revision}` |
-| `cell.update` | `{path, id, source?, kind?}` | `{revision}` |
+| `cell.update` | `{path, id, source?, kind?, meta?: {[key]: string\|null}}` | `{revision}` (v0.2 `meta`: `null` deletes a key; F4 rules; `id` cannot be set; a SQL `as` must be a valid identifier) |
 | `cell.delete` | `{path, id}` | `{revision}` |
 | `cell.move` | `{path, id, index}` | `{revision}` |
 | `notebook.save` | `{path}` | `{revision}` (edits also autosave, debounced ≤ 1 s) |
@@ -43,7 +52,8 @@ Extra output MIME types, produced by the kernel extension:
 | `kernel.restart` | `{path}` | `{}` (all states → `never_run`) |
 | `runs.list` | `{path?, cell_id?, limit?}` | `RunSummary[]` (newest first) |
 | `run.get` | `{run_id}` | `{run: RunSummary, code: string, outputs: Output[]}` (citations open this) |
-| `data.profile` | `{path, cell_id, column?}` | `{columns: [{name, dtype, nulls, null_pct, distinct, min?, max?, mean?, std?, top?: [[value, count]], histogram?: {bins: number[], counts: number[]}}]}` |
+| `data.profile` | `{path, cell_id, column?, record?: boolean}` | `Profile` (see shapes below) |
+| `data.slice` | `{path, cell_id, name?, offset, limit (1–5000), sort?: [{col, desc}], filter?: [{col, op, value?}]}` | `DataSlice` (v0.2: sort/filter/page the full frame in the kernel; `op`: `contains`, `eq`, `ne`, `gt`, `lt`, `isnull`, `notnull`) |
 | `settings.get` | – | `Settings` |
 | `settings.update` | `Partial<Settings>` | `Settings` |
 | `agent.set_key` | `{provider, key}` | `{configured: true}` (stored outside project; never returned) |
@@ -51,11 +61,11 @@ Extra output MIME types, produced by the kernel extension:
 | `agent.estimate` | `{path, message, pins?, thread_id?}` | `{model, tokens, usd: number\|null, source: "estimate", price_table, blocks: [{label, kind, tokens}]}` (CX-03 pre-send estimate; ≈4 chars/token, input cost of the first request only) |
 | `agent.interrupt` | `{turn_id}` | `{}` |
 | `agent.threads` | `{path}` | `[{thread_id, title, turns: TurnSummary[]}]` |
-| `proposal.accept` | `{proposal_id, run?: boolean}` | `{cells: Cell[], revision, job_id?}` |
+| `proposal.accept` | `{proposal_id, run?: boolean, edits?: [{index, source}]}` | `{cells: Cell[], revision, job_id?}` |
 | `proposal.reject` | `{proposal_id}` | `{}` |
 | `turn.get` | `{turn_id}` | `{turn, context: [{label, kind, tokens, text}], request_payload, usage}` (context inspector) |
-| `files.list` | `{limit?}` | `FileEvent[]` (newest first) |
-| `files.preview` | `{path}` | `{kind: "text"\|"image"\|"table"\|"binary", text?, data_url?, table?, size}` |
+| `files.list` | `{limit?, collapse?: boolean}` | `FileEvent[]` (newest first; with `collapse`, one entry per path: its latest event plus `count` and `first_ts`) |
+| `files.preview` | `{path}` | `{kind: "text"\|"image"\|"table"\|"binary", text?, data_url?, table?: {columns, rows, truncated, shape: [rows\|null, cols]}, size}` |
 | `files.move` | `{src, dst}` | `{event: FileEvent}` |
 | `files.delete` | `{path}` | `{event: FileEvent}` (to `.ekara/trash`) |
 | `files.restore` | `{file_event_id}` | `{event: FileEvent}` |
@@ -87,7 +97,7 @@ interface UsageRecord { ts; feature; turn_id?; provider; model;
 | `cell.queued` / `cell.started` | `{path, id, run_id?}` |
 | `cell.output` | `{path, id, output}` (streamed; the client appends) |
 | `cell.finished` | `{path, id, run: RunSummary, outputs: Output[]}` (final, authoritative) |
-| `cell.states` | `{path, states}` |
+| `cell.states` | `{path, states, warnings: {[id]: string[]}}` |
 | `notebook.changed` | `{path, revision, cells, reason: "external"\|"agent", conflicts: string[]}` |
 | `kernel.status` | `{path, status: "starting"\|"idle"\|"busy"\|"dead"}` |
 | `agent.turn_started` | `{turn_id, thread_id, path, kind: "user"\|"continuation", message, continuation_of?}` |
@@ -103,7 +113,7 @@ interface UsageRecord { ts; feature; turn_id?; provider; model;
 ## Mock provider behaviour (deterministic, for tests and demos)
 
 The mock provider is `model = "mock/ekara-mock"`. It follows the agent loop's tool protocol:
-1. On a user message, it calls `notebook_read`. If a DataFrame variable exists in the outputs (`application/vnd.ekara.table+json` with `name`), it calls `propose_cells` with one Python cell, `<name>.describe()`. Otherwise it proposes `print("hello from mock")`. It then finishes with "I proposed 1 cell. Accept it to run."
+1. On a user message, it calls `notebook_read`. If a DataFrame variable exists in the outputs (`application/vnd.ekara.table+json` with `name`), it calls `propose_cells` with one Python cell, `<name>.describe()`. Otherwise it proposes `print("hello from mock")`. It then finishes with "I proposed one cell. Accept it to run."
 2. When the turn is a continuation after accepted cells ran (the loop continues automatically when `auto_run_accepted` is on, or the user sends "continue"), it calls `cell_read_output` and answers with one figure from that output followed by `⟦run:<run_id>⟧`.
 3. It reports fake usage of `{input: 100, output: 20}`, priced from `prices.toml`'s `mock/ekara-mock` row at $0.
 
@@ -120,6 +130,95 @@ interface ReviewSummary { review_id: string; status: "pending"|"done"|"error"|"u
 ```
 
 `independent` is true only when the reviewer's model family differs from the author's (TR-12): show "independent review · <model>" or "same-family review · not independent". Review calls are usage records with `feature: "review"`. The mock reviewer (`review_model = "mock/ekara-mock"`) flags drops, unseeded samples and filters deterministically.
+
+## Shapes added in v0.2 (TypeScript)
+
+```ts
+interface ImageRef { url: string; mime: string; width: number|null; height: number|null; bytes: number }
+
+interface RowCount {
+  inputs: {name: string; rows: number}[]                 // DataFrames the cell read before writing them
+  outputs: {name: string; rows: number;
+            from: string[];                              // inputs it derives from ([] = a new frame, e.g. read_csv)
+            change?: number}[]                           // rows minus its primary input (the left input of a merge)
+  new_nulls: {[col: string]: number}
+  fanout?: {output: string; left: string; factor: number; key?: string[];
+            duplicated_keys?: number; example?: unknown[]}   // only joins/merges that grew
+}
+
+interface DataSlice {
+  columns: {name: string; dtype: string; index?: true}[]
+  rows: unknown[][]; offset: number
+  total_rows: number          // rows of the whole frame
+  filtered_rows: number       // rows after the filter (over the sample when source is output_sample)
+  source: "kernel" | "output_sample"
+  reason?: "kernel restarted" | "kernel busy" | "variable reassigned or gone" | "variable not available"
+  sample_rows?: number; complete?: true   // output_sample only; complete: the stored output has every row
+  name?: string
+}
+
+interface Profile {
+  rows: number; name?: string
+  source: "kernel" | "output" | "output_sample"     // "output": stored output holding every row
+  sample_rows?: number; total_rows?: number
+  run_id?: string                                   // only with record: true
+  columns: {name: string; dtype: string; nulls: number; null_pct: number; distinct: number|null;
+            min?: number|string; max?: number|string; mean?: number; std?: number;
+            top?: [unknown, number][]; histogram?: {bins: number[]; counts: number[]}}[]
+}
+
+interface FileEvent { file_event_id: string; ts: string; op: "create"|"modify"|"move"|"delete"|"restore";
+  path: string; abs_path: string; size?: number; sha256?: string; actor: Actor; run_id?: string; turn_id?: string;
+  diff?: string; src?: string; trash_path?: string; overlap?: string[]; restored_from?: string;
+  count?: number; first_ts?: string }   // v0.2: repeated modifications in one run are one event
+
+interface Citation { marker: string; run_id: string; figure: string; valid: boolean; reason?: string }
+
+interface Proposal {
+  proposal_id: string; turn_id: string; thread_id: string; notebook: string
+  cells: {kind: CellKind; source: string; after?: string}[]; rationale: string
+  status: "pending" | "accepting" | "accepted" | "rejected"; actor: Actor; created_at: string
+  accepted_cell_ids?: string[]; accepted_at?: string; rejected_at?: string
+  edits?: {index: number; cell_id: string; agent_source: string; user_source: string}[]
+  review?: ReviewSummary
+}
+
+interface ToolCallSummary { tool_call_id: string; name: string; input: unknown;
+  status: "running" | "done" | "error"; result_summary?: string; started_at: string; finished_at?: string }
+
+interface TurnSummary {
+  turn_id: string; kind: "user" | "continuation"; message: string
+  status: "running" | "ok" | "error" | "interrupted" | "refused"
+  answer: string; model: string; started_at: string; finished_at: string | null
+  citations: Citation[]; uncited: string[]; proposals: Proposal[]; tool_calls: ToolCallSummary[]
+  usage: UsageRecord[]; usd: number | null; error?: string | null
+}
+
+interface ContextBlock { label: string; kind: "system"|"tools"|"memory"|"conversation"|"pin"|"state"|"message"|"tool_result"|"image";
+  tokens: number; text: string }
+
+interface Review extends ReviewSummary {
+  v: 1; proposal_id: string; turn_id: string; author_model: string; created_at: string; finished_at: string
+  usage?: UsageRecord; request_payload?: unknown
+}
+```
+
+`turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.2 (backend round 2)
+
+- **New method** `data.slice`, and the `GET /media/<run_id>/<file>?token=` route.
+- `data.profile` gains `record` (default `false`): no run record unless asked for; results are cached per (cell run, column). It reads the kernel only when the kernel still holds that run's variables and is not busy running cells; otherwise the stored output is profiled (`source: "output"` when it holds every row, else `"output_sample"`).
+- `cell.update` gains `meta`. `proposal.accept` gains `edits`; edited cells get `meta = {actor: "user (edited agent proposal)", agent: "<provider>/<model>"}` and their runs the actor `{kind: "user", via: "edited agent proposal", provider, model}`; the proposal keeps both sources in `edits`.
+- `NotebookView.warnings` and `cell.states.warnings` (uses before definition). Such a cell becomes `stale` once the defining cell ran after it.
+- `CellState` gains `interrupted` and `dead`; `RunSummary.truncated`; KernelDied/Interrupted error outputs; the image-ref MIME type.
+- RowCount gains `from`, `change` and `fanout`.
+- `files.list` gains `collapse`; `FileEvent` gains `count` and `first_ts`. A file write is credited to the run executing at the file's mtime. ipykernel's own code files in scratch are no longer logged. The usage CSV export is logged as a file event.
+- `files.preview` tables gain `shape`.
+- `Settings.providers.<name>.vision?: boolean` overrides whether an OpenAI-compatible model is sent images (default: yes, except `deepseek` and `ollama`). Anthropic models always get images.
+- Citations: small whole numbers (≤ 100) that count app objects ("1 cell", "2 proposals", "3 new files") are not listed as uncited. The mock's first answer is "I proposed one cell. Accept it to run."
+- Review `reason` for an unavailable reviewer is the cause only (e.g. "no review_model is configured"); the UI supplies "no reviewer available".
+- `ekara.chart(..., text=True | "col")` layers value labels on a chart (heatmap counts), with light text on dark cells.
 
 ## Changes in v0.1 (backend round 1)
 

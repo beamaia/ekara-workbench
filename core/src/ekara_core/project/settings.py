@@ -98,9 +98,11 @@ class SettingsStore:
             entry: dict[str, Any] = {
                 "configured": name in ("mock", "ollama") or bool(self._configured(name))
             }
-            base = data.get("providers", {}).get(name, {}).get("base_url")
-            if base:
-                entry["base_url"] = base
+            cfg = data.get("providers", {}).get(name, {})
+            if cfg.get("base_url"):
+                entry["base_url"] = cfg["base_url"]
+            if isinstance(cfg.get("vision"), bool):
+                entry["vision"] = cfg["vision"]
             providers[name] = entry
         out = {k: v for k, v in data.items() if k != "providers"}
         if not out.get("review_model"):
@@ -156,6 +158,13 @@ class SettingsStore:
                                 entry["base_url"] = url
                             else:
                                 raise InvalidParams("base_url must be an http(s) URL")
+                        if "vision" in cfg:
+                            if cfg["vision"] is None:
+                                entry.pop("vision", None)
+                            elif isinstance(cfg["vision"], bool):
+                                entry["vision"] = cfg["vision"]
+                            else:
+                                raise InvalidParams("vision must be a boolean")
                         # `configured` is derived from the key store; ignore it here.
                         if not entry:
                             providers.pop(name)

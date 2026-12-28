@@ -36,8 +36,8 @@ def test_mock_agent_end_to_end(project, tmp_path):
         sent = rpc.call("agent.send", {"path": "nb.py", "message": "Summarize the orders"})
         first = _finished(rpc, sent["turn_id"])
         assert first["status"] == "ok"
-        assert first["answer"] == "I proposed 1 cell. Accept it to run."
-        assert first["citations"] == [] and first["uncited"] == ["1"]
+        assert first["answer"] == "I proposed one cell. Accept it to run."
+        assert first["citations"] == [] and first["uncited"] == []
         prop = rpc.wait_for("agent.proposal", lambda p: p["turn_id"] == sent["turn_id"])
         assert prop["cells"] == [{"kind": "python", "source": "orders.describe()"}]
         calls = [(c["name"], c["status"]) for c in rpc.events("agent.tool_call")]
@@ -70,7 +70,8 @@ def test_mock_agent_end_to_end(project, tmp_path):
         # TR-05: the exact context and request payload are stored and served.
         got = rpc.call("turn.get", {"turn_id": cont["turn_id"]})
         kinds = [b["kind"] for b in got["context"]]
-        assert kinds[:2] == ["system", "tools"] and "state" in kinds and kinds[-1] == "message"
+        assert kinds[:2] == ["system", "tools"] and "state" in kinds and "message" in kinds
+        assert kinds.index("message") < kinds.index("tool_result")  # tool results follow
         assert all(b["tokens"] > 0 for b in got["context"])
         assert got["request_payload"]["model"] == "mock/ekara-mock"
         assert got["turn"]["actor"]["kind"] == "agent"
@@ -172,7 +173,7 @@ def test_cross_model_review(project):
         prop = rpc.wait_for("agent.proposal", lambda p: p["turn_id"] == sent["turn_id"])
         rev = rpc.wait_for("review.finished", lambda p: p["proposal_id"] == prop["proposal_id"])
         assert rev["review"]["status"] == "unavailable"
-        assert rev["review"]["reason"].startswith("no reviewer available")
+        assert rev["review"]["reason"] == "no review_model is configured"
         assert rev["review"]["independent"] is False
 
         rpc.call("settings.update", {"review_model": "mock/ekara-mock"})

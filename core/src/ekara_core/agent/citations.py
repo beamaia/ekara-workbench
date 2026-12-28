@@ -9,7 +9,8 @@ decimals, or agrees to 4 significant digits. A percentage also matches the fract
 (12.5% matches 0.125).
 
 Figures without a valid citation are listed as uncited, except numbers that already
-appear in the user's own message.
+appear in the user's own message and small counts of app objects ("1 cell",
+"2 proposals", "3 files"; DA-r1-05).
 """
 
 from __future__ import annotations
@@ -26,6 +27,14 @@ NUMBER = re.compile(
 )
 _TEXT_NUMBER = re.compile(r"[-−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _MAX_GAP = 24  # characters allowed between a figure and its marker
+# "1 cell", "2 proposals", "3 new files": small counts of app objects, not data figures.
+_UI_COUNT = re.compile(
+    r"\s+(?:[A-Za-z]+\s+)?(?:cells?|proposals?|files?|tools?|tool calls?|turns?|steps?|threads?|"
+    r"charts?|notebooks?|options?|suggestions?|edits?|changes?|messages?|questions?|"
+    r"citations?|runs?|kernels?)\b",
+    re.IGNORECASE,
+)
+UI_COUNT_MAX = 100
 
 
 def parse_figure(token: str) -> tuple[float, int, bool] | None:
@@ -146,8 +155,18 @@ def verify(
             continue
         if _norm(m.group()) in user_figs:
             continue
+        if is_ui_count(answer, m):
+            continue
         uncited.append(m.group())
     return citations, uncited
+
+
+def is_ui_count(text: str, m: re.Match) -> bool:
+    """A small whole number that counts app objects ("1 cell", "3 files")."""
+    token = m.group()
+    if not token.isdigit() or int(token) > UI_COUNT_MAX:
+        return False
+    return bool(_UI_COUNT.match(text, m.end()))
 
 
 def _norm(token: str) -> str:

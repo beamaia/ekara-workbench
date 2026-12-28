@@ -130,14 +130,47 @@ class NotebookDocument:
             return cell
 
     def update_cell(
-        self, cell_id: str, source: str | None = None, kind: str | None = None
+        self,
+        cell_id: str,
+        source: str | None = None,
+        kind: str | None = None,
+        meta: dict[str, str | None] | None = None,
     ) -> int:
+        """Change a cell. `meta` sets keys (a `None` value deletes the key), validated
+        with the notebook format's rules; `id` cannot be set this way."""
+        new_meta = None
         with self.lock:
             cell = self.cell(cell_id)
+            if meta is not None:
+                if not isinstance(meta, dict):
+                    raise InvalidParams("meta must be an object")
+                new_meta = dict(cell.meta)
+                for k, v in meta.items():
+                    if k == "id":
+                        raise InvalidParams("the cell id cannot be changed through meta")
+                    if v is None:
+                        new_meta.pop(k, None)
+                    elif isinstance(v, str):
+                        new_meta[k] = v
+                    else:
+                        raise InvalidParams(f"meta {k!r} must be a string or null")
+                try:
+                    check_meta(new_meta, f"cell {cell_id!r}")
+                except FormatError as e:
+                    raise InvalidParams(str(e)) from e
+                if (kind or cell.kind) == "sql" and "as" in new_meta:
+                    from ekara_core.sql import sql_result_name
+
+                    try:
+                        sql_result_name(Cell(cell.id, "sql", "", new_meta))
+                    except FormatError as e:
+                        raise InvalidParams(str(e)) from e
             if source is not None:
                 cell.source = self._check_source(source)
             if kind is not None:
                 cell.kind = self._check_kind(kind)  # type: ignore[assignment]
+            if new_meta is not None:
+                cell.meta = new_meta
             return self._bump()
 
     def set_meta(self, cell_id: str, key: str, value: str | None) -> int:

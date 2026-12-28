@@ -71,6 +71,7 @@ class ProjectService:
         self._docs: dict[str, NotebookDocument] = {}
         self._executors: dict[str, KernelExecutor] = {}
         self._autosave_timers: dict[str, threading.Timer] = {}
+        self._profile_cache: dict[tuple, dict[str, Any]] = {}
         self._closed = False
         # Optional subsystems, attached below; each may be absent in a minimal setup.
         from ekara_core.agent.keys import KeyStore
@@ -371,10 +372,15 @@ class ProjectService:
         return {"cell": cell_dict(cell), "revision": doc.revision}
 
     def rpc_cell_update(
-        self, path: str, id: str, source: str | None = None, kind: str | None = None
+        self,
+        path: str,
+        id: str,
+        source: str | None = None,
+        kind: str | None = None,
+        meta: dict[str, str | None] | None = None,
     ) -> dict[str, Any]:
         doc = self.document(path)
-        rev = doc.update_cell(id, source=source, kind=kind)
+        rev = doc.update_cell(id, source=source, kind=kind, meta=meta)
         self._changed(doc)
         return {"revision": rev}
 
@@ -463,40 +469,78 @@ class ProjectService:
 
     # ---- RPC: data -------------------------------------------------------------------------
 
-    def profile_cell(
-        self, path: str, cell_id: str, column: str | None = None, actor: dict | None = None,
-        turn_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Profile the DataFrame a cell produced (DV-02), in the kernel when the variable
-        exists, otherwise from the stored output sample. Stored as a `profile` run, so
-        the agent can cite it."""
-        import json
-        import uuid
-        from datetime import UTC, datetime
-
+    def _cell_table(
+        self, doc: NotebookDocument, cell_id: str, name: str | None = None
+    ) -> tuple[dict | None, dict | None, list[str]]:
+        """(last run meta, its table output, candidate variable names) for a cell."""
         from ekara_core.graph import defined_names
-        from ekara_core.kernel_ext import PROFILE_MIME, TABLE_MIME
-        from ekara_core.kernel_ext import ext as kext
+        from ekara_core.kernel_ext import TABLE_MIME
 
-        if column is not None and not isinstance(column, str):
-            raise InvalidParams("column must be a string")
-        doc = self.document(path)
         with doc.lock:
             cell = doc.cell(cell_id)
             names = sorted(defined_names(cell))
         last = self.runs.last_by_cell(doc.rel).get(cell_id)
-        table = None
+        tables = []
         if last is not None:
-            for out in self.runs.outputs(last["run_id"]):
-                data = out.get("data", {})
-                if TABLE_MIME in data:
-                    table = data[TABLE_MIME]
-        candidates = ([table["name"]] if table and table.get("name") else []) + names
-        result: dict[str, Any] | None = None
+            tables = [out["data"][TABLE_MIME] for out in self.runs.outputs(last["run_id"])
+                      if TABLE_MIME in out.get("data", {})]
+        table = None
+        if name is not None:
+            table = next((t for t in tables if t.get("name") == name), None)
+        elif tables:
+            table = next((t for t in reversed(tables) if t.get("name")), tables[-1])
+        candidates = ([name] if name else []) + (
+            [table["name"]] if table and table.get("name") and table.get("name") != name else []
+        ) + [n for n in names if n != name]
+        return last, table, candidates
+
+    def _live_executor(self, rel: str, last: dict | None) -> KernelExecutor | None:
+        """The notebook's kernel if it still holds the variables of the cell's last run
+        and is not busy running cells (a grid request must never wait behind one)."""
+        ex = self.existing_executor(rel)
+        if ex is None or last is None or not ex.kernel.is_alive() or ex.busy():
+            return None
+        if last.get("session_id") and last["session_id"] != ex.kernel.session_id:
+            return None
+        return ex
+
+    @staticmethod
+    def _sample_frame(table: dict):
+        import pandas as pd
+
+        cols = [c["name"] for c in table["columns"]]
+        return pd.DataFrame(table["rows"], columns=cols), [
+            c["name"] for c in table["columns"] if c.get("index")]
+
+    def profile_cell(
+        self, path: str, cell_id: str, column: str | None = None, actor: dict | None = None,
+        turn_id: str | None = None, record: bool = False,
+    ) -> dict[str, Any]:
+        """Profile the DataFrame a cell produced (DV-02), in the kernel when the variable
+        is still there, otherwise from the stored output sample. Results are cached per
+        (cell run, column). With `record`, the profile is also stored as a `profile`
+        run, so the agent can cite it."""
+        import json
+        import uuid
+        from datetime import UTC, datetime
+
+        from ekara_core.kernel_ext import PROFILE_MIME
+        from ekara_core.kernel_ext import ext as kext
+
+        if column is not None and not isinstance(column, str):
+            raise InvalidParams("column must be a string")
+        if not isinstance(record, bool):
+            raise InvalidParams("record must be a boolean")
+        doc = self.document(path)
+        last, table, candidates = self._cell_table(doc, cell_id)
+        key = (doc.rel, cell_id, last["run_id"] if last else None, column)
+        with self._lock:
+            cached = self._profile_cache.get(key)
+        result: dict[str, Any] | None = dict(cached) if cached else None
         code = f"__import__('ekara_kernel_ext').profile({candidates!r}, {column!r})"
         started = datetime.now(UTC).isoformat(timespec="microseconds")
-        if candidates:
-            ex = self.executor(doc.rel)
+        ex = self._live_executor(doc.rel, last) if result is None else None
+        if ex is not None and candidates:
             r = ex.call(lambda k: k.execute(code, timeout=120, store_history=False))
             for out in r.outputs:
                 payload = out.get("data", {}).get(PROFILE_MIME)
@@ -505,22 +549,28 @@ class ProjectService:
                 elif out.get("output_type") == "error" and out.get("ename") == "KeyError":
                     raise EkaraError("not_found", f"column not found: {column}")
         if result is None and table is not None:
-            import pandas as pd
-
-            cols = [c["name"] for c in table["columns"] if not c.get("index")]
-            n_index = sum(1 for c in table["columns"] if c.get("index"))
-            frame = pd.DataFrame([row[n_index:] for row in table["rows"]], columns=cols)
+            frame, index_cols = self._sample_frame(table)
+            frame = frame.drop(columns=index_cols)
             try:
                 result = kext.profile_frame(frame, column)
             except KeyError as e:
                 raise EkaraError("not_found", f"column not found: {column}") from e
-            result.update(source="output_sample", sample_rows=len(frame),
-                          total_rows=table["shape"][0])
+            complete = table["shape"][0] == len(frame)
+            result.update(source="output" if complete else "output_sample",
+                          sample_rows=len(frame), total_rows=table["shape"][0])
             if table.get("name"):
                 result["name"] = table["name"]
-            code = f"# profile of the stored output sample of cell {cell_id}"
+            code = f"# profile of the stored output of cell {cell_id}"
         if result is None:
-            raise EkaraError("no_dataframe", f"cell {cell_id} has no DataFrame to profile; run it first")
+            if last is None:
+                raise EkaraError("no_dataframe", f"cell {cell_id} has not run; run it first")
+            raise EkaraError("no_dataframe", f"cell {cell_id} has no DataFrame to profile")
+        with self._lock:
+            self._profile_cache[key] = dict(result)
+            while len(self._profile_cache) > 512:
+                self._profile_cache.pop(next(iter(self._profile_cache)))
+        if not record:
+            return result
         run_id = uuid.uuid4().hex
         output = {"output_type": "display_data", "metadata": {},
                   "data": {PROFILE_MIME: result, "text/plain": json.dumps(result)[:2000]}}
@@ -533,9 +583,77 @@ class ProjectService:
         return {**result, "run_id": run_id}
 
     def rpc_data_profile(
-        self, path: str, cell_id: str, column: str | None = None
+        self, path: str, cell_id: str, column: str | None = None, record: bool = False
     ) -> dict[str, Any]:
-        return self.profile_cell(path, cell_id, column)
+        return self.profile_cell(path, cell_id, column, record=record)
+
+    def rpc_data_slice(
+        self,
+        path: str,
+        cell_id: str,
+        offset: int = 0,
+        limit: int = 200,
+        sort: list[dict] | None = None,
+        filter: list[dict] | None = None,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Sort, filter and page a cell's full DataFrame in the kernel (MLE-r1-01,
+        DA-r1-04), or its stored sample when the variable is gone."""
+        from ekara_core.kernel_ext import ext as kext
+
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise InvalidParams("offset must be a non-negative integer")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5000:
+            raise InvalidParams("limit must be an integer from 1 to 5000")
+        sort = sort or []
+        filter = filter or []
+        if not isinstance(sort, list) or not all(
+            isinstance(x, dict) and isinstance(x.get("col"), str) for x in sort
+        ):
+            raise InvalidParams("sort must be a list of {col, desc}")
+        if not isinstance(filter, list) or not all(
+            isinstance(x, dict) and isinstance(x.get("col"), str) and x.get("op") in kext.FILTER_OPS
+            for x in filter
+        ):
+            raise InvalidParams(f"filter must be a list of {{col, op, value?}}; op is one of {kext.FILTER_OPS}")
+        sort = [{"col": x["col"], "desc": bool(x.get("desc", False))} for x in sort]
+        filter = [{"col": x["col"], "op": x["op"], "value": x.get("value")} for x in filter]
+        doc = self.document(path)
+        last, table, candidates = self._cell_table(doc, cell_id, name)
+        reason = None
+        ex = self._live_executor(doc.rel, last)
+        target = name or (table.get("name") if table else None) or (candidates[0] if candidates else None)
+        if ex is None:
+            reason = "kernel busy" if (self.existing_executor(doc.rel) and
+                                       self.existing_executor(doc.rel).busy()) else "kernel restarted"
+        elif target:
+            shape = table.get("shape") if table and table.get("name") == target else None
+            code = (f"__import__('ekara_kernel_ext').slice({target!r}, {shape!r}, {offset!r}, "
+                    f"{limit!r}, {sort!r}, {filter!r})")
+            r = ex.call(lambda k: k.execute(code, timeout=120, store_history=False))
+            for out in r.outputs:
+                payload = out.get("data", {}).get(kext.SLICE_MIME)
+                if not isinstance(payload, dict):
+                    continue
+                if payload.get("error"):
+                    raise InvalidParams(payload["error"])
+                if payload.get("stale"):
+                    reason = "variable reassigned or gone"
+                    break
+                return {**payload, "source": "kernel"}
+            reason = reason or "variable not available"
+        if table is None:
+            raise EkaraError("no_dataframe", f"cell {cell_id} has no DataFrame output")
+        frame, index_cols = self._sample_frame(table)
+        try:
+            result = kext.slice_frame(frame, offset, limit, sort, filter, index_cols)
+        except (KeyError, ValueError, TypeError) as e:
+            raise InvalidParams(str(e).strip("'\"")) from e
+        result.update(source="output_sample", reason=reason, total_rows=table["shape"][0],
+                      sample_rows=len(frame), name=table.get("name"))
+        if table["shape"][0] == len(frame):
+            result["complete"] = True  # the stored output holds every row
+        return result
 
     # ---- RPC: agent ------------------------------------------------------------------------
 
@@ -558,8 +676,10 @@ class ProjectService:
     def rpc_agent_threads(self, path: str) -> list[dict[str, Any]]:
         return self.agent.threads(path)
 
-    def rpc_proposal_accept(self, proposal_id: str, run: bool | None = None) -> dict[str, Any]:
-        return self.agent.accept(proposal_id, run)
+    def rpc_proposal_accept(
+        self, proposal_id: str, run: bool | None = None, edits: list[dict] | None = None
+    ) -> dict[str, Any]:
+        return self.agent.accept(proposal_id, run, edits)
 
     def rpc_proposal_reject(self, proposal_id: str) -> dict[str, Any]:
         return self.agent.reject(proposal_id)

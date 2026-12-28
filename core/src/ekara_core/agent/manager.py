@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from ekara_core._fsutil import atomic_write_text
 from ekara_core.agent.citations import verify
 from ekara_core.agent.digest import digest_outputs, short_digest
+from ekara_core.agent.images import collect_images, redact_images
 from ekara_core.agent.providers import (
     ModelRequest,
     ToolSpec,
@@ -137,6 +138,7 @@ def _tokens(text: str) -> int:
 
 class _Runtime:
     def __init__(self) -> None:
+        self.vision = False
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
         self.waiting_job = None
@@ -292,6 +294,7 @@ class AgentManager:
             turn["context"] = blocks
             self._turns[tid] = turn
             rt = _Runtime()
+            rt.vision = bool(getattr(provider, "vision", False))
             self._active[tid] = rt
             self._save_turn(turn)
             rt.thread = threading.Thread(
@@ -395,6 +398,9 @@ class AgentManager:
                                             "tool_calls_full": t.get("tool_calls", [])},
             "context": t.get("context", []),
             "request_payload": t["requests"][-1] if t.get("requests") else None,
+            "note": ("Block token counts are estimates (about 4 characters per token; images "
+                     "width x height / 750). The provider's reported input tokens in `usage` "
+                     "are authoritative; the mock provider reports a fixed 100 per call."),
             "requests": t.get("requests", []),
             "usage": t.get("usage", []),
         }
@@ -508,7 +514,7 @@ class AgentManager:
                     on_text=lambda text: self._emit("agent.delta", {"turn_id": tid, "text": text}),
                     should_stop=rt.stop.is_set,
                 )
-                turn["requests"].append(resp.request_payload)
+                turn["requests"].append(redact_images(resp.request_payload))
                 if resp.tokens:
                     rec = self.service.usage.record(
                         feature="chat", provider=provider.name, model=provider.model,
@@ -582,6 +588,7 @@ class AgentManager:
                                        "name": name, "input": args, "status": "running"})
         fn = getattr(self, f"_tool_{name}", None)
         is_error = False
+        images: list[dict] = []
         try:
             if fn is None or name not in {t.name for t in TOOLS}:
                 raise ToolError(f"unknown tool {name!r}")
@@ -589,6 +596,7 @@ class AgentManager:
                 raise ToolError("tool input must be a JSON object")
             result = fn(turn, rt, args)
             summary = result.pop("_summary", None) if isinstance(result, dict) else None
+            images = result.pop("_images", []) if isinstance(result, dict) else []
             text = json.dumps(result, default=str, ensure_ascii=False)
         except (ToolError, KeyError, EkaraError) as e:
             is_error = True
@@ -601,7 +609,21 @@ class AgentManager:
         self._emit("agent.tool_call", {"turn_id": tid, "tool_call_id": call["tool_call_id"],
                                        "name": name, "input": args, "status": call["status"],
                                        "result_summary": call["result_summary"]})
-        block = {"type": "tool_result", "tool_use_id": tu.get("id"), "content": text}
+        # DA-r1-11: what the model saw from each tool, in the context inspector.
+        turn["context"].append({"label": f"Tool result: {name}", "kind": "tool_result",
+                                "tokens": _tokens(text), "text": text[:4000]})
+        content: Any = text
+        if images:
+            content = [{"type": "text", "text": text}]
+            for i, img in enumerate(images, start=1):
+                meta = img.pop("_meta")
+                content.append(img)
+                turn["context"].append({
+                    "label": f"Image {i} from {args.get('cell_id') or 'output'}",
+                    "kind": "image", "tokens": meta["tokens"],
+                    "text": f"<image {meta['width']}x{meta['height']}, {meta['bytes']:,} bytes, "
+                            f"sha256 {meta['sha256'][:16]}>"})
+        block = {"type": "tool_result", "tool_use_id": tu.get("id"), "content": content}
         if is_error:
             block["is_error"] = True
         return block
@@ -650,9 +672,20 @@ class AgentManager:
         if run is None:
             raise ToolError(f"cell {cell_id} has not run")
         outputs = self.service.runs.outputs(run["run_id"])
-        return {"cell_id": cell_id, "run_id": run["run_id"], "status": run["status"],
-                "source": source, "digest": digest_outputs(outputs),
-                "_summary": f"{cell_id} run {run['run_id'][:8]} ({run['status']})"}
+        out = {"cell_id": cell_id, "run_id": run["run_id"], "status": run["status"],
+               "source": source, "digest": digest_outputs(outputs),
+               "_summary": f"{cell_id} run {run['run_id'][:8]} ({run['status']})"}
+        if rt.vision:
+            images, left_out = collect_images(outputs, self.service.runs.dir)
+            if images:
+                out["_images"] = images
+                out["images_attached"] = len(images)
+                out["_summary"] += f", {len(images)} image(s)"
+            if left_out:
+                out["images_not_attached"] = left_out
+        elif out["digest"].get("images"):
+            out["images_note"] = "this model cannot see images; only their count is shown"
+        return out
 
     def _tool_propose_cells(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
         cells = args.get("cells")
@@ -730,7 +763,7 @@ class AgentManager:
         if not isinstance(cell_id, str):
             raise ToolError("cell_id must be a string")
         prof = self.service.profile_cell(turn["notebook"], cell_id, column,
-                                         actor=turn["actor"], turn_id=turn["turn_id"])
+                                         actor=turn["actor"], turn_id=turn["turn_id"], record=True)
         prof["columns"] = [{k: v for k, v in c.items() if k != "histogram"} for c in prof["columns"]]
         prof["_summary"] = f"profiled {len(prof['columns'])} column(s), run {prof['run_id'][:8]}"
         return prof
@@ -752,19 +785,31 @@ class AgentManager:
             p["review"] = review
             self._save_proposal(p)
 
-    def accept(self, proposal_id: str, run: bool | None = None) -> dict[str, Any]:
+    def accept(
+        self, proposal_id: str, run: bool | None = None, edits: list[dict] | None = None
+    ) -> dict[str, Any]:
         if run is not None and not isinstance(run, bool):
             raise InvalidParams("run must be a boolean")
         with self._lock:
             p = self.proposal(proposal_id)
+            user_sources: dict[int, str] = {}
+            for e in edits or []:
+                if not isinstance(e, dict) or not isinstance(e.get("index"), int) or not isinstance(
+                    e.get("source"), str
+                ) or not 0 <= e["index"] < len(p["cells"]):
+                    raise InvalidParams("edits must be a list of {index, source} for the proposed cells")
+                user_sources[e["index"]] = e["source"]
             if p["status"] != "pending":
                 raise EkaraError("conflict", f"proposal is already {p['status']}")
             p["status"] = "accepting"
         try:
             doc = self.service.document(p["notebook"])
             actor = p["actor"]
-            meta = {"actor": f"agent:{actor['provider']}/{actor['model']}"}
+            agent_model = f"{actor['provider']}/{actor['model']}"
+            meta = {"actor": f"agent:{agent_model}"}
+            edited_meta = {"actor": "user (edited agent proposal)", "agent": agent_model}
             inserted = []
+            cell_actors: dict[str, dict] = {}
             with doc.lock:
                 prev = None
                 for i, c in enumerate(p["cells"]):
@@ -774,7 +819,12 @@ class AgentManager:
                             after = doc.cells[-1].id if doc.cells else None
                     else:
                         after = prev
-                    cell = doc.insert_cell(after, c["kind"], c["source"], meta)
+                    edited = i in user_sources and user_sources[i] != c["source"]
+                    source = user_sources[i] if edited else c["source"]
+                    cell = doc.insert_cell(after, c["kind"], source, edited_meta if edited else meta)
+                    if edited:
+                        cell_actors[cell.id] = {"kind": "user", "via": "edited agent proposal",
+                                                "provider": actor["provider"], "model": actor["model"]}
                     prev = cell.id
                     inserted.append(cell)
                 revision = doc.revision
@@ -785,6 +835,10 @@ class AgentManager:
         ids = [c.id for c in inserted]
         with self._lock:
             p.update(status="accepted", accepted_cell_ids=ids, accepted_at=_now())
+            if user_sources:
+                p["edits"] = [{"index": i, "cell_id": ids[i], "agent_source": p["cells"][i]["source"],
+                               "user_source": src} for i, src in sorted(user_sources.items())
+                              if src != p["cells"][i]["source"]]
             self._save_proposal(p)
         self.service.document_changed(doc, reason="agent")
         self._emit("proposal.updated", {"proposal_id": proposal_id, "status": "accepted",
@@ -796,7 +850,8 @@ class AgentManager:
         if run and code_ids:
             ex = self.service.executor(doc.rel)
             job = ex.submit_cells(code_ids, actor=actor, turn_id=p["turn_id"],
-                                  on_done=lambda j: self._continue_soon(p, j))
+                                  on_done=lambda j: self._continue_soon(p, j),
+                                  cell_actors=cell_actors)
             out["job_id"] = job.job_id
         return out
 
