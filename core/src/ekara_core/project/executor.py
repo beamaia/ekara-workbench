@@ -78,8 +78,10 @@ class KernelExecutor:
         cell_ids: list[str] | None,
         actor: dict | None = None,
         turn_id: str | None = None,
+        on_done: Callable[[Job], None] | None = None,
     ) -> Job:
-        """Queue cells (None = every code cell, i.e. run all) in notebook order."""
+        """Queue cells (None = every code cell, i.e. run all) in notebook order.
+        `on_done(job)` is called once the job finished or was cancelled."""
         with self.doc.lock:
             cells = self.doc.cells
             if cell_ids is None:
@@ -90,6 +92,8 @@ class KernelExecutor:
                 wanted = set(cell_ids)
                 ids = [c.id for c in cells if c.id in wanted and c.kind != "markdown"]
         job = Job(kind="cells", cell_ids=ids, actor=actor or dict(USER), turn_id=turn_id)
+        if on_done is not None:
+            job.on_done.append(on_done)
         with self._cond:
             for cid in ids:
                 self.transient[cid] = "queued"
@@ -98,8 +102,6 @@ class KernelExecutor:
         for cid in ids:
             self._emit("cell.queued", {"path": self.rel, "id": cid})
         self.emit_states()
-        if not ids:
-            job.done.set()
         return job
 
     def call(self, fn: Callable[[KernelSession], Any], timeout: float = 120.0) -> Any:

@@ -1,0 +1,803 @@
+"""The agent loop, tools, proposals, threads and turn records (doc 04, doc 05).
+
+A manual tool loop: the proposal and approval steps need full control. Each turn runs
+on its own thread; its tool calls that execute code go through the notebook's normal
+execution queue, so a person and the agent never race on a kernel.
+
+Every turn is saved to `.ekara/turns/<turn_id>.json` with the exact context blocks and
+request payloads (TR-05), its tool calls, proposals, usage and verified citations.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+import time
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from ekara_core._fsutil import atomic_write_text
+from ekara_core.agent.citations import verify
+from ekara_core.agent.digest import digest_outputs, short_digest
+from ekara_core.agent.providers import (
+    ModelRequest,
+    ToolSpec,
+    make_provider,
+    split_model,
+)
+from ekara_core.agent.providers.mock import CONTINUE_MARK
+from ekara_core.errors import EkaraError, InvalidParams, not_found
+from ekara_core.ids import turn_id as new_turn_id
+from ekara_core.ids import ulid
+from ekara_core.kernel_ext import TABLE_MIME
+from ekara_core.project.document import KINDS, cell_dict
+
+if TYPE_CHECKING:
+    from ekara_core.project.service import ProjectService
+
+log = logging.getLogger(__name__)
+
+MAX_STEPS = 16
+RUN_WAIT_S = 900
+TOOL_RESULT_LIMIT = 20000
+
+SYSTEM_PROMPT = """You are the agent inside Ekara, a local notebook app for data analysis and \
+machine learning. You work in the user's notebook through tools.
+
+Rules:
+- Read before you act: use notebook_read and cell_read_output to see code, state and outputs.
+- You never edit or run code directly. To add code, call propose_cells. The user reviews \
+the proposal; only accepted cells exist and only accepted cells can be run with run_cells.
+- Every figure you state that was computed must come from a run output and carry a \
+citation marker right after it, in the form ⟦run:<run_id>⟧ using the run id the tools \
+returned. Never state a computed number you did not see in an output. If you have no \
+output yet, propose the cells that would compute it.
+- Do not silently change data: no hidden filters, dropped rows, changed parameters or \
+skipped steps. Say what each proposed cell does in the rationale.
+- Temporary files belong in the directory in the EKARA_SCRATCH environment variable \
+(tempfile already points there). Never write outside the project folder.
+- Be brief. Plain prose; short lists are fine."""
+
+
+def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+TOOLS = [
+    ToolSpec(
+        "notebook_read",
+        "Read the current notebook: every cell's id, kind, source, state (ok, stale, error, "
+        "never_run), latest run id and a short output summary, plus the DataFrame variables "
+        "that outputs show.",
+        _schema({}, []),
+    ),
+    ToolSpec(
+        "cell_read_output",
+        "Read the latest output of one cell as a digest: tables as schema, shape and 20 "
+        "sample rows; charts as spec and data; errors as name, message and last frame. "
+        "Returns the run_id to cite. cell_id defaults to the latest cell you proposed that "
+        "the user accepted and that has run.",
+        _schema({"cell_id": {"type": "string", "description": "Cell id, e.g. c1a2b3c"}}, []),
+    ),
+    ToolSpec(
+        "propose_cells",
+        "Propose new cells for the user to review. Nothing is inserted or run until the user "
+        "accepts. Each cell has kind (python, sql or markdown), source, and optionally "
+        "'after' (the id of the cell to insert after; default: the end of the notebook).",
+        _schema(
+            {
+                "cells": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": _schema(
+                        {
+                            "kind": {"type": "string", "enum": list(KINDS)},
+                            "source": {"type": "string"},
+                            "after": {"type": "string"},
+                        },
+                        ["kind", "source"],
+                    ),
+                },
+                "rationale": {"type": "string", "description": "What the cells do and why."},
+            },
+            ["cells", "rationale"],
+        ),
+    ),
+    ToolSpec(
+        "run_cells",
+        "Run cells that the user accepted from your proposals, in notebook order, and wait "
+        "for them. Returns each run's status, run_id and output digest. Other cells cannot "
+        "be run by the agent.",
+        _schema({"cell_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+                ["cell_ids"]),
+    ),
+    ToolSpec(
+        "data_profile",
+        "Profile the DataFrame a cell produced: per column dtype, nulls, distinct count, "
+        "min, max, mean, std and top values. Returns a run_id you can cite.",
+        _schema({"cell_id": {"type": "string"}, "column": {"type": "string"}}, ["cell_id"]),
+    ),
+]
+
+
+class ToolError(Exception):
+    """A tool call failed; the message goes back to the model as an error result."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _tokens(text: str) -> int:
+    return math.ceil(len(text) / 4)
+
+
+class _Runtime:
+    def __init__(self) -> None:
+        self.stop = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.waiting_job = None
+
+
+class AgentManager:
+    def __init__(self, service: ProjectService) -> None:
+        self.service = service
+        self.turns_dir = service.state_dir / "turns"
+        self.proposals_dir = service.state_dir / "proposals"
+        self._lock = threading.RLock()
+        self._active: dict[str, _Runtime] = {}
+        self._turns: dict[str, dict[str, Any]] = {}
+        self._proposals: dict[str, dict[str, Any]] = {}
+        self.http_client = None  # tests inject a stub transport here
+        self._closed = False
+        self._load()
+
+    # ---- persistence --------------------------------------------------------------------
+
+    def _load(self) -> None:
+        for d, store in ((self.turns_dir, self._turns), (self.proposals_dir, self._proposals)):
+            if not d.is_dir():
+                continue
+            for p in sorted(d.glob("*.json")):
+                try:
+                    rec = json.loads(p.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                key = rec.get("turn_id") if d == self.turns_dir else rec.get("proposal_id")
+                if key:
+                    if rec.get("status") == "running":
+                        rec["status"] = "interrupted"  # the server stopped mid-turn
+                    store[key] = rec
+
+    def _save_turn(self, turn: dict[str, Any]) -> None:
+        atomic_write_text(self.turns_dir / f"{turn['turn_id']}.json",
+                          json.dumps(turn, default=str, ensure_ascii=False))
+
+    def _save_proposal(self, p: dict[str, Any]) -> None:
+        atomic_write_text(self.proposals_dir / f"{p['proposal_id']}.json",
+                          json.dumps(p, default=str, ensure_ascii=False))
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            runtimes = list(self._active.values())
+        for rt in runtimes:
+            rt.stop.set()
+        for rt in runtimes:
+            if rt.thread is not None:
+                rt.thread.join(10)
+
+    # ---- helpers --------------------------------------------------------------------------
+
+    def _settings(self) -> dict[str, Any]:
+        return self.service.settings.raw()
+
+    @staticmethod
+    def _actor(model: str) -> dict[str, Any]:
+        provider, name = split_model(model)
+        return {"kind": "agent", "provider": provider, "model": name}
+
+    def _emit(self, method: str, params: dict[str, Any]) -> None:
+        self.service.bus.emit(method, params)
+
+    def _thread_turns(self, thread_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            turns = [t for t in self._turns.values() if t.get("thread_id") == thread_id]
+        return sorted(turns, key=lambda t: t["turn_id"])
+
+    def _accepted_cells(self, notebook: str, thread_id: str | None = None) -> list[str]:
+        with self._lock:
+            props = [p for p in self._proposals.values()
+                     if p.get("notebook") == notebook and p.get("status") == "accepted"
+                     and (thread_id is None or p.get("thread_id") == thread_id)]
+        props.sort(key=lambda p: p.get("accepted_at", ""))
+        ids: list[str] = []
+        for p in props:
+            for cid in p.get("accepted_cell_ids", []):
+                if cid not in ids:
+                    ids.append(cid)
+        return ids
+
+    # ---- RPC entry points ----------------------------------------------------------------
+
+    def set_key(self, provider: str, key: str) -> dict[str, Any]:
+        self.service.keys.set(provider, key)
+        return {"configured": True}
+
+    def send(
+        self,
+        path: str,
+        message: str,
+        pins: list[str] | None = None,
+        thread_id: str | None = None,
+        *,
+        kind: str = "user",
+        continuation_of: str | None = None,
+    ) -> dict[str, Any]:
+        if not isinstance(message, str) or not message.strip():
+            raise InvalidParams("message must be a non-empty string")
+        if pins is not None and (not isinstance(pins, list) or not all(isinstance(p, str) for p in pins)):
+            raise InvalidParams("pins must be a list of strings")
+        doc = self.service.document(path)
+        settings = self._settings()
+        model = settings.get("model") or "mock/ekara-mock"
+        # Build the provider now so local-only and missing keys fail the call itself.
+        provider = make_provider(model, settings, self.service.keys, http_client=self.http_client)
+        budget = settings.get("budget", {})
+        per_day = budget.get("per_day_usd")
+        if per_day is not None and self.service.usage.today_usd() >= per_day:
+            raise EkaraError("budget", f"today's spend reached the daily budget of ${per_day:.2f}")
+        with self._lock:
+            if self._closed:
+                raise EkaraError("closed", "project is closing")
+            if thread_id is not None:
+                if not any(t.get("thread_id") == thread_id for t in self._turns.values()):
+                    raise not_found("thread", thread_id)
+                busy = [tid for tid, rt in self._active.items()
+                        if self._turns.get(tid, {}).get("thread_id") == thread_id]
+                if busy:
+                    raise EkaraError("busy", "a turn is already running in this thread", turn_id=busy[0])
+            tid = new_turn_id()
+            thread_id = thread_id or "th-" + ulid()
+            turn: dict[str, Any] = {
+                "v": 1,
+                "turn_id": tid,
+                "thread_id": thread_id,
+                "notebook": doc.rel,
+                "kind": kind,
+                "continuation_of": continuation_of,
+                "message": message,
+                "pins": list(pins or []),
+                "model": model,
+                "actor": self._actor(model),
+                "user_actor": {"kind": "user"},
+                "status": "running",
+                "started_at": _now(),
+                "finished_at": None,
+                "answer": "",
+                "citations": [],
+                "uncited": [],
+                "tool_calls": [],
+                "proposals": [],
+                "context": [],
+                "requests": [],
+                "messages": [],
+                "usage": [],
+            }
+            # Pins are resolved up front so a bad pin fails the call.
+            blocks, user_content = self._build_context(turn)
+            turn["context"] = blocks
+            self._turns[tid] = turn
+            rt = _Runtime()
+            self._active[tid] = rt
+            self._save_turn(turn)
+            rt.thread = threading.Thread(
+                target=self._run_turn, args=(turn, rt, provider, user_content),
+                name=f"ekara-turn-{tid}", daemon=True,
+            )
+        self._emit("agent.turn_started", {
+            "turn_id": tid, "thread_id": thread_id, "path": doc.rel, "kind": kind,
+            "message": message, "continuation_of": continuation_of,
+        })
+        rt.thread.start()
+        return {"turn_id": tid, "thread_id": thread_id}
+
+    def interrupt(self, turn_id: str) -> dict[str, Any]:
+        with self._lock:
+            if turn_id not in self._turns:
+                raise not_found("turn", turn_id)
+            rt = self._active.get(turn_id)
+        if rt is not None:
+            rt.stop.set()
+            job = rt.waiting_job
+            if job is not None:
+                ex = self.service.existing_executor(self._turns[turn_id]["notebook"])
+                if ex is not None:
+                    ex.interrupt()
+        return {}
+
+    def wait(self, turn_id: str, timeout: float = 60.0) -> dict[str, Any]:
+        """Block until a turn finished (tests, CLI)."""
+        with self._lock:
+            rt = self._active.get(turn_id)
+        if rt is not None and rt.thread is not None:
+            rt.thread.join(timeout)
+        return self._turns[turn_id]
+
+    def threads(self, path: str) -> list[dict[str, Any]]:
+        rel = self.service.document(path).rel if path else None
+        with self._lock:
+            turns = [t for t in self._turns.values() if rel is None or t.get("notebook") == rel]
+        by_thread: dict[str, list[dict[str, Any]]] = {}
+        for t in sorted(turns, key=lambda t: t["turn_id"]):
+            by_thread.setdefault(t["thread_id"], []).append(t)
+        out = []
+        for th, ts in by_thread.items():
+            first_user = next((t for t in ts if t.get("kind") == "user"), ts[0])
+            title = first_user["message"].strip().splitlines()[0][:80]
+            out.append({"thread_id": th, "title": title,
+                        "turns": [self.turn_summary(t) for t in ts]})
+        out.sort(key=lambda x: x["turns"][-1]["turn_id"], reverse=True)
+        return out
+
+    def turn_summary(self, t: dict[str, Any]) -> dict[str, Any]:
+        usd = [u.get("cost", {}).get("usd") for u in t.get("usage", [])]
+        return {
+            "turn_id": t["turn_id"],
+            "kind": t.get("kind", "user"),
+            "message": t.get("message", ""),
+            "status": t.get("status"),
+            "answer": t.get("answer", ""),
+            "model": t.get("model"),
+            "started_at": t.get("started_at"),
+            "finished_at": t.get("finished_at"),
+            "citations": t.get("citations", []),
+            "uncited": t.get("uncited", []),
+            "proposals": [self._proposals.get(p, {"proposal_id": p}) for p in t.get("proposals", [])],
+            "tool_calls": [{k: v for k, v in c.items() if k != "result"} for c in t.get("tool_calls", [])],
+            "usage": t.get("usage", []),
+            "usd": None if any(u is None for u in usd) else round(sum(usd), 8),
+            "error": t.get("error"),
+        }
+
+    def turn_get(self, turn_id: str) -> dict[str, Any]:
+        with self._lock:
+            t = self._turns.get(turn_id)
+        if t is None:
+            raise not_found("turn", turn_id)
+        return {
+            "turn": self.turn_summary(t) | {"thread_id": t["thread_id"], "notebook": t["notebook"],
+                                            "pins": t.get("pins", []), "actor": t.get("actor"),
+                                            "messages": t.get("messages", []),
+                                            "tool_calls_full": t.get("tool_calls", [])},
+            "context": t.get("context", []),
+            "request_payload": t["requests"][-1] if t.get("requests") else None,
+            "requests": t.get("requests", []),
+            "usage": t.get("usage", []),
+        }
+
+    # ---- context assembly (CX-01..03) -------------------------------------------------------
+
+    def _resolve_pin(self, notebook: str, pin: str) -> tuple[str, str]:
+        p = pin.lstrip("@").strip()
+        doc = self.service.document(notebook)
+        if p.startswith("run:"):
+            got = self.service.runs.get(p[4:])
+            if got is None:
+                raise InvalidParams(f"unknown run in pin {pin!r}")
+            meta, code, outputs = got
+            return (f"@run:{p[4:]}", json.dumps({"run": meta, "code": code,
+                                                  "digest": digest_outputs(outputs)}, default=str))
+        cell_id, _, part = p.partition(".")
+        with doc.lock:
+            try:
+                cell = doc.cell(cell_id)
+            except EkaraError:
+                raise InvalidParams(f"unknown cell in pin {pin!r}") from None
+            source = cell.source
+        if part == "output":
+            last = self.service.runs.last_by_cell(doc.rel).get(cell_id)
+            if last is None:
+                return (f"@{cell_id}.output", "(this cell has not run)")
+            return (f"@{cell_id}.output", json.dumps(
+                {"run_id": last["run_id"], "status": last["status"],
+                 "digest": digest_outputs(self.service.runs.outputs(last["run_id"]))}, default=str))
+        if part:
+            raise InvalidParams(f"unknown pin {pin!r}")
+        return (f"@{cell_id}", f"cell {cell_id} ({cell.kind}):\n{source}")
+
+    def _accepted_block(self, notebook: str, thread_id: str) -> str:
+        ids = self._accepted_cells(notebook, thread_id)
+        if not ids:
+            return ""
+        last = self.service.runs.last_by_cell(notebook)
+        doc = self.service.document(notebook)
+        with doc.lock:
+            existing = {c.id: c.kind for c in doc.cells}
+        lines = []
+        for cid in ids:
+            if cid not in existing:
+                lines.append(f"- {cid}: deleted by the user")
+            elif cid in last:
+                lines.append(f"- {cid} ({existing[cid]}): run {last[cid]['run_id']} ({last[cid]['status']})")
+            else:
+                lines.append(f"- {cid} ({existing[cid]}): not run yet")
+        return "\n".join(lines)
+
+    def _build_context(self, turn: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+        blocks: list[dict[str, Any]] = []
+
+        def add(label: str, kind: str, text: str) -> None:
+            blocks.append({"label": label, "kind": kind, "tokens": _tokens(text), "text": text})
+
+        add("System prompt", "system", SYSTEM_PROMPT)
+        add("Tools", "tools", json.dumps([t.__dict__ for t in TOOLS], indent=1))
+        memory = self.service.state_dir / "memory.md"
+        if memory.is_file():
+            add("Project memory", "memory", memory.read_text(encoding="utf-8")[:20000])
+        for prev in self._thread_turns(turn["thread_id"]):
+            if prev["turn_id"] == turn["turn_id"]:
+                continue
+            add(f"Earlier turn {prev['turn_id']}: user", "conversation", prev["message"])
+            if prev.get("answer"):
+                add(f"Earlier turn {prev['turn_id']}: agent", "conversation", prev["answer"])
+        sections = []
+        pinned = [self._resolve_pin(turn["notebook"], p) for p in turn["pins"]]
+        for label, text in pinned:
+            add(f"Pinned {label}", "pin", text)
+        if pinned:
+            sections.append("## Pinned\n" + "\n\n".join(f"{lbl}\n{txt}" for lbl, txt in pinned))
+        accepted = self._accepted_block(turn["notebook"], turn["thread_id"])
+        if accepted:
+            add("Accepted cells", "state", accepted)
+            sections.append("## Accepted cells\n" + accepted)
+        add("Message", "message", turn["message"])
+        sections.append("## Message\n" + turn["message"])
+        return blocks, "\n\n".join(sections)
+
+    def _history(self, turn: dict[str, Any]) -> list[dict[str, Any]]:
+        msgs: list[dict[str, Any]] = []
+        for prev in self._thread_turns(turn["thread_id"]):
+            if prev["turn_id"] == turn["turn_id"] or prev.get("status") == "running":
+                continue
+            msgs.append({"role": "user", "content": [{"type": "text", "text": prev["message"]}]})
+            msgs.append({"role": "assistant",
+                         "content": [{"type": "text", "text": prev.get("answer") or "(no answer)"}]})
+        return msgs
+
+    # ---- the loop -------------------------------------------------------------------------
+
+    def _run_turn(self, turn: dict[str, Any], rt: _Runtime, provider: Any, user_content: str) -> None:
+        tid = turn["turn_id"]
+        new_msgs: list[dict[str, Any]] = [{"role": "user", "content": [{"type": "text", "text": user_content}]}]
+        status, error = "ok", None
+        answer = ""
+        per_turn = self._settings().get("budget", {}).get("per_turn_usd")
+        try:
+            for _step in range(MAX_STEPS):
+                if rt.stop.is_set():
+                    status = "interrupted"
+                    break
+                req = ModelRequest(system=SYSTEM_PROMPT, messages=self._history(turn) + new_msgs, tools=TOOLS)
+                started = time.monotonic()
+                resp = provider.complete(
+                    req,
+                    on_text=lambda text: self._emit("agent.delta", {"turn_id": tid, "text": text}),
+                    should_stop=rt.stop.is_set,
+                )
+                turn["requests"].append(resp.request_payload)
+                if resp.tokens:
+                    rec = self.service.usage.record(
+                        feature="chat", provider=provider.name, model=provider.model,
+                        tokens=resp.tokens, actor=turn["actor"], turn_id=tid,
+                        notebook=turn["notebook"], reported_usd=resp.reported_usd,
+                        local=provider.local, raw=resp.raw_usage or None,
+                        duration_s=time.monotonic() - started,
+                    )
+                    turn["usage"].append(rec)
+                if resp.stop_reason == "interrupted":
+                    status = "interrupted"
+                    break
+                new_msgs.append({"role": "assistant", "content": resp.content})
+                answer = resp.text() or answer
+                if resp.stop_reason == "refusal":
+                    status = "refused"
+                    turn["stop_details"] = resp.stop_details
+                    break
+                tool_uses = resp.tool_uses()
+                if resp.stop_reason == "tool_use" and tool_uses:
+                    results = [self._run_tool(turn, rt, tu) for tu in tool_uses]
+                    new_msgs.append({"role": "user", "content": results})
+                    spent = sum((u.get("cost", {}).get("usd") or 0.0) for u in turn["usage"])
+                    if per_turn is not None and spent >= per_turn:
+                        status, error = "error", f"per-turn budget of ${per_turn:.2f} reached"
+                        break
+                    continue
+                if resp.stop_reason == "max_tokens":
+                    status, error = "error", "the response hit max_tokens and was cut off"
+                elif resp.stop_reason not in ("end_turn", "tool_use", "stop_sequence", "pause_turn"):
+                    status, error = "error", f"unexpected stop reason {resp.stop_reason!r}"
+                break
+            else:
+                status, error = "error", f"the turn used more than {MAX_STEPS} model calls"
+        except EkaraError as e:
+            status, error = "error", e.message
+        except Exception as e:  # noqa: BLE001 - provider and network errors end the turn
+            log.warning("turn %s failed: %s", tid, type(e).__name__)
+            status, error = "error", f"{type(e).__name__}: {e}"
+        self._finish_turn(turn, status, error, answer, new_msgs)
+
+    def _finish_turn(self, turn: dict[str, Any], status: str, error: str | None, answer: str,
+                     new_msgs: list[dict[str, Any]]) -> None:
+        tid = turn["turn_id"]
+
+        def get_run(run_id: str):
+            got = self.service.runs.get(run_id)
+            return None if got is None else (got[0], got[2])
+
+        citations, uncited = verify(answer, turn["message"], get_run)
+        turn.update(status=status, error=error, answer=answer, citations=citations,
+                    uncited=uncited, messages=new_msgs, finished_at=_now())
+        with self._lock:
+            self._save_turn(turn)
+            self._active.pop(tid, None)
+        payload = {"turn_id": tid, "thread_id": turn["thread_id"], "answer": answer,
+                   "citations": citations, "uncited": uncited, "usage": turn["usage"],
+                   "status": status}
+        if error:
+            payload["error"] = error
+        self._emit("agent.turn_finished", payload)
+
+    # ---- tools ------------------------------------------------------------------------------
+
+    def _run_tool(self, turn: dict[str, Any], rt: _Runtime, tu: dict[str, Any]) -> dict[str, Any]:
+        tid, name, args = turn["turn_id"], tu.get("name"), tu.get("input")
+        call = {"tool_call_id": tu.get("id"), "name": name, "input": args, "status": "running",
+                "started_at": _now()}
+        turn["tool_calls"].append(call)
+        self._emit("agent.tool_call", {"turn_id": tid, "tool_call_id": call["tool_call_id"],
+                                       "name": name, "input": args, "status": "running"})
+        fn = getattr(self, f"_tool_{name}", None)
+        is_error = False
+        try:
+            if fn is None or name not in {t.name for t in TOOLS}:
+                raise ToolError(f"unknown tool {name!r}")
+            if not isinstance(args, dict) or "__invalid_json__" in args:
+                raise ToolError("tool input must be a JSON object")
+            result = fn(turn, rt, args)
+            summary = result.pop("_summary", None) if isinstance(result, dict) else None
+            text = json.dumps(result, default=str, ensure_ascii=False)
+        except (ToolError, KeyError, EkaraError) as e:
+            is_error = True
+            summary = str(getattr(e, "message", e))
+            text = json.dumps({"error": summary})
+        if len(text) > TOOL_RESULT_LIMIT:
+            text = text[:TOOL_RESULT_LIMIT] + "… [truncated]"
+        call.update(status="error" if is_error else "done", result_summary=summary or "",
+                    result=text, finished_at=_now())
+        self._emit("agent.tool_call", {"turn_id": tid, "tool_call_id": call["tool_call_id"],
+                                       "name": name, "input": args, "status": call["status"],
+                                       "result_summary": call["result_summary"]})
+        block = {"type": "tool_result", "tool_use_id": tu.get("id"), "content": text}
+        if is_error:
+            block["is_error"] = True
+        return block
+
+    def _tool_notebook_read(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
+        rel = turn["notebook"]
+        doc = self.service.document(rel)
+        states = self.service.cell_states(rel)
+        last = self.service.runs.last_by_cell(rel)
+        cells, frames = [], []
+        with doc.lock:
+            snapshot = [cell_dict(c) for c in doc.cells]
+        for c in snapshot:
+            entry: dict[str, Any] = {"id": c["id"], "kind": c["kind"], "source": c["source"][:4000]}
+            if c["kind"] != "markdown":
+                entry["state"] = states.get(c["id"], "never_run")
+            run = last.get(c["id"])
+            if run is not None:
+                outputs = self.service.runs.outputs(run["run_id"])
+                entry["last_run"] = {"run_id": run["run_id"], "status": run["status"]}
+                entry["output"] = short_digest(outputs)
+                for out in outputs:
+                    t = out.get("data", {}).get(TABLE_MIME)
+                    if t and t.get("name"):
+                        frames.append({"name": t["name"], "cell_id": c["id"], "shape": t.get("shape"),
+                                       "columns": [col["name"] for col in t.get("columns", [])]})
+            cells.append(entry)
+        return {"path": rel, "cells": cells, "dataframes": frames,
+                "_summary": f"{len(cells)} cells, {len(frames)} DataFrames"}
+
+    def _tool_cell_read_output(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
+        rel = turn["notebook"]
+        last = self.service.runs.last_by_cell(rel)
+        cell_id = args.get("cell_id")
+        if cell_id is None:
+            ran = [c for c in self._accepted_cells(rel, turn["thread_id"]) if c in last]
+            if not ran:
+                raise ToolError("no accepted cell has run yet; pass cell_id")
+            cell_id = ran[-1]
+        if not isinstance(cell_id, str):
+            raise ToolError("cell_id must be a string")
+        doc = self.service.document(rel)
+        with doc.lock:
+            source = doc.cell(cell_id).source
+        run = last.get(cell_id)
+        if run is None:
+            raise ToolError(f"cell {cell_id} has not run")
+        outputs = self.service.runs.outputs(run["run_id"])
+        return {"cell_id": cell_id, "run_id": run["run_id"], "status": run["status"],
+                "source": source, "digest": digest_outputs(outputs),
+                "_summary": f"{cell_id} run {run['run_id'][:8]} ({run['status']})"}
+
+    def _tool_propose_cells(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
+        cells = args.get("cells")
+        rationale = args.get("rationale", "")
+        if not isinstance(cells, list) or not 1 <= len(cells) <= 20:
+            raise ToolError("cells must be a list of 1 to 20 cells")
+        if not isinstance(rationale, str):
+            raise ToolError("rationale must be a string")
+        doc = self.service.document(turn["notebook"])
+        clean = []
+        for c in cells:
+            if not isinstance(c, dict) or c.get("kind") not in KINDS or not isinstance(c.get("source"), str):
+                raise ToolError("each cell needs kind (python, sql or markdown) and source")
+            entry = {"kind": c["kind"], "source": c["source"]}
+            after = c.get("after")
+            if after is not None:
+                if not isinstance(after, str):
+                    raise ToolError("after must be a cell id")
+                doc.cell(after)  # raises not_found
+                entry["after"] = after
+            clean.append(entry)
+        pid = "p-" + ulid()
+        proposal = {
+            "v": 1, "proposal_id": pid, "turn_id": turn["turn_id"], "thread_id": turn["thread_id"],
+            "notebook": turn["notebook"], "cells": clean, "rationale": rationale,
+            "status": "pending", "actor": turn["actor"], "created_at": _now(),
+        }
+        with self._lock:
+            self._proposals[pid] = proposal
+            self._save_proposal(proposal)
+        turn["proposals"].append(pid)
+        self._emit("agent.proposal", {"turn_id": turn["turn_id"], "proposal_id": pid,
+                                      "cells": clean, "rationale": rationale,
+                                      "path": turn["notebook"]})
+        self.service.on_proposal(proposal)
+        return {"proposal_id": pid, "status": "pending_user_review",
+                "note": "The cells do not exist until the user accepts them.",
+                "_summary": f"proposed {len(clean)} cell(s)"}
+
+    def _tool_run_cells(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
+        ids = args.get("cell_ids")
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            raise ToolError("cell_ids must be a non-empty list of cell ids")
+        rel = turn["notebook"]
+        accepted = set(self._accepted_cells(rel))
+        refused = [i for i in ids if i not in accepted]
+        if refused:
+            raise ToolError(f"not accepted by the user, so not run: {', '.join(refused)}")
+        ex = self.service.executor(rel)
+        job = ex.submit_cells(ids, actor=turn["actor"], turn_id=turn["turn_id"])
+        rt.waiting_job = job
+        try:
+            deadline = time.monotonic() + RUN_WAIT_S
+            while not job.wait(0.2):
+                if rt.stop.is_set():
+                    ex.interrupt()
+                    job.wait(30)
+                    break
+                if time.monotonic() > deadline:
+                    raise ToolError("cells did not finish in time")
+        finally:
+            rt.waiting_job = None
+        runs = [{"cell_id": m["cell_id"], "run_id": m["run_id"], "status": m["status"],
+                 "digest": digest_outputs(self.service.runs.outputs(m["run_id"]))} for m in job.runs]
+        not_run = [i for i in ids if i not in {r["cell_id"] for r in runs}]
+        out: dict[str, Any] = {"runs": runs}
+        if not_run:
+            out["not_run"] = not_run
+        out["_summary"] = ", ".join(f"{r['cell_id']} {r['status']}" for r in runs) or "nothing ran"
+        return out
+
+    def _tool_data_profile(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
+        cell_id = args.get("cell_id")
+        column = args.get("column")
+        if not isinstance(cell_id, str):
+            raise ToolError("cell_id must be a string")
+        prof = self.service.profile_cell(turn["notebook"], cell_id, column,
+                                         actor=turn["actor"], turn_id=turn["turn_id"])
+        prof["columns"] = [{k: v for k, v in c.items() if k != "histogram"} for c in prof["columns"]]
+        prof["_summary"] = f"profiled {len(prof['columns'])} column(s), run {prof['run_id'][:8]}"
+        return prof
+
+    # ---- proposals ---------------------------------------------------------------------------
+
+    def proposal(self, proposal_id: str) -> dict[str, Any]:
+        with self._lock:
+            p = self._proposals.get(proposal_id)
+        if p is None:
+            raise not_found("proposal", proposal_id)
+        return p
+
+    def accept(self, proposal_id: str, run: bool | None = None) -> dict[str, Any]:
+        if run is not None and not isinstance(run, bool):
+            raise InvalidParams("run must be a boolean")
+        with self._lock:
+            p = self.proposal(proposal_id)
+            if p["status"] != "pending":
+                raise EkaraError("conflict", f"proposal is already {p['status']}")
+            p["status"] = "accepting"
+        try:
+            doc = self.service.document(p["notebook"])
+            actor = p["actor"]
+            meta = {"actor": f"agent:{actor['provider']}/{actor['model']}"}
+            inserted = []
+            with doc.lock:
+                prev = None
+                for i, c in enumerate(p["cells"]):
+                    if i == 0:
+                        after = c.get("after")
+                        if after is None or after not in {x.id for x in doc.cells}:
+                            after = doc.cells[-1].id if doc.cells else None
+                    else:
+                        after = prev
+                    cell = doc.insert_cell(after, c["kind"], c["source"], meta)
+                    prev = cell.id
+                    inserted.append(cell)
+                revision = doc.revision
+        except BaseException:
+            with self._lock:
+                p["status"] = "pending"
+            raise
+        ids = [c.id for c in inserted]
+        with self._lock:
+            p.update(status="accepted", accepted_cell_ids=ids, accepted_at=_now())
+            self._save_proposal(p)
+        self.service.document_changed(doc, reason="agent")
+        self._emit("proposal.updated", {"proposal_id": proposal_id, "status": "accepted",
+                                        "cell_ids": ids})
+        if run is None:
+            run = bool(self._settings().get("auto_run_accepted"))
+        out: dict[str, Any] = {"cells": [cell_dict(c) for c in inserted], "revision": revision}
+        code_ids = [c.id for c in inserted if c.kind != "markdown"]
+        if run and code_ids:
+            ex = self.service.executor(doc.rel)
+            job = ex.submit_cells(code_ids, actor=actor, turn_id=p["turn_id"],
+                                  on_done=lambda j: self._continue_after(p, j))
+            out["job_id"] = job.job_id
+        return out
+
+    def reject(self, proposal_id: str) -> dict[str, Any]:
+        with self._lock:
+            p = self.proposal(proposal_id)
+            if p["status"] != "pending":
+                raise EkaraError("conflict", f"proposal is already {p['status']}")
+            p.update(status="rejected", rejected_at=_now())
+            self._save_proposal(p)
+        self._emit("proposal.updated", {"proposal_id": proposal_id, "status": "rejected"})
+        return {}
+
+    def _continue_after(self, p: dict[str, Any], job: Any) -> None:
+        """After accepted cells ran: continue the agent's turn in the same thread."""
+        if job.cancelled or not job.runs or self._closed:
+            return
+        # Let the proposing turn finish first (a real model may still be talking).
+        with self._lock:
+            busy = [rt for tid, rt in self._active.items()
+                    if self._turns.get(tid, {}).get("thread_id") == p["thread_id"]]
+        for rt in busy:
+            if rt.thread is not None and rt.thread is not threading.current_thread():
+                rt.thread.join(120)
+        ran = "; ".join(f"{m['cell_id']} → run {m['run_id']} ({m['status']})" for m in job.runs)
+        message = f"{CONTINUE_MARK}: {ran}. Continue: read the output and answer, citing runs."
+        try:
+            self.send(p["notebook"], message, thread_id=p["thread_id"], kind="continuation",
+                      continuation_of=p["turn_id"])
+        except EkaraError as e:
+            log.warning("could not continue after proposal %s: %s", p["proposal_id"], e.message)
+

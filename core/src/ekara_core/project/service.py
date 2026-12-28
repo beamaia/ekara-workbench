@@ -81,11 +81,13 @@ class ProjectService:
 
     def _init_subsystems(self, start_watcher: bool) -> None:
         """Attach the subsystems: file activity, usage ledger, agent."""
+        from ekara_core.agent.manager import AgentManager
         from ekara_core.project.files import FileActivity
+        from ekara_core.usage.ledger import UsageLedger
 
         self.files = FileActivity(self, start=start_watcher)
-        self.usage = None
-        self.agent = None
+        self.usage = UsageLedger(self)
+        self.agent = AgentManager(self)
 
     # ---- lifecycle -------------------------------------------------------------------
 
@@ -163,6 +165,17 @@ class ProjectService:
             if ex is not None:
                 ex.emit_states()
 
+    def document_changed(self, doc: NotebookDocument, reason: str) -> None:
+        """A change not made by the client (e.g. accepted agent cells): publish it."""
+        self.bus.emit("notebook.changed", {
+            "path": doc.rel, "revision": doc.revision, "cells": doc.cell_dicts(),
+            "reason": reason, "conflicts": [],
+        })
+        self._changed(doc)
+
+    def on_proposal(self, proposal: dict[str, Any]) -> None:
+        """Hook: a proposal was created (cross-model review attaches here)."""
+
     def forget_document(self, rel: str) -> None:
         """The notebook file is being moved or deleted: stop its kernel, drop it."""
         with self._lock:
@@ -210,6 +223,16 @@ class ProjectService:
                 ex = KernelExecutor(self, doc.rel)
                 self._executors[doc.rel] = ex
             return ex
+
+    def cell_states(self, path: str) -> dict[str, str]:
+        """Cell states without starting a kernel when none is running."""
+        doc = self.document(path)
+        ex = self.existing_executor(doc.rel)
+        if ex is not None:
+            return ex.states()
+        from ekara_core.runner import compute_cell_states
+
+        return dict(compute_cell_states(doc.snapshot(), self.runlog, "", doc.rel))
 
     def existing_executor(self, rel: str) -> KernelExecutor | None:
         with self._lock:
@@ -486,3 +509,36 @@ class ProjectService:
         self, path: str, cell_id: str, column: str | None = None
     ) -> dict[str, Any]:
         return self.profile_cell(path, cell_id, column)
+
+    # ---- RPC: agent ------------------------------------------------------------------------
+
+    def rpc_agent_set_key(self, provider: str, key: str) -> dict[str, Any]:
+        return self.agent.set_key(provider, key)
+
+    def rpc_agent_send(
+        self, path: str, message: str, pins: list[str] | None = None, thread_id: str | None = None
+    ) -> dict[str, Any]:
+        return self.agent.send(path, message, pins, thread_id)
+
+    def rpc_agent_interrupt(self, turn_id: str) -> dict[str, Any]:
+        return self.agent.interrupt(turn_id)
+
+    def rpc_agent_threads(self, path: str) -> list[dict[str, Any]]:
+        return self.agent.threads(path)
+
+    def rpc_proposal_accept(self, proposal_id: str, run: bool | None = None) -> dict[str, Any]:
+        return self.agent.accept(proposal_id, run)
+
+    def rpc_proposal_reject(self, proposal_id: str) -> dict[str, Any]:
+        return self.agent.reject(proposal_id)
+
+    def rpc_turn_get(self, turn_id: str) -> dict[str, Any]:
+        return self.agent.turn_get(turn_id)
+
+    # ---- RPC: usage ------------------------------------------------------------------------
+
+    def rpc_usage_summary(self, days: float | None = None) -> dict[str, Any]:
+        return self.usage.summary(days)
+
+    def rpc_usage_export_csv(self) -> dict[str, Any]:
+        return {"path": self.usage.export_csv()}
