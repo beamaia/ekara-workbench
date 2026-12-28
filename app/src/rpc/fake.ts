@@ -530,7 +530,13 @@ export class FakeBackend {
       const tcid = "tc" + hex(6);
       this.later(300, () => this.emit("agent.tool_call", { turn_id, tool_call_id: tcid, name: "propose_cells", input: { cells: proposal.cells }, status: "running" }));
       this.later(420, () => {
-        this.emit("agent.proposal", { turn_id, proposal_id, cells: proposal.cells, rationale: table?.name ? `Summarise \`${table.name}\` before answering, so every figure comes from a run.` : "Check the kernel responds." });
+        const rv = this.settings.review_model;
+        const review_id = "rv" + hex(6);
+        const author_family = this.settings.model.split("/")[0];
+        this.later(1400, () => this.emit("review.finished", { proposal_id, review: rv
+          ? { review_id, status: "done", verdict: "concerns", findings: [{ severity: "medium", line: 1, kind: "summary_only", text: "describe() skips non-numeric columns; status and region are not summarised." }], reviewer_model: rv, reviewer_family: rv.split("/")[0], author_family, independent: rv.split("/")[0] !== author_family }
+          : { review_id, status: "unavailable", reason: "No review model is set.", author_family, independent: false } }));
+        this.emit("agent.proposal", { turn_id, proposal_id, review: { review_id, status: "pending", author_family, independent: false }, cells: proposal.cells, rationale: table?.name ? `Summarise \`${table.name}\` before answering, so every figure comes from a run.` : "Check the kernel responds." });
         this.emit("agent.tool_call", { turn_id, tool_call_id: tcid, name: "propose_cells", input: { cells: proposal.cells }, status: "done", result_summary: "1 cell proposed" });
       });
       turn.answer = "I proposed 1 cell. Accept it to run.";
@@ -754,6 +760,12 @@ export class FakeBackend {
       if (!e) throw Object.assign(new Error("no such file event"), { kind: "not_found" });
       return { event: this.fileEvent({ op: "restore", path: e.path, size: e.size, actor: { kind: "user" } }) };
     },
+    "agent.estimate": ({ message, pins }) => {
+      const blocks = [{ label: "System prompt", kind: "system", tokens: 812 }, { label: "Tools", kind: "tools", tokens: 1460 }, ...(pins ?? []).map((p) => ({ label: `Pinned ${p}`, kind: "pin", tokens: 120 })), { label: "This message", kind: "message", tokens: Math.ceil(message.length / 4) }];
+      const tokens = blocks.reduce((a, b) => a + b.tokens, 0);
+      return { model: this.settings.model, tokens, usd: this.settings.model.startsWith("mock/") ? 0 : (tokens * 5) / 1e6, source: "estimate" as const, price_table: "2026-12-01", blocks };
+    },
+    "review.get": ({ review_id }) => ({ review_id, status: "unavailable" as const, author_family: "mock", independent: false }),
     "files.scratch": () => [
       { session: "s1", path: ".ekara/scratch/s1/tmp_profile.json", abs_path: `${ROOT}/.ekara/scratch/s1/tmp_profile.json`, size: 2310, mtime: new Date(Date.now() - 4.5 * 3600_000).toISOString() },
       { session: "s1", path: ".ekara/scratch/s1/tmpa81kq2/part-0.parquet", abs_path: `${ROOT}/.ekara/scratch/s1/tmpa81kq2/part-0.parquet`, size: 48_120, mtime: new Date(Date.now() - 4.4 * 3600_000).toISOString() },

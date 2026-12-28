@@ -141,7 +141,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
                 onRun: () => { if (!isMd) void runCells([cell.id]); else select(cell.id, false); },
                 onRunAdvance: () => void advance(false),
                 onRunInsert: () => void advance(true),
-                onEscape: () => { select(cell.id, false); requestAnimationFrame(() => ref.current?.focus()); },
+                onEscape: () => { select(cell.id, false); ref.current?.focus({ preventScroll: true }); },
                 onFocus: () => { if (!editing || !selected) select(cell.id, true); },
                 onArrowOut: (dir) => {
                   const c = cellsNow();

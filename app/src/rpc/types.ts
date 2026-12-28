@@ -233,6 +233,8 @@ export interface Methods {
   "files.delete": [{ path: string }, { event: FileEvent }];
   "files.restore": [{ file_event_id: string }, { event: FileEvent }];
   "files.scratch": [Record<string, never> | undefined, ScratchFile[]];
+  "review.get": [{ review_id: string }, ReviewSummary & { request_payload?: unknown; usage?: UsageRecord[]; [k: string]: unknown }];
+  "agent.estimate": [{ path: string; message: string; pins?: string[]; thread_id?: string }, Estimate];
   "usage.summary": [{ days?: number }, UsageSummary];
   "usage.export_csv": [Record<string, never> | undefined, { path: string }];
 }
@@ -250,7 +252,31 @@ export interface ToolCallEvent {
   result_summary?: string;
 }
 
+export interface ReviewFinding { severity: "high" | "medium" | "low"; line?: number; kind: string; text: string }
+
+export interface ReviewSummary {
+  review_id: string;
+  status: "pending" | "done" | "error" | "unavailable";
+  reason?: string;
+  verdict?: "ok" | "concerns" | "reject";
+  findings?: ReviewFinding[];
+  reviewer_model?: string;
+  reviewer_family?: string;
+  author_family: string;
+  independent: boolean;
+}
+
+export interface Estimate {
+  model: string;
+  tokens: number;
+  usd: number | null;
+  source: "estimate";
+  price_table?: string;
+  blocks: { label: string; kind: string; tokens: number }[];
+}
+
 export interface ProposalEvent {
+  review?: ReviewSummary;
   turn_id: string;
   path?: string;
   proposal_id: string;
@@ -277,6 +303,7 @@ export interface Events {
   "cell.finished": { path: string; id: string; run: RunSummary; outputs: Output[] };
   "cell.states": { path: string; states: Record<string, CellState> };
   "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent"; conflicts?: string[] };
+  "review.finished": { proposal_id: string; review: ReviewSummary };
   "proposal.updated": { proposal_id: string; status: "accepted" | "rejected"; cell_ids?: string[] };
   "kernel.status": { path: string; status: KernelStatus };
   /** Not in contract v0; sent by the server at the start of every turn, including automatic continuations. */

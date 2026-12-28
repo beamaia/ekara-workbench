@@ -36,7 +36,7 @@ const P: Record<string, string> = {
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   filter: "M4 5h16l-6 8v6l-4-2v-4z",
   sidebar: "M3 5h18v14H3zM9 5v14",
-  panel: "M3 5h18v14H3zM3 14h18",
+  panel: "M3 5h18v14H3zM15 5v14",
   command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
   zap: "M13 2 4 14h7l-1 8 9-12h-7z",
   arrowUp: "M12 19V5M6 11l6-6 6 6",

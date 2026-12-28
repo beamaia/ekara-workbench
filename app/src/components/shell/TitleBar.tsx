@@ -27,6 +27,9 @@ export function TitleBar() {
   const setBottomTab = useApp((s) => s.setBottomTab);
   const setSettingsOpen = useApp((s) => s.setSettingsOpen);
   const setPalette = useApp((s) => s.setPalette);
+  const leftOpen = useApp((s) => s.leftOpen);
+  const rightOpen = useApp((s) => s.rightOpen);
+  const toggleColumn = useApp((s) => s.toggleColumn);
   const resolved = resolvedTheme(theme);
   const dayBudget = settings?.budget.per_day_usd;
   const overBudget = dayBudget ? today >= dayBudget * 0.8 : false;
@@ -90,6 +93,8 @@ export function TitleBar() {
           <strong style={overBudget ? { color: "var(--ek-stale)" } : undefined}>{formatUsd(today)}</strong> today
         </button>
         <span className="tb-sep" />
+        <button type="button" className={`icon-btn${leftOpen ? "" : " off"}`} title={leftOpen ? "Hide notebooks and files" : "Show notebooks and files"} aria-pressed={leftOpen} aria-label="Toggle files column" onClick={() => toggleColumn("left")}><Icon name="sidebar" /></button>
+        <button type="button" className={`icon-btn${rightOpen ? "" : " off"}`} title={rightOpen ? "Hide chat and inspector" : "Show chat and inspector"} aria-pressed={rightOpen} aria-label="Toggle chat column" onClick={() => toggleColumn("right")}><Icon name="panel" /></button>
         <button type="button" className="icon-btn" data-testid="theme-toggle"
           title={`Theme: ${theme === "system" ? `system (${resolved})` : theme}. Click for ${resolved === "dark" ? "light" : "dark"}.`}
           aria-label={`Switch to ${resolved === "dark" ? "light" : "dark"} theme`}

@@ -53,6 +53,7 @@ a { color: var(--ek-accent-text); }
 .icon-btn.sm { width: 22px; height: 22px; }
 .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .icon-btn.active { color: var(--ek-accent-text); background: var(--ek-accent-soft); }
+.icon-btn.off { color: var(--ek-text-faint); }
 
 kbd, .kbd {
   display: inline-block; min-width: 18px; padding: 0 4px;

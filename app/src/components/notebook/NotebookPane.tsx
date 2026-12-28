@@ -32,6 +32,7 @@ export function NotebookPane() {
   const turnOrder = useApp((s) => s.turnOrder);
   const proposals = useApp((s) => s.proposals);
   const list = useApp((s) => s.notebookList);
+  const createNotebook = useApp((s) => s.createNotebook);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const ghosts = useMemo(() => (nb && path ? ghostAnchors({ turns, turnOrder, proposals } as never, path, nb.cells) : {}), [nb, path, turns, turnOrder, proposals]);
 
@@ -40,7 +41,8 @@ export function NotebookPane() {
       <div className="empty" style={{ height: "100%" }}>
         <Icon name="notebook" size={28} />
         <strong>{list.length ? "Pick a notebook on the left" : "No notebooks yet"}</strong>
-        <span>Notebooks are plain <code>.py</code> files in the project folder.</span>
+        <span>Notebooks are plain <code>.py</code> files in the project folder, readable in any editor and in git.</span>
+        {!list.length && <button type="button" className="btn primary" data-testid="create-first" onClick={() => void createNotebook("analysis.py")}><Icon name="plus" size={13} /> Create analysis.py</button>}
       </div>
     );
   }

@@ -71,12 +71,23 @@ test("notebook, agent proposal, cited answer, themes", async ({ page }) => {
   await expect(first.getByTestId("cell-outputs")).toContainText("rows 3");
   await expect(first.getByTestId("table-grid")).toContainText("3 rows × 2 cols");
 
-  // 3. Ask the mock agent and accept its proposal.
+  // Use the mock reviewer so proposals get a cross-model review badge.
+  await page.getByTestId("open-settings").click();
+  await page.getByLabel(/Review model/).fill("mock/ekara-mock");
+  await page.getByTestId("settings-save").click();
+
+  // 3. Ask the mock agent and accept its proposal. The pre-send estimate shows first.
   await page.getByTestId("composer").fill("What is in df?");
+  await expect(page.getByTestId("estimate")).toContainText("tokens");
   await page.keyboard.press("Enter");
   const card = page.locator(".proposal.card[data-status=pending]");
   await expect(card).toBeVisible();
   await expect(card).toContainText("df.describe()");
+  const review = card.getByTestId("review");
+  await expect(review).toBeVisible();
+  await expect(review).not.toContainText("pending", { timeout: 30_000 });
+  await expect(review).toContainText(/review|reviewer/);
+  await page.screenshot({ path: join(SHOTS, "smoke-review.png") });
   await card.getByTestId("accept-run").click();
   await expect(page.locator(".proposal.card[data-status=accepted]")).toBeVisible();
 

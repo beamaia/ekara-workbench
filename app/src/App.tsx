@@ -29,6 +29,8 @@ export function App() {
   const [left, setLeft] = usePersistedSize(`ekara.size.left.${key}`, 260);
   const [right, setRight] = usePersistedSize(`ekara.size.right.${key}`, 420);
   const [bottom, setBottom] = usePersistedSize(`ekara.size.bottom.${key}`, 300);
+  const leftOpen = useApp((s) => s.leftOpen);
+  const rightOpen = useApp((s) => s.rightOpen);
 
   useEffect(() => {
     const client = getClient();
@@ -77,15 +79,19 @@ export function App() {
     <div className="app">
       <TitleBar />
       <div className="columns">
-        <div className="col col-left" style={{ width: left }}>
-          <ErrorBoundary label="The files column"><LeftColumn /></ErrorBoundary>
-        </div>
-        <Splitter size={left} onChange={setLeft} min={180} max={520} label="Resize files column" onReset={() => setLeft(260)} />
+        {leftOpen && (
+          <>
+            <div className="col col-left" style={{ width: left }}>
+              <ErrorBoundary label="The files column"><LeftColumn /></ErrorBoundary>
+            </div>
+            <Splitter size={left} onChange={setLeft} min={180} max={520} label="Resize files column" onReset={() => setLeft(260)} />
+          </>
+        )}
         <main className="col col-center" aria-label="Notebook">
           <ErrorBoundary label="The notebook"><NotebookPane /></ErrorBoundary>
         </main>
-        <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(420)} />
-        <div className="col col-right" style={{ width: right }}>
+        {rightOpen && <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(420)} />}
+        <div className={`col col-right${rightOpen ? "" : " collapsed"}`} style={{ width: right }}>
           <div className="right-split">
             <ErrorBoundary label="The chat"><ChatPanel /></ErrorBoundary>
           </div>

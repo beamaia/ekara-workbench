@@ -1,7 +1,7 @@
 // Pure state transitions for server notifications. The Zustand store applies these; tests call them directly.
 import type {
   Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, ProposedCell,
-  RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
+  ReviewSummary, RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
 } from "../rpc/types";
 
 export interface NotebookData {
@@ -28,6 +28,7 @@ export interface ProposalData {
   status: "pending" | "accepting" | "accepted" | "rejected" | "error";
   acceptedCellIds?: string[];
   error?: string;
+  review?: ReviewSummary;
 }
 
 export interface TurnData {
@@ -77,7 +78,7 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
   }
   for (const pr of t.proposals ?? []) {
     const st = pr.status === "accepted" || pr.status === "rejected" ? pr.status : "pending";
-    proposals[pr.proposal_id] = { proposal_id: pr.proposal_id, turn_id: t.turn_id, cells: pr.cells, rationale: pr.rationale, status: d.proposals[pr.proposal_id]?.status ?? st, acceptedCellIds: pr.accepted_cell_ids };
+    proposals[pr.proposal_id] = { proposal_id: pr.proposal_id, turn_id: t.turn_id, cells: pr.cells, rationale: pr.rationale, status: d.proposals[pr.proposal_id]?.status ?? st, acceptedCellIds: pr.accepted_cell_ids ?? (pr as { cell_ids?: string[] }).cell_ids, review: pr.review };
     items.push({ type: "proposal", id: pr.proposal_id });
   }
   if (t.answer) items.push({ type: "text", text: t.answer });
@@ -209,7 +210,13 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       const e = p as Events["agent.proposal"];
       const d2 = patchTurn(d, e.turn_id, (t) => (t.items.some((i) => i.type === "proposal" && i.id === e.proposal_id) ? t : { ...t, path: t.path ?? e.path, items: [...t.items, { type: "proposal", id: e.proposal_id }] }));
       const prev = d2.proposals[e.proposal_id];
-      return { ...d2, proposals: { ...d2.proposals, [e.proposal_id]: { proposal_id: e.proposal_id, turn_id: e.turn_id, cells: e.cells, rationale: e.rationale, status: prev?.status ?? "pending", acceptedCellIds: prev?.acceptedCellIds } } };
+      return { ...d2, proposals: { ...d2.proposals, [e.proposal_id]: { proposal_id: e.proposal_id, turn_id: e.turn_id, cells: e.cells, rationale: e.rationale, status: prev?.status ?? "pending", acceptedCellIds: prev?.acceptedCellIds, review: prev?.review ?? e.review } } };
+    }
+    case "review.finished": {
+      const e = p as Events["review.finished"];
+      const pr = d.proposals[e.proposal_id];
+      if (!pr) return d;
+      return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, review: e.review } } };
     }
     case "proposal.updated": {
       const e = p as Events["proposal.updated"];

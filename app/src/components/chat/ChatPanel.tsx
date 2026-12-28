@@ -5,7 +5,8 @@ import { renderAnswer, renderMarkdown } from "../../lib/markdown";
 import { citationSummary } from "../../lib/citations";
 import { sumUsage } from "../../lib/usage";
 import { formatTokens, formatUsd, clockTime } from "../../lib/format";
-import { insertMention, mentionAt, mentionOptions, type MentionOption } from "../../lib/mentions";
+import { extractPins, insertMention, mentionAt, mentionOptions, type MentionOption } from "../../lib/mentions";
+import type { Estimate } from "../../rpc/types";
 import { Icon } from "../common/Icon";
 import { ProposalView } from "./ProposalView";
 
@@ -98,6 +99,24 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
   );
 });
 
+/** Debounced agent.estimate for the draft (CX-03 / UC-07). */
+function useEstimate(draft: string): Estimate | null {
+  const call = useApp((s) => s.call);
+  const path = useApp((s) => s.activePath);
+  const thread = useApp((s) => (s.activePath ? s.activeThread[s.activePath] : undefined));
+  const [est, setEst] = useState<Estimate | null>(null);
+  useEffect(() => {
+    if (!path || !draft.trim()) { setEst(null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      const pins = extractPins(draft);
+      call("agent.estimate", { path, message: draft, pins: pins.length ? pins : undefined, thread_id: thread }).then((r) => live && setEst(r), () => live && setEst(null));
+    }, 450);
+    return () => { live = false; clearTimeout(t); };
+  }, [draft, path, thread, call]);
+  return est;
+}
+
 function Composer() {
   const draft = useApp((s) => s.composerDraft);
   const setDraft = useApp((s) => s.setComposerDraft);
@@ -109,6 +128,7 @@ function Composer() {
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
   const [sending, setSending] = useState(false);
+  const estimate = useEstimate(draft);
   const options: MentionOption[] = useMemo(
     () => (mention && nb ? mentionOptions(nb.cells, (id) => (nb.outputs[id]?.length ?? 0) > 0, mention.query) : []),
     [mention, nb],
@@ -194,6 +214,11 @@ function Composer() {
         <span><kbd>↵</kbd> send · <kbd>⇧</kbd><kbd>↵</kbd> newline · <kbd>@</kbd> pin</span>
         <span style={{ flex: 1 }} />
         {streaming && <span>agent working…</span>}
+        {estimate && !streaming && (
+          <span className="estimate num" data-testid="estimate" title={`Pre-send estimate for ${estimate.model}: ${estimate.blocks.map((b) => `${b.label} ${b.tokens}`).join(" · ")}. About 4 characters per token; input of the first request only.`}>
+            ≈ {formatTokens(estimate.tokens)} tokens · {estimate.usd === null ? "unpriced" : `${formatUsd(estimate.usd)} est.`}
+          </span>
+        )}
         {settings?.budget.per_turn_usd !== undefined && <span title="Per-turn budget">limit {formatUsd(settings.budget.per_turn_usd)}/turn</span>}
       </div>
     </div>

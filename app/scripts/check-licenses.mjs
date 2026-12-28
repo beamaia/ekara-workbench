@@ -8,8 +8,9 @@ const ALLOWED = /^(MIT|ISC|BSD-2-Clause|BSD-3-Clause|0BSD|Apache-2\.0|BlueOak-1\
 const EXCEPTIONS = {
   argparse: "PSF-2.0 (permissive); used only by markdown-it's CLI entry, not bundled",
   lightningcss: "MPL-2.0; Vite build-time CSS tool, dev dependency, not shipped",
-  "lightningcss-linux-x64-gnu": "MPL-2.0; native binary of lightningcss, build-time only",
 };
+// Platform binaries of lightningcss (lightningcss-linux-x64-gnu, -musl, -darwin-arm64, ...).
+const exceptionFor = (name) => EXCEPTIONS[name] ?? (name.startsWith("lightningcss-") ? "MPL-2.0; native binary of lightningcss, build-time only" : undefined);
 const root = new URL("..", import.meta.url).pathname;
 const nm = join(root, "node_modules");
 const bad = [];
@@ -26,7 +27,7 @@ function check(dir) {
   const parts = String(lic ?? "UNKNOWN").replace(/[()]/g, "").split(/\s+OR\s+/);
   const and = String(lic ?? "").replace(/[()]/g, "").split(/\s+AND\s+/);
   const ok = lic && (parts.some((x) => ALLOWED.test(x.trim())) || (and.length > 1 && and.every((x) => ALLOWED.test(x.trim()))));
-  if (!ok && EXCEPTIONS[p.name]) { console.log(`exception ${p.name}@${p.version}: ${EXCEPTIONS[p.name]}`); return; }
+  if (!ok && exceptionFor(p.name)) { console.log(`exception ${p.name}@${p.version}: ${exceptionFor(p.name)}`); return; }
   if (!ok) bad.push(`${p.name}@${p.version}: ${lic ?? "UNKNOWN"}`);
 }
 

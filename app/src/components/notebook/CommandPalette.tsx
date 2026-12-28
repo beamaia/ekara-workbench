@@ -33,6 +33,8 @@ export function CommandPalette() {
       { id: "ctx", group: "Panels", label: "Show context inspector", icon: "eye", run: () => s.setBottomTab("context") },
       { id: "usage", group: "Panels", label: "Show usage and cost", icon: "chart", run: () => s.setBottomTab("usage") },
       { id: "bottom", group: "Panels", label: "Toggle bottom panel", icon: "panel", run: () => s.toggleBottom() },
+      { id: "left", group: "Panels", label: "Toggle notebooks and files column", icon: "sidebar", run: () => s.toggleColumn("left") },
+      { id: "right", group: "Panels", label: "Toggle chat column", icon: "panel", run: () => s.toggleColumn("right") },
       { id: "theme", group: "App", label: `Switch to ${resolvedTheme(s.theme) === "dark" ? "light" : "dark"} theme`, icon: resolvedTheme(s.theme) === "dark" ? "sun" : "moon", run: () => s.setTheme(resolvedTheme(s.theme) === "dark" ? "light" : "dark") },
       { id: "theme-sys", group: "App", label: "Follow system theme", icon: "sun", run: () => s.setTheme("system") },
       { id: "settings", group: "App", label: "Settings: model, keys, budgets", icon: "gear", run: () => s.setSettingsOpen(true) },

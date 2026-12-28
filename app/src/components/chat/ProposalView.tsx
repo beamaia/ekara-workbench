@@ -4,6 +4,7 @@ import { useApp } from "../../store/app";
 import { diffLines } from "../../lib/diff";
 import { Icon } from "../common/Icon";
 import { CellEditor } from "../notebook/CellEditor";
+import { ReviewBadge } from "./ReviewBadge";
 
 function Diff({ source }: { source: string }) {
   const lines = diffLines("", source);
@@ -39,6 +40,11 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
       <div className={`proposal ${variant} done`} data-testid="proposal" data-status={p.status}>
         <Icon name={p.status === "accepted" ? "check" : "x"} size={13} />
         <span>{p.status === "accepted" ? `Accepted · ${p.cells.length} cell${p.cells.length === 1 ? "" : "s"} added` : "Rejected"}</span>
+        {p.review?.status === "done" && (
+          <span className={`review-mini r-${p.review.verdict ?? "ok"}`} title={p.review.independent ? `independent review · ${p.review.reviewer_model}` : `same-family review · not independent (${p.review.reviewer_model})`}>
+            review {p.review.verdict ?? "ok"}{p.review.findings?.length ? ` · ${p.review.findings.length}` : ""}{p.review.independent ? "" : " · same family"}
+          </span>
+        )}
         {p.status === "accepted" && p.acceptedCellIds?.[0] && (
           <button type="button" className="btn ghost sm" onClick={() => {
             select(p.acceptedCellIds![0]);
@@ -57,8 +63,17 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
         <span className="proposal-title">Proposed {p.cells.length === 1 ? "cell" : `${p.cells.length} cells`}</span>
         <span className="pill s-queued" title="Nothing runs until you accept">not run</span>
         <span className="proposal-where hint">{where} · by {model ?? "agent"}</span>
+        {variant === "card" && (
+          <button type="button" className="link-btn proposal-show" onClick={() => {
+            const el = document.querySelector<HTMLElement>(`.proposal.ghost[data-proposal-id="${p.proposal_id}"]`);
+            el?.scrollIntoView({ block: "center", behavior: "smooth" });
+            el?.classList.add("flash");
+            setTimeout(() => el?.classList.remove("flash"), 1200);
+          }}>show in notebook</button>
+        )}
       </div>
       {p.rationale && <div className="proposal-why">{p.rationale}</div>}
+      <ReviewBadge review={p.review} />
       {p.cells.map((c, i) => (
         <div key={i} className="proposal-cell">
           <div className="proposal-cell-kind"><span className={`tag k-${c.kind}`}>{c.kind}</span>{p.cells.length > 1 && <span className="hint">cell {i + 1} of {p.cells.length}</span>}</div>

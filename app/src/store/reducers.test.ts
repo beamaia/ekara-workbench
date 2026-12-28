@@ -102,6 +102,12 @@ describe("v0.1 events", () => {
     expect(d.proposals.p1).toMatchObject({ status: "accepted", acceptedCellIds: ["c5"] });
     expect(reduce(d, "proposal.updated", { proposal_id: "nope", status: "rejected" })).toBe(d);
   });
+  it("review.finished attaches the review to its proposal", () => {
+    let d = reduce(base(), "agent.proposal", { turn_id: "t1", proposal_id: "p1", cells: [{ kind: "python", source: "x" }], rationale: "", review: { review_id: "rv1", status: "pending", author_family: "mock", independent: false } });
+    expect(d.proposals.p1.review?.status).toBe("pending");
+    d = reduce(d, "review.finished", { proposal_id: "p1", review: { review_id: "rv1", status: "done", verdict: "concerns", findings: [{ severity: "high", kind: "silent_change", text: "drops rows" }], reviewer_model: "openrouter/google/gemini-4-neon", reviewer_family: "google", author_family: "anthropic", independent: true } });
+    expect(d.proposals.p1.review).toMatchObject({ status: "done", verdict: "concerns", independent: true });
+  });
   it("restores a turn from agent.threads history", () => {
     const d = restoreTurn(base(), { thread_id: "th1" }, "a.py", {
       turn_id: "t5", kind: "user", message: "q", status: "ok", answer: "4 ⟦run:r1⟧", started_at: "2026-12-28T00:00:00Z",

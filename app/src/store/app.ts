@@ -39,6 +39,8 @@ export interface AppState extends Data {
   theme: ThemePref;
   bottomTab: BottomTab;
   bottomOpen: boolean;
+  leftOpen: boolean;
+  rightOpen: boolean;
   drawer: Drawer | null;
   paletteOpen: boolean;
   settingsOpen: boolean;
@@ -71,6 +73,7 @@ export interface AppState extends Data {
   setTheme(t: ThemePref): void;
   setBottomTab(t: BottomTab): void;
   toggleBottom(): void;
+  toggleColumn(which: "left" | "right"): void;
   openDrawer(d: Drawer | null): void;
   setPalette(open: boolean): void;
   setSettingsOpen(open: boolean): void;
@@ -86,6 +89,23 @@ let toastId = 0;
 const editTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const editPromises = new Map<string, Promise<unknown>>();
 const EDIT_DEBOUNCE_MS = 400;
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function writeFlag(key: string, v: boolean): boolean {
+  try {
+    localStorage.setItem(key, v ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+  return v;
+}
 
 function readTheme(): ThemePref {
   try {
@@ -154,7 +174,9 @@ export const useApp = create<AppState>((set, get) => {
     contextTurn: null,
     theme: readTheme(),
     bottomTab: "runlog",
-    bottomOpen: true,
+    bottomOpen: readFlag("ekara.open.bottom"),
+    leftOpen: readFlag("ekara.open.left"),
+    rightOpen: readFlag("ekara.open.right"),
     drawer: null,
     paletteOpen: false,
     settingsOpen: false,
@@ -460,10 +482,14 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     setBottomTab(t) {
-      set({ bottomTab: t, bottomOpen: true });
+      set({ bottomTab: t, bottomOpen: writeFlag("ekara.open.bottom", true), rightOpen: writeFlag("ekara.open.right", true) });
     },
     toggleBottom() {
-      set((s) => ({ bottomOpen: !s.bottomOpen }));
+      set((s) => ({ bottomOpen: writeFlag("ekara.open.bottom", !s.bottomOpen) }));
+    },
+    toggleColumn(which) {
+      if (which === "left") set((s) => ({ leftOpen: writeFlag("ekara.open.left", !s.leftOpen) }));
+      else set((s) => ({ rightOpen: writeFlag("ekara.open.right", !s.rightOpen) }));
     },
     openDrawer(d) {
       set({ drawer: d });
