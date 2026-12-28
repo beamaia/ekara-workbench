@@ -386,7 +386,6 @@ export const useApp = create<AppState>((set, get) => {
       await get().flushEdits();
       const runnable = ids.filter((id) => n.cells.find((c) => c.id === id)?.kind !== "markdown");
       if (!runnable.length) return;
-      if (get().kernelLost[n.path]) get().dismissKernelLost(n.path);
       patchNb(n.path, (x) => ({ ...x, states: { ...x.states, ...Object.fromEntries(runnable.map((id) => [id, x.states[id] === "running" ? "running" : "queued"])) } }));
       await guard(get().call("cell.run", { path: n.path, ids: runnable }), "Run failed");
     },
@@ -394,6 +393,7 @@ export const useApp = create<AppState>((set, get) => {
     async runAll() {
       const n = nb();
       if (!n) return;
+      if (get().kernelLost[n.path]) get().dismissKernelLost(n.path);
       await get().flushEdits();
       await guard(get().call("notebook.run_all", { path: n.path }), "Run all failed");
     },
@@ -407,6 +407,7 @@ export const useApp = create<AppState>((set, get) => {
       const n = nb();
       if (!n) return;
       const r = await guard(get().call("kernel.restart", { path: n.path }), "Restart failed");
+      if (get().kernelLost[n.path]) get().dismissKernelLost(n.path);
       if (r) {
         patchNb(n.path, (x) => ({ ...x, states: Object.fromEntries(x.cells.map((c) => [c.id, c.kind === "markdown" ? "ok" : "never_run"])) }));
         get().toast("Kernel restarted. All cells are now never run.", "info");

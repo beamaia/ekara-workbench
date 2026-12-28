@@ -26,7 +26,8 @@ export function ZoomSurface({ img, onInfo, height = "100%" }: { img: ViewerImage
   const fitZoom = useCallback(() => {
     const b = box.current?.getBoundingClientRect();
     if (!b || !nat) return 1;
-    return Math.min(1, (b.width - 24) / nat.w, (b.height - 24) / nat.h);
+    // Fit fills the view; small images (CV crops, thumbnails) are enlarged up to 8×, drawn pixelated.
+    return Math.min(8, (b.width - 24) / nat.w, (b.height - 24) / nat.h);
   }, [nat]);
   const center = useCallback((zoom: number) => {
     const b = box.current?.getBoundingClientRect();
@@ -52,6 +53,13 @@ export function ZoomSurface({ img, onInfo, height = "100%" }: { img: ViewerImage
       return { zoom, x: px - (px - v.x) * k, y: py - (py - v.y) * k, fit: false };
     });
   };
+  // Wheel zooms the image, so it must not scroll the drawer or page behind (React wheel listeners are passive).
+  useEffect(() => {
+    const el = box.current!;
+    const stop = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener("wheel", stop, { passive: false });
+    return () => el.removeEventListener("wheel", stop);
+  }, []);
   // Expose controls to the parent toolbar through a custom event on the element.
   useEffect(() => {
     const el = box.current!;
@@ -65,7 +73,7 @@ export function ZoomSurface({ img, onInfo, height = "100%" }: { img: ViewerImage
 
   return (
     <div className="zoom-surface" ref={box} style={{ height }} data-testid="zoom-surface"
-      onWheel={(e) => { e.preventDefault(); const b = box.current!.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - b.left, e.clientY - b.top); }}
+      onWheel={(e) => { const b = box.current!.getBoundingClientRect(); zoomAt(Math.exp(-Math.max(-600, Math.min(600, e.deltaY)) * 0.0025), e.clientX - b.left, e.clientY - b.top); }}
       onDoubleClick={() => (view.fit ? actual() : fit())}
       onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; }}
       onPointerMove={(e) => { const d = drag.current; if (d) setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y, fit: false })); }}

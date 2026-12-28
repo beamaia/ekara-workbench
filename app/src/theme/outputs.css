@@ -33,9 +33,9 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .img-ref-meta { font-size: var(--ek-fs-xs); }
 .gallery-wrap { display: grid; gap: 6px; justify-items: start; }
 .gallery-head { font-size: var(--ek-fs-xs); }
-.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; width: 100%; max-height: calc(2 * 104px + 6px); overflow: hidden; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, 104px); grid-auto-rows: 104px; gap: 6px; width: 100%; max-height: calc(2 * 104px + 6px); overflow: hidden; }
 .gallery.all { max-height: none; }
-.thumb { padding: 0; border: 1px solid var(--ek-border); border-radius: var(--ek-radius-sm); background: var(--ek-surface-2); aspect-ratio: 1; overflow: hidden; cursor: zoom-in; }
+.thumb { padding: 0; width: 104px; height: 104px; border: 1px solid var(--ek-border); border-radius: var(--ek-radius-sm); background: var(--ek-surface-2); overflow: hidden; cursor: zoom-in; }
 .thumb:hover { border-color: var(--ek-focus); }
 .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
 

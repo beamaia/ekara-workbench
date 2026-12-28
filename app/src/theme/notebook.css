@@ -4,9 +4,11 @@
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; flex: none;
   background: var(--ek-surface); border-bottom: 1px solid var(--ek-border); color: var(--ek-text-muted);
 }
-.nb-path { font-weight: 600; color: var(--ek-text); font-size: var(--ek-fs-md); }
+.nb-path { font-weight: 600; color: var(--ek-text); font-size: var(--ek-fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; flex: 0 1 auto; }
 .nb-saved { font-size: var(--ek-fs-xs); }
-.nb-counts { display: flex; gap: 4px; }
+.nb-counts { display: flex; gap: 4px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
+.nb-counts .pill { flex: none; }
+.nb-toolbar > .btn, .nb-saved { flex: none; }
 .nb-scroll { flex: 1; overflow: auto; scroll-padding: 24px; }
 .nb-cells { max-width: 1040px; margin: 0 auto; padding: 18px 20px 120px 8px; display: grid; gap: 10px; }
 .cell-wrap { display: grid; gap: 8px; min-width: 0; }

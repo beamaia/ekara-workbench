@@ -74,10 +74,10 @@ export function TitleBar() {
           kernel {kernel === "dead" ? "died" : kernel ?? "idle"}
         </span>
       )}
-      {activePath && kernelLost && kernel !== "dead" && (
-        <button type="button" className="pill s-stale kernel-lost" data-testid="kernel-lost" title="The kernel died and restarted. Variables from before are gone; run the cells you need again. Click to dismiss."
+      {activePath && kernelLost && (
+        <button type="button" className="pill s-stale kernel-lost" data-testid="kernel-lost" title="The kernel died. Variables from before are gone; the next run starts a fresh kernel. Run all rebuilds state. Click to dismiss."
           onClick={() => dismissKernelLost(activePath)}>
-          <Icon name="alert" size={11} /> kernel restarted · variables lost
+          <Icon name="alert" size={11} /> {kernel === "dead" ? "kernel died" : "kernel restarted"} · variables lost
         </button>
       )}
       {conn !== "open" && (

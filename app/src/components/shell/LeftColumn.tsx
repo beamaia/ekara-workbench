@@ -137,7 +137,9 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
   const [dst, setDst] = useState(e.path);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const gone = e.op === "delete" || !!e.movedTo;
-  const op = e.movedTo ? { sym: "→", label: `moved to ${e.movedTo}`, cls: "op-move" } : OP[e.op];
+  // A file created and then rewritten reads as created, with its write count (CV-r1-04).
+  const shownOp = e.op === "modify" && e.firstOp === "create" ? "create" : e.op;
+  const op = e.movedTo ? { sym: "→", label: `moved to ${e.movedTo}`, cls: "op-move" } : OP[shownOp];
   const items = (): MenuItem[] => [
     { label: "Preview", icon: "eye", disabled: gone, onSelect: () => openDrawer({ kind: "file", path: e.path, abs_path: e.abs_path }) },
     { label: "Copy absolute path", icon: "copy", onSelect: () => void copyText(e.abs_path).then(() => toast("Path copied", "ok")) },

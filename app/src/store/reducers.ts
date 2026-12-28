@@ -58,6 +58,8 @@ export interface FileEntry extends FileEvent {
   count: number;
   first_ts: string;
   movedTo?: string;
+  /** the op of the first event we saw for this path (create + later writes reads as "created") */
+  firstOp?: FileEvent["op"];
 }
 
 export interface Data {
@@ -302,7 +304,8 @@ export function ghostAnchors(d: Data, path: string, cells: Cell[]): Record<strin
 export function foldFile(index: Record<string, FileEntry>, e: FileEvent): Record<string, FileEntry> {
   const prev = index[e.path];
   const n = e.count ?? 1;
-  index[e.path] = { ...e, count: (prev?.count ?? 0) + n, first_ts: prev?.first_ts ?? e.first_ts ?? e.ts, movedTo: undefined };
+  const firstOp = prev && !prev.movedTo && prev.op !== "delete" ? prev.firstOp ?? prev.op : e.op;
+  index[e.path] = { ...e, count: (prev?.count ?? 0) + n, first_ts: prev?.first_ts ?? e.first_ts ?? e.ts, movedTo: undefined, firstOp };
   if (e.op === "move" && e.src && index[e.src]) index[e.src] = { ...index[e.src], movedTo: e.path };
   return index;
 }

@@ -63,7 +63,7 @@ export function NotebookPane() {
         <span className="nb-saved hint" data-testid="save-state">{pending ? "saving…" : "saved"}</span>
         <span className="nb-counts">
           {(["dead", "error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k === "dead" ? "kernel died" : k.replace("_", " ")}</span> : null)}
-          {nWarn > 0 && <span className="pill s-stale" title="Cells that use a name defined further down"><Icon name="alert" size={10} /> {nWarn} uses before definition</span>}
+          {nWarn > 0 && <span className="pill s-stale" title="Cells that use a name defined further down"><Icon name="alert" size={10} /> {nWarn === 1 ? "1 cell uses a name defined below" : `${nWarn} cells use names defined below`}</span>}
         </span>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn sm" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom"><Icon name="play" size={11} /> Run all</button>
