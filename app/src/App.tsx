@@ -13,6 +13,7 @@ import { SettingsDialog } from "./components/chat/SettingsDialog";
 import { Toasts } from "./components/shell/Toasts";
 import { useGlobalKeys } from "./components/notebook/keys";
 import { Icon } from "./components/common/Icon";
+import { ErrorBoundary } from "./components/common/ErrorBoundary";
 
 export function App() {
   const init = useApp((s) => s.init);
@@ -77,20 +78,20 @@ export function App() {
       <TitleBar />
       <div className="columns">
         <div className="col col-left" style={{ width: left }}>
-          <LeftColumn />
+          <ErrorBoundary label="The files column"><LeftColumn /></ErrorBoundary>
         </div>
         <Splitter size={left} onChange={setLeft} min={180} max={520} label="Resize files column" onReset={() => setLeft(260)} />
         <main className="col col-center" aria-label="Notebook">
-          <NotebookPane />
+          <ErrorBoundary label="The notebook"><NotebookPane /></ErrorBoundary>
         </main>
         <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(420)} />
         <div className="col col-right" style={{ width: right }}>
           <div className="right-split">
-            <ChatPanel />
+            <ErrorBoundary label="The chat"><ChatPanel /></ErrorBoundary>
           </div>
           {bottomOpen && <Splitter direction="h" size={bottom} onChange={setBottom} min={140} max={720} invert label="Resize bottom panel" onReset={() => setBottom(300)} />}
           <div className={`bottom-panel${bottomOpen ? "" : " collapsed"}`} style={{ height: bottom }}>
-            <BottomPanel />
+            <ErrorBoundary label="The inspector"><BottomPanel /></ErrorBoundary>
           </div>
         </div>
       </div>

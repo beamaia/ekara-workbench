@@ -44,6 +44,7 @@ export const MIME_ROWCOUNT = "application/vnd.ekara.rowcount+json";
 
 export interface TableData {
   name?: string;
+  /** Required for cell outputs; files.preview tables may omit it. */
   shape: [number, number];
   /** `index: true` marks a non-default DataFrame index sent as leading columns (v0.1). */
   columns: { name: string; dtype: string; index?: boolean }[];

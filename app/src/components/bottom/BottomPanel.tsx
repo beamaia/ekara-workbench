@@ -18,7 +18,7 @@ function RunLog() {
   const openDrawer = useApp((s) => s.openDrawer);
   const settingsModel = useApp((s) => s.settings?.model ?? "");
   const [actor, setActor] = useState<ActorFilter>("all");
-  const [kinds, setKinds] = useState({ run: true, tool: true, file: false });
+  const [kinds, setKinds] = useState({ run: true, tool: true, file: false, profile: false });
   const cellIndex = useMemo(() => {
     const m: Record<string, string> = {};
     for (const n of Object.values(nbs)) n.cells.forEach((c, i) => (m[c.id] = `${n.path} · cell ${i + 1}`));
@@ -27,7 +27,7 @@ function RunLog() {
   const items = useMemo<LogItem[]>(() => {
     const out: LogItem[] = [];
     for (const r of runs)
-      out.push({ ts: r.started_at, actor: r.actor, kind: "run", key: r.run_id, title: `${r.kind === "profile" ? "profiled" : "ran"} ${r.cell_id}`, detail: `${cellIndex[r.cell_id] ?? ""} · ${formatDuration(r.duration_s)}${r.error_name ? ` · ${r.error_name}` : ""}`, status: r.status, onClick: () => openDrawer({ kind: "run", run_id: r.run_id }) });
+      if (r.kind !== "profile" || kinds.profile) out.push({ ts: r.started_at, actor: r.actor, kind: "run", key: r.run_id, title: `${r.kind === "profile" ? "profiled" : "ran"} ${r.cell_id}`, detail: `${cellIndex[r.cell_id] ?? ""} · ${formatDuration(r.duration_s)}${r.error_name ? ` · ${r.error_name}` : ""}`, status: r.status, onClick: () => openDrawer({ kind: "run", run_id: r.run_id }) });
     for (const id of order) {
       const t = turns[id];
       for (const tc of Object.values(t.tools)) {
@@ -36,7 +36,7 @@ function RunLog() {
       }
     }
     for (const f of files) out.push({ ts: f.ts, actor: f.actor, kind: "file", key: f.file_event_id, title: `${f.op} ${f.path}`, detail: f.run_id ? `during run ${shortId(f.run_id, 10)}` : f.turn_id ? `turn ${shortId(f.turn_id, 10)}` : "", status: f.op, onClick: f.op === "delete" ? undefined : () => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path }) });
-    return out.filter((i) => kinds[i.kind] && (actor === "all" || i.actor.kind === actor)).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 400);
+    return out.filter((i) => kinds[i.kind as "run" | "tool" | "file"] && (actor === "all" || i.actor.kind === actor)).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 400);
   }, [runs, turns, order, files, kinds, actor, cellIndex, openDrawer, settingsModel]);
   return (
     <div className="bp-body">
@@ -47,8 +47,8 @@ function RunLog() {
           ))}
         </div>
         <span style={{ flex: 1 }} />
-        {(["run", "tool", "file"] as const).map((k) => (
-          <label key={k} className="mini-check"><input type="checkbox" checked={kinds[k]} onChange={(e) => setKinds({ ...kinds, [k]: e.target.checked })} />{k === "run" ? "cell runs" : k === "tool" ? "tool calls" : "files"}</label>
+        {(["run", "tool", "file", "profile"] as const).map((k) => (
+          <label key={k} className="mini-check"><input type="checkbox" checked={kinds[k]} onChange={(e) => setKinds({ ...kinds, [k]: e.target.checked })} />{k === "run" ? "runs" : k === "tool" ? "tools" : k === "file" ? "files" : "profiles"}</label>
         ))}
       </div>
       <div className="timeline" data-testid="run-log">
@@ -205,7 +205,7 @@ function UsagePanel() {
                 </div>
               ))}
             </div>
-            <div className="vbar-axis hint num"><span>{byDay[0]?.day.slice(5)}</span><span>today</span></div>
+            <div className="vbar-axis hint num"><span>{byDay[0]?.day.slice(5)}</span>{byDay.every((d) => d.usd === 0) && <span>no spend in this range{tokens && tokens.input + tokens.output > 0 ? " (free or local models)" : ""}</span>}<span>today</span></div>
           </div>
           <div className="usage-card">
             <h4>By model</h4>
@@ -260,9 +260,9 @@ export function BottomPanel() {
   const setTab = useApp((s) => s.setBottomTab);
   const open = useApp((s) => s.bottomOpen);
   const toggle = useApp((s) => s.toggleBottom);
-  const runs = useApp((s) => s.runs.length);
+  const runs = useApp((s) => s.runs.filter((r) => r.kind !== "profile").length);
   const tabs: { id: BottomTab; label: string; count?: number }[] = [
-    { id: "runlog", label: "Run log", count: runs },
+    { id: "runlog", label: "Run log", count: runs || undefined },
     { id: "context", label: "Context" },
     { id: "usage", label: "Usage" },
   ];

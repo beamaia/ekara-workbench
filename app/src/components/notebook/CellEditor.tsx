@@ -3,7 +3,7 @@ import { EditorState, Compartment, Prec, Annotation, type Extension } from "@cod
 import { EditorView, keymap, drawSelection, highlightActiveLine, placeholder as cmPlaceholder, highlightSpecialChars } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, syntaxHighlighting, HighlightStyle, indentUnit } from "@codemirror/language";
-import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap, closeCompletion } from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap, closeCompletion, completionStatus } from "@codemirror/autocomplete";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { python } from "@codemirror/lang-python";
 import { sql, PostgreSQL } from "@codemirror/lang-sql";
@@ -87,7 +87,16 @@ export function CellEditor({ source, kind, autoFocus, readOnly = false, handlers
         { key: "Shift-Enter", run: (v) => (closeCompletion(v), h.current.onRunAdvance(), true) },
         { key: "Mod-Enter", run: (v) => (closeCompletion(v), h.current.onRun(), true) },
         { key: "Alt-Enter", run: (v) => (closeCompletion(v), h.current.onRunInsert(), true) },
-        { key: "Escape", run: (v) => (closeCompletion(v) ? true : (h.current.onEscape(), true)) },
+        {
+          key: "Escape",
+          // A visible completion popup takes the first Escape (as in JupyterLab); otherwise leave edit mode.
+          run: (v) => {
+            const visible = completionStatus(v.state) === "active";
+            closeCompletion(v);
+            if (!visible) h.current.onEscape();
+            return true;
+          },
+        },
         {
           key: "ArrowUp",
           run: (v) => {

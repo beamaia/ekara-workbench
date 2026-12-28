@@ -6,6 +6,7 @@ import { Icon } from "../common/Icon";
 import { OutputArea } from "../outputs/OutputArea";
 import { TableGrid, fmtPct } from "../outputs/TableGrid";
 import { CellEditor } from "../notebook/CellEditor";
+import { ErrorBoundary } from "../common/ErrorBoundary";
 import { actorTitle, formatBytes, formatDuration, formatNumber } from "../../lib/format";
 import { copyCitation } from "../../lib/citations";
 
@@ -155,6 +156,10 @@ export function Drawers() {
   const openDrawer = useApp((s) => s.openDrawer);
   if (!d) return null;
   const close = () => openDrawer(null);
+  return <ErrorBoundary key={JSON.stringify(d).slice(0, 200)} label="This panel"><DrawerFor d={d} close={close} /></ErrorBoundary>;
+}
+
+function DrawerFor({ d, close }: { d: Drawer; close: () => void }) {
   switch (d.kind) {
     case "run": return <RunDrawer run_id={d.run_id} onClose={close} />;
     case "profile": return <ProfileDrawer d={d} onClose={close} />;

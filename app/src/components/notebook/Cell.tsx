@@ -155,7 +155,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
           <div className="cell-md prose" onDoubleClick={() => select(cell.id, true)} title="Double-click to edit" dangerouslySetInnerHTML={{ __html: mdHtml }} />
         )}
         {!isMd && (
-          <OutputArea outputs={outputs} ctx={{ path, cellId: cell.id, onAskAgent: () => setComposerDraft(`@${cell.id}.output Fix this error. `) }} />
+          <OutputArea outputs={outputs} ctx={{ path, cellId: cell.id, runId: lastRun?.run_id, onAskAgent: () => setComposerDraft(`@${cell.id}.output Fix this error. `) }} />
         )}
       </div>
     </div>

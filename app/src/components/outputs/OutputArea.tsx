@@ -9,10 +9,12 @@ import { HtmlFrame } from "./HtmlFrame";
 import { RowCountStrip } from "./RowCountStrip";
 import { TableGrid } from "./TableGrid";
 import { VegaView } from "./VegaView";
+import { ErrorBoundary } from "../common/ErrorBoundary";
 
 export interface OutputCtx {
   path?: string;
   cellId?: string;
+  runId?: string;
   onAskAgent?: () => void;
 }
 
@@ -29,7 +31,7 @@ function ImageOut({ src, alt }: { src: string; alt: string }) {
 
 function Rich({ data, ctx, index }: { data: Record<string, unknown>; ctx: OutputCtx; index: number }) {
   if (data[MIME_ROWCOUNT]) return <RowCountStrip data={data[MIME_ROWCOUNT] as RowCountData} />;
-  if (data[MIME_TABLE]) return <TableGrid table={data[MIME_TABLE] as TableData} source={ctx.path && ctx.cellId ? { path: ctx.path, cell_id: ctx.cellId } : undefined} />;
+  if (data[MIME_TABLE]) return <TableGrid table={data[MIME_TABLE] as TableData} source={ctx.path && ctx.cellId ? { path: ctx.path, cell_id: ctx.cellId, run_id: ctx.runId } : undefined} />;
   if (data[MIME_VEGALITE]) return <VegaView spec={data[MIME_VEGALITE] as Record<string, unknown>} cellId={ctx.cellId} />;
   if (data["text/html"]) return <HtmlFrame html={str(data["text/html"])} />;
   if (data["image/png"]) return <ImageOut src={`data:image/png;base64,${str(data["image/png"]).trim()}`} alt={`Output ${index + 1}`} />;
@@ -50,7 +52,8 @@ export const OutputArea = memo(function OutputArea({ outputs, ctx }: { outputs: 
       {outputs.map((o, i) => {
         if (o.output_type === "stream") return <AnsiText key={i} text={joinText(o.text)} className={o.name === "stderr" ? "stderr" : "stdout"} />;
         if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} />;
-        if (o.output_type === "display_data" || o.output_type === "execute_result") return <div key={i} className="out-item"><Rich data={o.data ?? {}} ctx={ctx} index={i} /></div>;
+        if (o.output_type === "display_data" || o.output_type === "execute_result")
+          return <div key={i} className="out-item"><ErrorBoundary label={`Output ${i + 1} (${Object.keys(o.data ?? {})[0] ?? "empty"})`} compact><Rich data={o.data ?? {}} ctx={ctx} index={i} /></ErrorBoundary></div>;
         return <pre key={i} className="code-block">{JSON.stringify(o, null, 2)}</pre>;
       })}
     </div>

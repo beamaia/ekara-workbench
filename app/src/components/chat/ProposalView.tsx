@@ -55,9 +55,8 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
       <div className="proposal-head">
         <span className="avatar a-agent"><Icon name="spark" size={11} /></span>
         <span className="proposal-title">Proposed {p.cells.length === 1 ? "cell" : `${p.cells.length} cells`}</span>
-        <span className="hint">{where} · by {model ?? "agent"}</span>
-        <span style={{ flex: 1 }} />
         <span className="pill s-queued" title="Nothing runs until you accept">not run</span>
+        <span className="proposal-where hint">{where} · by {model ?? "agent"}</span>
       </div>
       {p.rationale && <div className="proposal-why">{p.rationale}</div>}
       {p.cells.map((c, i) => (
@@ -82,10 +81,10 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
       ))}
       {p.status === "error" && <div className="proposal-err"><Icon name="alert" size={12} /> {p.error}</div>}
       <div className="proposal-actions">
-        <button type="button" className="btn primary sm" disabled={busy} data-testid="accept-run" onClick={() => void accept(p.proposal_id, true, editing ? drafts : undefined)}>
+        <button type="button" className={`btn sm${autoRun !== false ? " primary" : ""}`} disabled={busy} data-testid="accept-run" onClick={() => void accept(p.proposal_id, true, editing ? drafts : undefined)}>
           {busy ? <Icon name="restart" size={12} className="spin" /> : <Icon name="play" size={11} />} {edited ? "Accept edited & run" : "Accept & run"}
         </button>
-        <button type="button" className="btn sm" disabled={busy} data-testid="accept" onClick={() => void accept(p.proposal_id, false, editing ? drafts : undefined)}>
+        <button type="button" className={`btn sm${autoRun === false ? " primary" : ""}`} disabled={busy} data-testid="accept" onClick={() => void accept(p.proposal_id, false, editing ? drafts : undefined)}>
           <Icon name="check" size={12} /> {edited ? "Accept edited" : "Accept"}
         </button>
         <button type="button" className={`btn ghost sm${editing ? " on" : ""}`} disabled={busy} aria-pressed={editing} onClick={() => { setEditing(!editing); setDrafts(p.cells.map((c) => c.source)); }}>
@@ -96,7 +95,7 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
           <Icon name="x" size={12} /> Reject
         </button>
       </div>
-      {autoRun && <div className="hint">Auto-run is on: after accepted cells run, the agent continues on its own.</div>}
+      <div className="hint">“Accept &amp; run” runs the cell and lets the agent continue with the result. “Accept” only adds it.</div>
     </div>
   );
 }

@@ -114,3 +114,63 @@ test("notebook, agent proposal, cited answer, themes", async ({ page }) => {
 
   expect(errors).toEqual([]);
 });
+
+test("keyboard command mode and file actions", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(url);
+  await page.getByTestId("new-notebook").click();
+  await page.getByTestId("new-notebook-input").fill("keys.py");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("notebook-path")).toHaveText("keys.py");
+  const cells = page.getByTestId("cell");
+  await typeInEditor(page, cells.first(), 'open("out.txt", "w").write("hello")');
+  // Escape → command mode (the first Escape may only close autocomplete, as in JupyterLab);
+  // B inserts below, M makes it markdown, DD deletes it.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("b");
+  await expect(cells).toHaveCount(2);
+  await page.keyboard.press("m");
+  await expect(cells.nth(1)).toHaveClass(/k-markdown/);
+  await page.keyboard.press("d");
+  await page.keyboard.press("d");
+  await expect(cells).toHaveCount(1);
+  // Shift+Enter in command mode runs the selected cell.
+  await cells.first().click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Shift+Enter");
+  await expect(cells.first().locator("[data-state=ok]")).toBeVisible({ timeout: 60_000 });
+
+  // The file the cell wrote shows up, attributed to the cell's run.
+  const row = page.locator('[data-testid=file-row][data-path="out.txt"]').first();
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.locator(".file-name").click();
+  await expect(page.getByTestId("file-preview")).toContainText("hello");
+  await page.keyboard.press("Escape");
+
+  // Move it, then delete to trash, then restore.
+  await row.getByRole("button", { name: /Actions for out.txt/ }).click();
+  await page.getByRole("menuitem", { name: /Move or rename/ }).click();
+  await page.locator(".dialog input").fill("moved/out.txt");
+  await page.locator(".dialog .btn.primary").click();
+  const moved = page.locator('[data-testid=file-row][data-path="moved/out.txt"]').first();
+  await expect(moved).toBeVisible();
+  await moved.getByRole("button", { name: /Actions for/ }).click();
+  await page.getByRole("menuitem", { name: /Delete to trash/ }).click();
+  await page.locator(".dialog .btn.primary").click();
+  const deleted = page.locator('[data-testid=file-row][data-path="moved/out.txt"].op-delete').first();
+  await expect(deleted).toBeVisible();
+  await deleted.getByRole("button", { name: /Actions for/ }).click();
+  await page.getByRole("menuitem", { name: /Restore from trash/ }).click();
+  await expect(page.locator('[data-testid=file-row][data-path="moved/out.txt"].op-restore').first()).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, "smoke-files.png") });
+
+  // Command palette opens with Ctrl+K and runs a command.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("usage");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("usage-panel")).toBeVisible();
+  expect(errors).toEqual([]);
+});

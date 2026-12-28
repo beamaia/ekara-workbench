@@ -208,3 +208,7 @@ pre.code-block {
 .prose table { border-collapse: collapse; font-size: var(--ek-fs-sm); }
 .prose th, .prose td { border: 1px solid var(--ek-border); padding: 3px 8px; }
 .prose .ek-math-block { overflow-x: auto; padding: 4px 0; }
+
+.render-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px; padding: 8px 10px; border-radius: var(--ek-radius); background: var(--ek-error-soft); color: var(--ek-error); font-size: var(--ek-fs-sm); }
+.render-error.compact { margin: 0; }
+.render-error span { color: var(--ek-text); }

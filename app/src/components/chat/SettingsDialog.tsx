@@ -69,7 +69,7 @@ export function SettingsDialog() {
         </label>
         <label className="check">
           <input type="checkbox" checked={settings.auto_run_accepted} onChange={(e) => void update({ auto_run_accepted: e.target.checked })} />
-          <span><b>Auto-continue after accepted cells run</b><br /><span className="hint">When off, accepted cells run and you click Continue to let the agent read the results.</span></span>
+          <span><b>Run accepted cells by default</b><br /><span className="hint">Makes “Accept &amp; run” the primary action on proposals: the cells run and the agent continues with the results. When off, “Accept” (add without running) is primary.</span></span>
         </label>
       </section>
       <section className="settings-sec">

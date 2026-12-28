@@ -80,10 +80,13 @@ export function Sparkline({ p, width = 80, height = 18 }: { p?: ColumnProfile; w
   return <span className="spark-empty" style={{ width, height }} />;
 }
 
+/** Profiles per (notebook, cell, run): data.profile records a run in the core, so ask once per cell run. */
+const profileCache = new Map<string, Promise<{ cols: ColumnProfile[]; from: "core" | "sample"; sampleRows?: number }>>();
+
 export interface TableGridProps {
   table: TableData;
-  /** Notebook path + cell id, when this table is a live cell output (enables data.profile and the drawer). */
-  source?: { path: string; cell_id: string };
+  /** Notebook path + cell id (+ the run that produced it), when this table is a live cell output. */
+  source?: { path: string; cell_id: string; run_id?: string };
   maxHeight?: number;
   compact?: boolean;
 }
@@ -96,29 +99,36 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const call = useApp((s) => s.call);
   const openDrawer = useApp((s) => s.openDrawer);
   const scroller = useRef<HTMLDivElement>(null);
-  const cols = table.columns;
-  const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, table.rows, i)), [cols, table.rows]);
+  const cols = table.columns ?? [];
+  const rows = table.rows ?? [];
+  const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, rows, i)), [cols, rows]);
   const ownIndex = cols.some((c) => c.index);
-  const idxW = ownIndex ? 0 : Math.max(40, String(table.rows.length).length * 8 + 18);
+  const idxW = ownIndex ? 0 : Math.max(40, String(rows.length).length * 8 + 18);
 
   useEffect(() => {
     let live = true;
     const local = () => live && setProfiles({ cols: profileTable(table), from: "rows" });
     if (!source) { local(); return; }
-    call("data.profile", { path: source.path, cell_id: source.cell_id })
-      .then((r) => live && setProfiles({ cols: r.columns, from: r.source === "output_sample" ? "sample" : "core", sampleRows: r.sample_rows }))
-      .catch(local);
+    const key = `${source.path}|${source.cell_id}|${source.run_id ?? ""}|${table.shape?.join("x") ?? ""}`;
+    let p = profileCache.get(key);
+    if (!p) {
+      p = call("data.profile", { path: source.path, cell_id: source.cell_id }).then((r) => ({ cols: r.columns, from: r.source === "output_sample" ? ("sample" as const) : ("core" as const), sampleRows: r.sample_rows }));
+      profileCache.set(key, p);
+      p.catch(() => profileCache.delete(key));
+      if (profileCache.size > 300) profileCache.delete(profileCache.keys().next().value!);
+    }
+    p.then((r) => live && setProfiles(r)).catch(local);
     return () => { live = false; };
-  }, [source?.path, source?.cell_id, table, call]);
+  }, [source?.path, source?.cell_id, source?.run_id, table, call]);
 
   const view = useMemo(() => {
-    let idx = table.rows.map((_, i) => i);
+    let idx = rows.map((_, i) => i);
     const fs = Object.entries(filters).map(([c, e]) => [Number(c), makeFilter(e, isNumeric(cols[Number(c)]?.dtype ?? ""))] as const).filter(([, f]) => f);
-    if (fs.length) idx = idx.filter((r) => fs.every(([c, f]) => f!(table.rows[r][c])));
+    if (fs.length) idx = idx.filter((r) => fs.every(([c, f]) => f!(rows[r][c])));
     if (sort) {
       const num = isNumeric(cols[sort.col].dtype);
       idx.sort((a, b) => {
-        const x = table.rows[a][sort.col], y = table.rows[b][sort.col];
+        const x = rows[a][sort.col], y = rows[b][sort.col];
         if (x === null || x === undefined) return 1;
         if (y === null || y === undefined) return -1;
         const d = num ? Number(x) - Number(y) : String(x).localeCompare(String(y), undefined, { numeric: true });
@@ -126,7 +136,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
       });
     }
     return idx;
-  }, [table.rows, filters, sort, cols]);
+  }, [rows, filters, sort, cols]);
 
   const virt = useVirtualizer({ count: view.length, getScrollElement: () => scroller.current, estimateSize: () => ROW_H, overscan: 12 });
   const totalW = idxW + widths.reduce((a, b) => a + b, 0);
@@ -134,8 +144,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const profileOf = (name: string) => profiles?.cols.find((p) => p.name === name);
   const headerH = compact ? 30 : 52;
   const filterH = filtersOpen ? 30 : 0;
-  const shownRows = table.rows.length;
-  const [rowsTotal, colsTotal] = table.shape;
+  const shownRows = rows.length;
+  // files.preview tables may omit shape; fall back to what was sent.
+  const [rowsTotal, colsTotal] = Array.isArray(table.shape) ? table.shape : [rows.length, cols.length];
 
   return (
     <div className="grid-out" data-testid="table-grid">
@@ -194,7 +205,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
             {view.length === 0 && <div className="grid-none">No rows match the filters.</div>}
             {virt.getVirtualItems().map((vr) => {
               const r = view[vr.index];
-              const row = table.rows[r];
+              const row = rows[r];
               return (
                 <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}`} role="row" style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
                   {!ownIndex && <div className="gc idx num">{r}</div>}
