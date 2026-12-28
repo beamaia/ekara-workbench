@@ -109,3 +109,8 @@
 .src-reported { background: var(--ek-ok-soft); color: var(--ek-ok); }
 .src-unpriced { background: var(--ek-stale-soft); color: var(--ek-stale); }
 .src-local { background: var(--ek-running-soft); color: var(--ek-running); }
+.seg.seg-sm .seg-btn { height: 24px; padding: 0 9px; font-size: var(--ek-fs-xs); gap: 4px; }
+.seg .count { color: var(--ek-text-faint); font-weight: 600; }
+.scratch { padding: 4px 0 12px; }
+.scratch-intro { padding: 6px 12px 8px; line-height: 1.45; }
+.overlap { color: var(--ek-stale); font-weight: 600; }

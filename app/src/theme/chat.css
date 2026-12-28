@@ -85,3 +85,5 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; background: var(--ek-surface); cursor: pointer; font-size: var(--ek-fs-sm); }
 .seg-btn + .seg-btn { border-left: 1px solid var(--ek-border-strong); }
 .seg-btn.on { background: var(--ek-accent-soft); color: var(--ek-accent-text); font-weight: 600; }
+.turn-error { display: flex; gap: 6px; align-items: flex-start; padding: 6px 9px; border-radius: var(--ek-radius); background: var(--ek-error-soft); color: var(--ek-error); font-size: var(--ek-fs-sm); }
+.turn-error svg { flex: none; margin-top: 2px; }

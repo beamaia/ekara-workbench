@@ -3,7 +3,7 @@ import { EditorState, Compartment, Prec, Annotation, type Extension } from "@cod
 import { EditorView, keymap, drawSelection, highlightActiveLine, placeholder as cmPlaceholder, highlightSpecialChars } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, syntaxHighlighting, HighlightStyle, indentUnit } from "@codemirror/language";
-import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap } from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap, closeCompletion } from "@codemirror/autocomplete";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { python } from "@codemirror/lang-python";
 import { sql, PostgreSQL } from "@codemirror/lang-sql";
@@ -84,10 +84,10 @@ export function CellEditor({ source, kind, autoFocus, readOnly = false, handlers
   useEffect(() => {
     const keys = Prec.highest(
       keymap.of([
-        { key: "Shift-Enter", run: () => (h.current.onRunAdvance(), true) },
-        { key: "Mod-Enter", run: () => (h.current.onRun(), true) },
-        { key: "Alt-Enter", run: () => (h.current.onRunInsert(), true) },
-        { key: "Escape", run: () => (h.current.onEscape(), true) },
+        { key: "Shift-Enter", run: (v) => (closeCompletion(v), h.current.onRunAdvance(), true) },
+        { key: "Mod-Enter", run: (v) => (closeCompletion(v), h.current.onRun(), true) },
+        { key: "Alt-Enter", run: (v) => (closeCompletion(v), h.current.onRunInsert(), true) },
+        { key: "Escape", run: (v) => (closeCompletion(v) ? true : (h.current.onEscape(), true)) },
         {
           key: "ArrowUp",
           run: (v) => {
@@ -131,6 +131,7 @@ export function CellEditor({ source, kind, autoFocus, readOnly = false, handlers
           EditorView.lineWrapping,
           cmPlaceholder(placeholder ?? ""),
           EditorView.contentAttributes.of({ "aria-label": ariaLabel ?? "Cell source" }),
+          EditorView.domEventHandlers({ blur: (_e, v) => { closeCompletion(v); return false; } }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.some((tr) => tr.annotation(External))) h.current.onChange(u.state.doc.toString());
             if (u.focusChanged && u.view.hasFocus) h.current.onFocus();

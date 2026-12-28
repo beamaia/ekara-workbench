@@ -83,6 +83,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
           return <div key={i} className="prose answer streaming" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />;
         })}
         {finished && t.answer && lastTextIdx === -1 && <div className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
+        {finished && t.error && <div className="turn-error"><Icon name="alert" size={13} /> {t.error}</div>}
         {!finished && (
           <button type="button" className="btn ghost sm stop-btn" onClick={() => void interruptTurn(t.turn_id)}><Icon name="stop" size={9} /> Stop</button>
         )}

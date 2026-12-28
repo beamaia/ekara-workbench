@@ -96,6 +96,20 @@ function readTheme(): ThemePref {
   }
 }
 
+/** Friendly text for agent.send failures (error kinds from rpc.md v0.1). */
+export function agentErrorText(e: unknown, model?: string): string {
+  const kind = e instanceof RpcError ? e.data?.kind : undefined;
+  const provider = model?.split("/")[0] ?? "this provider";
+  switch (kind) {
+    case "no_key": return `No API key for ${provider}. Add one in Settings, or switch to mock/ekara-mock.`;
+    case "local_only": return `Local-only mode is on, so ${model ?? "a remote model"} can't be used. Pick a local model or turn local-only off in Settings.`;
+    case "budget": return "Today's budget is used up. Raise the daily limit in Settings to continue.";
+    case "busy": return "The agent is still working in this thread. Wait for it, stop it, or start a new thread.";
+    case "bad_model": return `Unknown model "${model ?? ""}". Check the model name in Settings.`;
+    default: return `Agent: ${errorText(e)}`;
+  }
+}
+
 export function errorText(e: unknown): string {
   if (e instanceof RpcError) return e.data?.kind && e.data.kind !== "app" ? `${e.message} (${e.data.kind})` : e.message;
   if (e instanceof Error) return e.message;
@@ -153,6 +167,11 @@ export const useApp = create<AppState>((set, get) => {
       set({ client });
       const offAny = client.onAny((method, params) => {
         set((s) => reduce(s, method as EventName, params as Events[EventName]));
+        if (method === "notebook.changed") {
+          const e = params as Events["notebook.changed"];
+          if (e.conflicts?.length) get().toast(`${e.path} changed on disk while you were editing ${e.conflicts.length} cell${e.conflicts.length === 1 ? "" : "s"} (${e.conflicts.join(", ")}). The file's version was kept.`, "error");
+          else if (e.reason === "external" && e.path === get().activePath) get().toast(`${e.path} was changed outside Ekara and reloaded.`, "info");
+        }
       });
       const offStatus = client.onStatus((status, reconnected) => {
         set({ conn: status });
@@ -351,7 +370,7 @@ export const useApp = create<AppState>((set, get) => {
           contextTurn: r.turn_id,
         }));
       } catch (e) {
-        get().toast(`Agent: ${errorText(e)}`, "error");
+        get().toast(agentErrorText(e, get().settings?.model), "error");
         throw e;
       }
     },

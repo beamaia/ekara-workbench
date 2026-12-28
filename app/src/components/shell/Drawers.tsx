@@ -9,12 +9,15 @@ import { CellEditor } from "../notebook/CellEditor";
 import { actorTitle, formatBytes, formatDuration, formatNumber } from "../../lib/format";
 import { copyCitation } from "../../lib/citations";
 
+const NOOP = { onChange() {}, onRun() {}, onRunAdvance() {}, onRunInsert() {}, onEscape() {}, onFocus() {} };
+
 function RunDrawer({ run_id, onClose }: { run_id: string; onClose: () => void }) {
   const call = useApp((s) => s.call);
   const toast = useApp((s) => s.toast);
   const select = useApp((s) => s.select);
   const notebooks = useApp((s) => s.notebooks);
-  const [data, setData] = useState<{ run: RunSummary; code: string; outputs: Output[] } | null>(null);
+  const [data, setData] = useState<{ run: RunSummary; code: string; source?: string; outputs: Output[] } | null>(null);
+  const [showRan, setShowRan] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     setData(null);
@@ -23,7 +26,9 @@ function RunDrawer({ run_id, onClose }: { run_id: string; onClose: () => void })
   }, [run_id, call]);
   const nbPath = data && Object.values(notebooks).find((n) => n.cells.some((c) => c.id === data.run.cell_id))?.path;
   const currentSrc = nbPath ? notebooks[nbPath].cells.find((c) => c.id === data!.run.cell_id)?.source : undefined;
-  const changed = data && currentSrc !== undefined && currentSrc !== data.code;
+  const ranSrc = data ? data.source ?? data.code : "";
+  const changed = data && currentSrc !== undefined && currentSrc !== ranSrc;
+  const isSql = !!data && (nbPath ? notebooks[nbPath].cells.find((c) => c.id === data.run.cell_id)?.kind === "sql" : /^\s*(select|with)\b/i.test(ranSrc));
   return (
     <DrawerShell title={<>Run <span className="mono">{run_id}</span></>} subtitle="The exact code and outputs behind a citation. Outputs are stored per run, so this stays valid after the cell is edited." onClose={onClose}
       actions={<button type="button" className="btn sm" onClick={() => void copyText(copyCitation(run_id)).then(() => toast("Citation copied", "ok"))}><Icon name="link" size={12} /> Copy citation</button>}>
@@ -33,6 +38,7 @@ function RunDrawer({ run_id, onClose }: { run_id: string; onClose: () => void })
         <>
           <section className="drawer-section" data-testid="run-drawer">
             <dl className="kv">
+              {data.run.kind && data.run.kind !== "cell" && <><dt>Kind</dt><dd>{data.run.kind}</dd></>}
               <dt>Status</dt><dd><span className={`pill ${data.run.status === "ok" ? "s-ok" : "s-error"}`}><span className="dot" />{data.run.status}{data.run.error_name ? ` · ${data.run.error_name}` : ""}</span></dd>
               <dt>Cell</dt><dd><span className="mono">{data.run.cell_id}</span>{nbPath && <> in <span className="mono">{nbPath}</span> <button type="button" className="link-btn" onClick={() => { void useApp.getState().openNotebook(nbPath).then(() => { select(data.run.cell_id); onClose(); setTimeout(() => document.querySelector(`[data-cell-id="${data.run.cell_id}"]`)?.scrollIntoView({ block: "center" }), 50); }); }}>go to cell</button></>}</dd>
               <dt>Ran by</dt><dd style={{ display: "flex", alignItems: "center", gap: 6 }}><Avatar actor={data.run.actor} /> {actorTitle(data.run.actor)}</dd>
@@ -41,8 +47,16 @@ function RunDrawer({ run_id, onClose }: { run_id: string; onClose: () => void })
             </dl>
           </section>
           <section className="drawer-section">
-            <h3>Code {changed && <span className="pill s-stale" title="The cell's current source differs from the code that ran">cell edited since</span>}</h3>
-            <div className="drawer-code"><CellEditor source={data.code} kind={/^\s*select\b|^\s*with\b/i.test(data.code) ? "sql" : "python"} readOnly handlers={{ onChange() {}, onRun() {}, onRunAdvance() {}, onRunInsert() {}, onEscape() {}, onFocus() {} }} /></div>
+            <h3>{data.run.kind === "profile" ? "Profiled cell" : "Source"} {changed && <span className="pill s-stale" title="The cell's current source differs from the source that ran">cell edited since</span>}</h3>
+            <div className="drawer-code"><CellEditor source={ranSrc} kind={isSql ? "sql" : "python"} readOnly handlers={NOOP} /></div>
+            {data.source !== undefined && data.source !== data.code && (
+              <>
+                <button type="button" className="btn ghost sm" style={{ marginTop: 6 }} aria-expanded={showRan} onClick={() => setShowRan(!showRan)}>
+                  <Icon name={showRan ? "chevronDown" : "chevronRight"} size={12} /> Code that actually ran
+                </button>
+                {showRan && <div className="drawer-code"><CellEditor source={data.code} kind="python" readOnly handlers={NOOP} /></div>}
+              </>
+            )}
           </section>
           <section className="drawer-section">
             <h3>Outputs</h3>

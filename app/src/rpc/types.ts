@@ -45,7 +45,8 @@ export const MIME_ROWCOUNT = "application/vnd.ekara.rowcount+json";
 export interface TableData {
   name?: string;
   shape: [number, number];
-  columns: { name: string; dtype: string }[];
+  /** `index: true` marks a non-default DataFrame index sent as leading columns (v0.1). */
+  columns: { name: string; dtype: string; index?: boolean }[];
   rows: unknown[][];
   truncated: boolean;
 }
@@ -101,8 +102,20 @@ export interface FileEvent {
   run_id?: string;
   turn_id?: string;
   diff?: string;
-  /** Not in contract v0 for every op; for moves, the source path when the backend sends it. */
+  /** v0.1 extras */
   src?: string;
+  trash_path?: string;
+  sha256?: string;
+  overlap?: string[];
+  restored_from?: string;
+}
+
+export interface ScratchFile {
+  session: string;
+  path: string;
+  abs_path: string;
+  size: number;
+  mtime: string | number;
 }
 
 export interface UsageTokens {
@@ -202,8 +215,8 @@ export interface Methods {
   "kernel.interrupt": [{ path: string }, Record<string, never>];
   "kernel.restart": [{ path: string }, Record<string, never>];
   "runs.list": [{ path?: string; cell_id?: string; limit?: number }, RunSummary[]];
-  "run.get": [{ run_id: string }, { run: RunSummary; code: string; outputs: Output[] }];
-  "data.profile": [{ path: string; cell_id: string; column?: string }, { columns: ColumnProfile[] }];
+  "run.get": [{ run_id: string }, { run: RunSummary; code: string; source?: string; outputs: Output[] }];
+  "data.profile": [{ path: string; cell_id: string; column?: string }, { columns: ColumnProfile[]; rows?: number; name?: string; run_id?: string; source?: "kernel" | "output_sample"; sample_rows?: number; total_rows?: number }];
   "settings.get": [Record<string, never> | undefined, Settings];
   "settings.update": [Partial<Settings>, Settings];
   "agent.set_key": [{ provider: string; key: string }, { configured: true }];
@@ -218,6 +231,7 @@ export interface Methods {
   "files.move": [{ src: string; dst: string }, { event: FileEvent }];
   "files.delete": [{ path: string }, { event: FileEvent }];
   "files.restore": [{ file_event_id: string }, { event: FileEvent }];
+  "files.scratch": [Record<string, never> | undefined, ScratchFile[]];
   "usage.summary": [{ days?: number }, UsageSummary];
   "usage.export_csv": [Record<string, never> | undefined, { path: string }];
 }
@@ -251,6 +265,7 @@ export interface TurnFinishedEvent {
   uncited: string[];
   usage: UsageRecord[];
   status: TurnStatus;
+  error?: string;
 }
 
 /** Notification name -> params. */
@@ -260,7 +275,8 @@ export interface Events {
   "cell.output": { path: string; id: string; output: Output };
   "cell.finished": { path: string; id: string; run: RunSummary; outputs: Output[] };
   "cell.states": { path: string; states: Record<string, CellState> };
-  "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent" };
+  "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent"; conflicts?: string[] };
+  "proposal.updated": { proposal_id: string; status: "accepted" | "rejected"; cell_ids?: string[] };
   "kernel.status": { path: string; status: KernelStatus };
   /** Not in contract v0; sent by the server at the start of every turn, including automatic continuations. */
   "agent.turn_started": { turn_id: string; thread_id: string; path: string; kind?: string; message?: string; continuation_of?: string | null };

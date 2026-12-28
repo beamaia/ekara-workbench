@@ -211,6 +211,12 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       const prev = d2.proposals[e.proposal_id];
       return { ...d2, proposals: { ...d2.proposals, [e.proposal_id]: { proposal_id: e.proposal_id, turn_id: e.turn_id, cells: e.cells, rationale: e.rationale, status: prev?.status ?? "pending", acceptedCellIds: prev?.acceptedCellIds } } };
     }
+    case "proposal.updated": {
+      const e = p as Events["proposal.updated"];
+      const pr = d.proposals[e.proposal_id];
+      if (!pr) return d;
+      return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, status: e.status, acceptedCellIds: e.cell_ids ?? pr.acceptedCellIds } } };
+    }
     case "agent.turn_finished": {
       const e = p as Events["agent.turn_finished"];
       return patchTurn(d, e.turn_id, (t) => ({
@@ -221,6 +227,7 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
         citations: e.citations ?? [],
         uncited: e.uncited ?? [],
         usage: e.usage ?? [],
+        error: e.error,
         finishedAt: new Date().toISOString(),
       }));
     }

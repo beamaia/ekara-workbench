@@ -76,6 +76,8 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .gc.idx { color: var(--ek-text-faint); text-align: right; position: sticky; left: 0; background: inherit; font-size: 11px; }
 .grid-row .gc.idx { background: var(--ek-surface); }
 .grid-row.odd .gc.idx { background: var(--ek-surface-2); }
+.gh.ixc { background: var(--ek-surface-2); }
+.gc.ixc { font-weight: 600; color: var(--ek-text-muted); background: color-mix(in srgb, var(--ek-surface-2) 70%, transparent); }
 .gc.nul { color: var(--ek-text-faint); font-style: italic; }
 .grid-none { padding: 8px 12px; color: var(--ek-text-faint); font-size: var(--ek-fs-sm); }
 

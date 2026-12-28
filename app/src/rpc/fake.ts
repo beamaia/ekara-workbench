@@ -651,7 +651,7 @@ export class FakeBackend {
     "run.get": ({ run_id }) => {
       const r = this.runs.get(run_id);
       if (!r) throw Object.assign(new Error(`no such run: ${run_id}`), { kind: "not_found" });
-      return structuredClone(r);
+      return { ...structuredClone(r), source: r.code };
     },
     "data.profile": ({ path, cell_id, column }) => {
       const nb = this.nb(path);
@@ -707,6 +707,7 @@ export class FakeBackend {
       }
       p.status = "accepted";
       p.acceptedIds = cells.map((c) => c.id);
+      this.emit("proposal.updated", { proposal_id, status: "accepted", cell_ids: p.acceptedIds });
       const revision = this.bump(nb);
       this.emit("notebook.changed", { path: p.path, revision, cells: structuredClone(nb.cells), reason: "agent" });
       let job_id: string | undefined;
@@ -720,7 +721,10 @@ export class FakeBackend {
     },
     "proposal.reject": ({ proposal_id }) => {
       const p = this.proposals.get(proposal_id);
-      if (p) p.status = "rejected";
+      if (p) {
+        p.status = "rejected";
+        this.emit("proposal.updated", { proposal_id, status: "rejected" });
+      }
       return {};
     },
     "turn.get": ({ turn_id }) => {
@@ -750,6 +754,10 @@ export class FakeBackend {
       if (!e) throw Object.assign(new Error("no such file event"), { kind: "not_found" });
       return { event: this.fileEvent({ op: "restore", path: e.path, size: e.size, actor: { kind: "user" } }) };
     },
+    "files.scratch": () => [
+      { session: "s1", path: ".ekara/scratch/s1/tmp_profile.json", abs_path: `${ROOT}/.ekara/scratch/s1/tmp_profile.json`, size: 2310, mtime: new Date(Date.now() - 4.5 * 3600_000).toISOString() },
+      { session: "s1", path: ".ekara/scratch/s1/tmpa81kq2/part-0.parquet", abs_path: `${ROOT}/.ekara/scratch/s1/tmpa81kq2/part-0.parquet`, size: 48_120, mtime: new Date(Date.now() - 4.4 * 3600_000).toISOString() },
+    ],
     "usage.summary": ({ days }) => {
       const since = Date.now() - (days ?? 30) * 86400_000;
       const startOfToday = new Date();

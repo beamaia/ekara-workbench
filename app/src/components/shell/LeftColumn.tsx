@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../../store/app";
-import type { FileEvent } from "../../rpc/types";
+import type { FileEvent, ScratchFile } from "../../rpc/types";
+import { errorText } from "../../store/app";
 import { Icon } from "../common/Icon";
 import { Avatar, Dialog, MenuButton, copyText, type MenuItem } from "../common/bits";
 import { formatBytes, relativeTime, shortId, actorTitle } from "../../lib/format";
@@ -99,6 +100,7 @@ function FileRow({ e, deletedRestorable }: { e: FileEvent; deletedRestorable: bo
         <span>{op.label}</span>
         {e.src && <span className="mono" title={e.src}>from {e.src.split("/").pop()}</span>}
         {e.size !== undefined && <span className="num">{formatBytes(e.size)}</span>}
+        {e.overlap && e.overlap.length > 1 && <span className="overlap" title={`Written while ${e.overlap.length} runs overlapped: ${e.overlap.join(", ")}`}>⚑ {e.overlap.length} runs</span>}
         <span title={new Date(e.ts).toLocaleString()}>{relativeTime(e.ts)}</span>
       </div>
       {diff && e.diff && (
@@ -129,6 +131,61 @@ function FileRow({ e, deletedRestorable }: { e: FileEvent; deletedRestorable: bo
   );
 }
 
+/** FS-06: what is in .ekara/scratch, with keep / move into project / delete. */
+function Scratch() {
+  const call = useApp((s) => s.call);
+  const toast = useApp((s) => s.toast);
+  const openDrawer = useApp((s) => s.openDrawer);
+  const filesCount = useApp((s) => s.files.length);
+  const [items, setItems] = useState<ScratchFile[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [moving, setMoving] = useState<ScratchFile | null>(null);
+  const [dst, setDst] = useState("");
+  const load = () => call("files.scratch").then((r) => { setItems(r); setErr(null); }, (e) => setErr(errorText(e)));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); }, [filesCount]);
+  if (err) return <div className="empty"><span>{err}</span></div>;
+  if (!items) return <div className="empty">Loading…</div>;
+  const total = items.reduce((a, b) => a + (b.size ?? 0), 0);
+  return (
+    <div className="scratch" data-testid="scratch-list">
+      <div className="hint scratch-intro">Temp files from cells and the agent land in <code>.ekara/scratch/</code> (kernels get <code>TMPDIR</code> there). {items.length ? `${items.length} files · ${formatBytes(total)}.` : ""} Keep them, move them into the project, or delete them to trash. Nothing is deleted silently.</div>
+      {items.length === 0 && <div className="empty"><Icon name="folder" size={20} /><strong>Scratch is empty</strong></div>}
+      {items.map((f) => {
+        const name = f.path.split("/").pop() ?? f.path;
+        return (
+          <div key={f.path} className="file-row">
+            <div className="file-line">
+              <span className="file-op" aria-hidden>·</span>
+              <button type="button" className="file-name" title={f.abs_path} onClick={() => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path })}>
+                <span className="file-dir">{f.path.slice(0, f.path.length - name.length).replace(/^\.ekara\/scratch\//, "")}</span><span className="file-base">{name}</span>
+              </button>
+              <MenuButton className="icon-btn sm file-more" title="Scratch file actions" align="right" label={`Actions for ${f.path}`} items={[
+                { label: "Preview", icon: "eye", onSelect: () => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path }) },
+                { label: "Copy absolute path", icon: "copy", onSelect: () => void copyText(f.abs_path).then(() => toast("Path copied", "ok")) },
+                { label: "Move into project…", icon: "move", onSelect: () => { setMoving(f); setDst(name); } },
+                { separator: true, label: "" },
+                { label: "Delete to trash", icon: "trash", danger: true, onSelect: () => void call("files.delete", { path: f.path }).then(() => { toast(`Moved ${name} to .ekara/trash`, "ok"); void load(); }, (e) => toast(`Delete failed: ${errorText(e)}`, "error")) },
+              ]}><Icon name="more" size={13} /></MenuButton>
+            </div>
+            <div className="file-meta"><span>session {f.session}</span><span className="num">{formatBytes(f.size)}</span>{typeof f.mtime === "string" && <span>{relativeTime(f.mtime)}</span>}</div>
+          </div>
+        );
+      })}
+      {moving && (
+        <Dialog title="Move into the project" onClose={() => setMoving(null)}
+          footer={<><button type="button" className="btn" onClick={() => setMoving(null)}>Cancel</button>
+            <button type="button" className="btn primary" disabled={!dst.trim()} onClick={() => void call("files.move", { src: moving.path, dst: dst.trim() }).then(() => { toast(`Moved to ${dst}`, "ok"); setMoving(null); void load(); }, (e) => toast(`Move failed: ${errorText(e)}`, "error"))}>Move</button></>}>
+          <label className="field">Destination, relative to the project
+            <input className="input mono" value={dst} onChange={(e) => setDst(e.target.value)} autoFocus />
+          </label>
+          <span className="hint">From <code>{moving.path}</code>.</span>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
 function Files() {
   const files = useApp((s) => s.files);
   const runs = useApp((s) => s.runs);
@@ -136,6 +193,7 @@ function Files() {
   const [groupBy, setGroupBy] = useState<GroupBy>("turn");
   const [actor, setActor] = useState<ActorFilter>("all");
   const [q, setQ] = useState("");
+  const [view, setView] = useState<"activity" | "scratch">("activity");
   const filtered = files.filter((e) => {
     if (q && !e.path.toLowerCase().includes(q.toLowerCase())) return false;
     if (actor === "all") return true;
@@ -187,15 +245,18 @@ function Files() {
   return (
     <section className="files" aria-label="File activity">
       <div className="panel-head">
-        <span className="panel-title">File activity</span>
-        <span className="panel-sub">{files.length}</span>
+        <div className="seg seg-sm" role="tablist" aria-label="Files view">
+          <button type="button" role="tab" aria-selected={view === "activity"} className={`seg-btn${view === "activity" ? " on" : ""}`} onClick={() => setView("activity")}>Activity <span className="count">{files.length}</span></button>
+          <button type="button" role="tab" aria-selected={view === "scratch"} className={`seg-btn${view === "scratch" ? " on" : ""}`} onClick={() => setView("scratch")} data-testid="scratch-tab">Scratch</button>
+        </div>
         <span style={{ flex: 1 }} />
-        <select className="select sm" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="Group files by">
+        {view === "activity" && <select className="select sm" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="Group files by">
           <option value="turn">by turn / cell</option>
           <option value="folder">by folder</option>
           <option value="time">by time</option>
-        </select>
+        </select>}
       </div>
+      {view === "scratch" ? <div className="panel-body"><Scratch /></div> : <>
       <div className="files-filters">
         <div className="chips" role="radiogroup" aria-label="Filter by actor">
           {(["all", "agent", "cells", "user", "external"] as ActorFilter[]).map((a) => (
@@ -223,6 +284,7 @@ function Files() {
           </div>
         ))}
       </div>
+      </>}
     </section>
   );
 }

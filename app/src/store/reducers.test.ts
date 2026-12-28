@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendOutput, attachUserMessage, emptyData, ghostAnchors, notebookFromView, reduce, type Data } from "./reducers";
+import { appendOutput, attachUserMessage, emptyData, ghostAnchors, notebookFromView, reduce, restoreTurn, type Data } from "./reducers";
 import type { NotebookView, RunSummary } from "../rpc/types";
 
 const view: NotebookView = {
@@ -88,6 +88,30 @@ describe("agent turns", () => {
     expect(d.turns.t2.status).toBe("ok");
     expect(d.turns.t2.citations[0].valid).toBe(true);
     expect(d.turns.t2.usage).toHaveLength(1);
+  });
+});
+
+describe("v0.1 events", () => {
+  it("agent.turn_started announces continuation turns with their thread and path", () => {
+    const d = reduce(base(), "agent.turn_started", { turn_id: "t9", thread_id: "th1", path: "a.py", kind: "continuation", message: "", continuation_of: "t1" });
+    expect(d.turns.t9).toMatchObject({ thread_id: "th1", path: "a.py", message: "", status: "streaming" });
+  });
+  it("proposal.updated syncs status from another client", () => {
+    let d = reduce(base(), "agent.proposal", { turn_id: "t1", proposal_id: "p1", cells: [{ kind: "python", source: "x" }], rationale: "" });
+    d = reduce(d, "proposal.updated", { proposal_id: "p1", status: "accepted", cell_ids: ["c5"] });
+    expect(d.proposals.p1).toMatchObject({ status: "accepted", acceptedCellIds: ["c5"] });
+    expect(reduce(d, "proposal.updated", { proposal_id: "nope", status: "rejected" })).toBe(d);
+  });
+  it("restores a turn from agent.threads history", () => {
+    const d = restoreTurn(base(), { thread_id: "th1" }, "a.py", {
+      turn_id: "t5", kind: "user", message: "q", status: "ok", answer: "4 ⟦run:r1⟧", started_at: "2026-12-28T00:00:00Z",
+      citations: [{ marker: "⟦run:r1⟧", run_id: "r1", figure: "4", valid: true }], uncited: [],
+      tool_calls: [{ tool_call_id: "k1", name: "notebook_read", input: {}, status: "done", result_summary: "ok" }],
+      proposals: [{ turn_id: "t5", proposal_id: "p9", cells: [{ kind: "python", source: "df" }], rationale: "r", status: "accepted" }],
+    });
+    expect(d.turns.t5.items).toEqual([{ type: "tool", id: "k1" }, { type: "proposal", id: "p9" }, { type: "text", text: "4 ⟦run:r1⟧" }]);
+    expect(d.proposals.p9.status).toBe("accepted");
+    expect(d.turnOrder).toContain("t5");
   });
 });
 

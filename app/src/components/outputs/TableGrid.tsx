@@ -92,20 +92,21 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const [sort, setSort] = useState<Sort>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState<Record<number, string>>({});
-  const [profiles, setProfiles] = useState<{ cols: ColumnProfile[]; from: "core" | "rows" } | null>(null);
+  const [profiles, setProfiles] = useState<{ cols: ColumnProfile[]; from: "core" | "rows" | "sample"; sampleRows?: number } | null>(null);
   const call = useApp((s) => s.call);
   const openDrawer = useApp((s) => s.openDrawer);
   const scroller = useRef<HTMLDivElement>(null);
   const cols = table.columns;
   const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, table.rows, i)), [cols, table.rows]);
-  const idxW = Math.max(40, String(table.rows.length).length * 8 + 18);
+  const ownIndex = cols.some((c) => c.index);
+  const idxW = ownIndex ? 0 : Math.max(40, String(table.rows.length).length * 8 + 18);
 
   useEffect(() => {
     let live = true;
     const local = () => live && setProfiles({ cols: profileTable(table), from: "rows" });
     if (!source) { local(); return; }
     call("data.profile", { path: source.path, cell_id: source.cell_id })
-      .then((r) => live && setProfiles({ cols: r.columns, from: "core" }))
+      .then((r) => live && setProfiles({ cols: r.columns, from: r.source === "output_sample" ? "sample" : "core", sampleRows: r.sample_rows }))
       .catch(local);
     return () => { live = false; };
   }, [source?.path, source?.cell_id, table, call]);
@@ -129,7 +130,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
 
   const virt = useVirtualizer({ count: view.length, getScrollElement: () => scroller.current, estimateSize: () => ROW_H, overscan: 12 });
   const totalW = idxW + widths.reduce((a, b) => a + b, 0);
-  const gridCols = `${idxW}px ${widths.map((w) => `${w}px`).join(" ")}`;
+  const gridCols = `${idxW ? `${idxW}px ` : ""}${widths.map((w) => `${w}px`).join(" ")}`;
   const profileOf = (name: string) => profiles?.cols.find((p) => p.name === name);
   const headerH = compact ? 30 : 52;
   const filterH = filtersOpen ? 30 : 0;
@@ -145,7 +146,8 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
         {table.truncated && <span className="hint" title="Only the first rows travel with the output; the full frame stays in the kernel.">· first {shownRows.toLocaleString("en-US")} shown</span>}
         {view.length !== shownRows && <span className="pill s-running num">{view.length.toLocaleString("en-US")} match</span>}
         <span style={{ flex: 1 }} />
-        {profiles?.from === "rows" && !compact && <span className="hint" title="Profiles computed from the rows shown, because the core profile was unavailable">profile: sample</span>}
+        {profiles?.from === "rows" && !compact && <span className="hint" title="Profiles computed in the browser from the rows shown, because the core profile was unavailable">profile: rows shown</span>}
+        {profiles?.from === "sample" && !compact && <span className="hint" title="The kernel no longer has this frame (e.g. after a restart), so the stored output sample was profiled">profile: stored sample{profiles.sampleRows ? ` (${profiles.sampleRows} rows)` : ""}</span>}
         <button type="button" className={`icon-btn sm${filtersOpen ? " active" : ""}`} title="Filter rows (e.g. >100, =EMEA, null)" aria-label="Filter rows" aria-pressed={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}><Icon name="filter" size={13} /></button>
         {(sort || Object.values(filters).some(Boolean)) && (
           <button type="button" className="btn ghost sm" onClick={() => { setSort(null); setFilters({}); }}>Reset</button>
@@ -154,13 +156,13 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
       <div className="grid-scroll" ref={scroller} style={{ maxHeight: maxHeight + headerH + filterH }}>
         <div className="grid-inner" style={{ width: totalW, minWidth: "100%" }}>
           <div className="grid-head" style={{ gridTemplateColumns: gridCols, height: headerH }} role="row">
-            <div className="gh idx" />
+            {!ownIndex && <div className="gh idx" />}
             {cols.map((c, i) => {
               const p = profileOf(c.name);
               const num = isNumeric(c.dtype);
               const s = sort?.col === i ? sort.dir : 0;
               return (
-                <div key={i} className={`gh${num ? " numc" : ""}`} role="columnheader" aria-sort={s === 1 ? "ascending" : s === -1 ? "descending" : "none"}>
+                <div key={i} className={`gh${num ? " numc" : ""}${c.index ? " ixc" : ""}`} role="columnheader" title={c.index ? "DataFrame index" : undefined} aria-sort={s === 1 ? "ascending" : s === -1 ? "descending" : "none"}>
                   <button type="button" className="gh-name" title={`Sort by ${c.name}`}
                     onClick={() => setSort(s === 0 ? { col: i, dir: 1 } : s === 1 ? { col: i, dir: -1 } : null)}>
                     <span className="gh-label">{c.name || "\u00a0"}</span>
@@ -181,7 +183,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
           </div>
           {filtersOpen && (
             <div className="grid-filter" style={{ gridTemplateColumns: gridCols }}>
-              <div />
+              {!ownIndex && <div />}
               {cols.map((c, i) => (
                 <input key={i} className="input sm" aria-label={`Filter ${c.name}`} placeholder={isNumeric(c.dtype) ? ">0" : "contains"}
                   value={filters[i] ?? ""} onChange={(e) => setFilters({ ...filters, [i]: e.target.value })} />
@@ -195,12 +197,12 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
               const row = table.rows[r];
               return (
                 <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}`} role="row" style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
-                  <div className="gc idx num">{r}</div>
+                  {!ownIndex && <div className="gc idx num">{r}</div>}
                   {cols.map((c, i) => {
                     const v = row[i];
                     const nul = v === null || v === undefined || (typeof v === "number" && Number.isNaN(v));
                     return (
-                      <div key={i} className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}`} title={nul ? "null" : formatNumber(v)}>
+                      <div key={i} className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}${c.index ? " ixc" : ""}`} title={nul ? "null" : formatNumber(v)}>
                         {nul ? "null" : formatNumber(v)}
                       </div>
                     );
