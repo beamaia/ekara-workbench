@@ -193,3 +193,12 @@ def test_cross_model_review(project):
         with pytest.raises(RpcError) as e:
             rpc.call("review.get", {"review_id": "r-nope"})
         assert e.value.kind == "not_found"
+
+
+def test_estimate(project):
+    project.settings.update({"model": "anthropic/claude-opus-5-5"})
+    with Connected(project) as rpc:
+        est = rpc.call("agent.estimate", {"path": "nb.py", "message": "x" * 400, "pins": ["c000001"]})
+        assert est["source"] == "estimate" and est["tokens"] > 100
+        assert est["usd"] == pytest.approx(est["tokens"] * 4 / 1e6)
+        assert est["blocks"][-1] == {"label": "Message", "kind": "message", "tokens": 100}

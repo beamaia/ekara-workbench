@@ -38,6 +38,7 @@ class NotebookDocument:
         self.lock = threading.RLock()
         self.revision = 0
         self.dirty = False
+        self.file_outputs: dict[str, list[dict]] = {}  # outputs stored in an .ipynb
         self.notebook, self.base = self._read()
         self.saved_hash = _file_hash(abs_path)
 
@@ -48,6 +49,19 @@ class NotebookDocument:
             nb = load_notebook(self.abs_path)
         except FormatError as e:
             raise EkaraError("format_error", str(e), path=self.rel) from e
+        if self.abs_path.suffix == ".ipynb":
+            import nbformat
+
+            from ekara_core.notebook.ipynb import ipynb_to_notebook
+
+            try:
+                node = nbformat.reads(self.abs_path.read_text(encoding="utf-8"), as_version=4)
+                parsed, outputs = ipynb_to_notebook(node)
+                # Same parse twice gives the same ids only for cells that have ids.
+                if [c.id for c in parsed.cells] == [c.id for c in nb.cells]:
+                    self.file_outputs = outputs
+            except Exception:  # noqa: BLE001 - outputs are a bonus; the cells loaded
+                self.file_outputs = {}
         if self.abs_path.suffix == ".py" and nb.generated_ids:
             # Same rule as the runner: persist generated ids right away.
             nb.generated_ids.clear()
@@ -160,17 +174,23 @@ class NotebookDocument:
 
     # ---- saving --------------------------------------------------------------------
 
-    def save(self, force: bool = False) -> bool:
-        """Write the notebook atomically if it changed. Returns True if written."""
+    def save(
+        self, force: bool = False, outputs: dict[str, list[dict]] | None = None
+    ) -> bool:
+        """Write the notebook atomically if it changed. Returns True if written.
+        `outputs` (cell id -> outputs) go into an `.ipynb`, on top of the outputs the
+        file already had, so saving never drops them."""
         with self.lock:
             if not self.dirty and not force:
                 return False
+            merged = {**self.file_outputs, **(outputs or {})}
             try:
-                save_notebook(self.notebook, self.abs_path)
+                save_notebook(self.notebook, self.abs_path, merged)
             except FormatError as e:
                 raise EkaraError("format_error", str(e), path=self.rel) from e
             self.saved_hash = _file_hash(self.abs_path)
             self.base = copy.deepcopy(self.notebook)
+            self.file_outputs = merged if self.abs_path.suffix == ".ipynb" else {}
             self.dirty = False
             return True
 

@@ -48,6 +48,7 @@ Extra output MIME types, produced by the kernel extension:
 | `settings.update` | `Partial<Settings>` | `Settings` |
 | `agent.set_key` | `{provider, key}` | `{configured: true}` (stored outside project; never returned) |
 | `agent.send` | `{path, message, pins?: string[], thread_id?}` | `{turn_id, thread_id}` |
+| `agent.estimate` | `{path, message, pins?, thread_id?}` | `{model, tokens, usd: number\|null, source: "estimate", price_table, blocks: [{label, kind, tokens}]}` (CX-03 pre-send estimate; ≈4 chars/token, input cost of the first request only) |
 | `agent.interrupt` | `{turn_id}` | `{}` |
 | `agent.threads` | `{path}` | `[{thread_id, title, turns: TurnSummary[]}]` |
 | `proposal.accept` | `{proposal_id, run?: boolean}` | `{cells: Cell[], revision, job_id?}` |
@@ -124,7 +125,7 @@ interface ReviewSummary { review_id: string; status: "pending"|"done"|"error"|"u
 
 All changes are additive; nothing in v0 was removed or renamed.
 
-- **New methods** `files.scratch` and `review.get` (above).
+- **New methods** `files.scratch`, `review.get` and `agent.estimate` (above).
 - **New events** `review.finished`, `agent.turn_started` (a continuation turn starts on its own after accepted cells run, so the client needs to learn its id) and `proposal.updated`.
 - `notebook.changed` carries `conflicts`: ids of cells changed both locally (unsaved) and in the file; the file's version wins for those.
 - `NotebookView` has `kernel: "starting"|"idle"|"busy"|"dead"`.

@@ -305,6 +305,26 @@ class AgentManager:
         rt.thread.start()
         return {"turn_id": tid, "thread_id": thread_id}
 
+    def estimate(self, path: str, message: str, pins: list[str] | None = None,
+                 thread_id: str | None = None) -> dict[str, Any]:
+        """Pre-send estimate (CX-03): tokens of the first request and its input cost.
+        Tokens are estimated at 4 characters per token; the label says so."""
+        if not isinstance(message, str):
+            raise InvalidParams("message must be a string")
+        doc = self.service.document(path)
+        model = self._settings().get("model") or "mock/ekara-mock"
+        draft = {"turn_id": "t-estimate", "thread_id": thread_id or "th-none",
+                 "notebook": doc.rel, "message": message, "pins": list(pins or [])}
+        blocks, _ = self._build_context(draft)
+        tokens = sum(b["tokens"] for b in blocks)
+        provider, name = split_model(model)
+        row, date = self.service.usage.price(provider, name)
+        usd = None if row is None else round(tokens * float(row.get("input", 0.0)) / 1e6, 8)
+        return {"model": model, "tokens": tokens, "usd": usd, "source": "estimate",
+                "price_table": date if row is not None else None,
+                "blocks": [{"label": b["label"], "kind": b["kind"], "tokens": b["tokens"]}
+                           for b in blocks]}
+
     def interrupt(self, turn_id: str) -> dict[str, Any]:
         with self._lock:
             if turn_id not in self._turns:

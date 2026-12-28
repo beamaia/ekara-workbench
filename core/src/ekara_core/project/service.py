@@ -269,7 +269,11 @@ class ProjectService:
     def save_document(self, doc: NotebookDocument, force: bool = False) -> bool:
         if self.files is not None:
             self.files.expect_own_write(doc.abs_path)
-        return doc.save(force=force)
+        outputs = None
+        if doc.abs_path.suffix == ".ipynb":
+            last = self.runs.last_by_cell(doc.rel)
+            outputs = {cid: self.runs.outputs(m["run_id"]) for cid, m in last.items()}
+        return doc.save(force=force, outputs=outputs)
 
     def notebook_view(self, doc: NotebookDocument) -> dict[str, Any]:
         ex = self.executor(doc.rel)
@@ -278,7 +282,10 @@ class ProjectService:
             cells = [cell_dict(c) for c in doc.cells]
             revision = doc.revision
         ids = {c["id"] for c in cells}
-        outputs = {cid: self.runs.outputs(m["run_id"]) for cid, m in last.items() if cid in ids}
+        outputs = {cid: o for cid, o in doc.file_outputs.items() if cid in ids}
+        outputs.update(
+            {cid: self.runs.outputs(m["run_id"]) for cid, m in last.items() if cid in ids}
+        )
         return {
             "path": doc.rel,
             "revision": revision,
@@ -524,6 +531,11 @@ class ProjectService:
         self, path: str, message: str, pins: list[str] | None = None, thread_id: str | None = None
     ) -> dict[str, Any]:
         return self.agent.send(path, message, pins, thread_id)
+
+    def rpc_agent_estimate(
+        self, path: str, message: str, pins: list[str] | None = None, thread_id: str | None = None
+    ) -> dict[str, Any]:
+        return self.agent.estimate(path, message, pins, thread_id)
 
     def rpc_agent_interrupt(self, turn_id: str) -> dict[str, Any]:
         return self.agent.interrupt(turn_id)

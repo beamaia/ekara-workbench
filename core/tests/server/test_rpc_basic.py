@@ -124,3 +124,25 @@ def test_create_notebook(project, tmp_path):
         with pytest.raises(RpcError) as e:
             rpc.call("notebook.create", {"path": "x.txt"})
         assert e.value.code == -32602
+
+
+def test_ipynb_outputs_survive_editing(tmp_path):
+    import nbformat
+
+    nb = nbformat.v4.new_notebook()
+    cell = nbformat.v4.new_code_cell("1 + 1", id="keep01")
+    cell.outputs = [nbformat.v4.new_output("execute_result", {"text/plain": "2"}, execution_count=1)]
+    nb.cells = [cell, nbformat.v4.new_code_cell("x = 3", id="other1")]
+    (tmp_path / "old.ipynb").write_text(nbformat.writes(nb))
+    svc = ProjectService(tmp_path, start_watcher=False)
+    try:
+        with Connected(svc) as rpc:
+            view = rpc.call("notebook.open", {"path": "old.ipynb"})
+            assert view["outputs"]["keep01"][0]["data"]["text/plain"] == "2"
+            rpc.call("cell.update", {"path": "old.ipynb", "id": "other1", "source": "x = 4"})
+            rpc.call("notebook.save", {"path": "old.ipynb"})
+            saved = nbformat.read(tmp_path / "old.ipynb", as_version=4)
+            assert saved.cells[0].outputs[0]["data"]["text/plain"] == "2"
+            assert saved.cells[1].source == "x = 4"
+    finally:
+        svc.close()
