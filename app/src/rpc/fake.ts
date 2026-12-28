@@ -1,0 +1,792 @@
+/*
+ * In-memory fake of the Ekara core, implementing enough of docs/v1/rpc.md to build and test the UI
+ * without the Python server. Enabled with `?fake=1` and used by vitest.
+ * It is NOT a Python interpreter: cell "execution" pattern-matches a few shapes (print, DataFrame
+ * loads, describe(), SQL, charts, errors) to produce realistic outputs and events.
+ */
+import type { SocketFactory, SocketLike } from "./client";
+import type {
+  Actor, Cell, CellKind, CellState, Events, FileEvent, Methods, MethodName, Output,
+  ProposedCell, RunSummary, Settings, TableData, UsageRecord, ContextBlock, TurnSummary,
+} from "./types";
+import { MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE } from "./types";
+import { profileTable } from "../lib/profile";
+export { profileTable };
+
+type Handler = (params: any) => unknown;
+
+interface NB {
+  path: string;
+  revision: number;
+  cells: Cell[];
+  states: Record<string, CellState>;
+  outputs: Record<string, Output[]>;
+  lastRuns: Record<string, RunSummary>;
+}
+
+interface Turn {
+  turn_id: string;
+  thread_id: string;
+  path: string;
+  message: string;
+  answer: string;
+  status: "ok" | "error" | "interrupted" | "refused";
+  citations: { marker: string; run_id: string; figure: string; valid: boolean; reason?: string }[];
+  uncited: string[];
+  usage: UsageRecord[];
+  context: ContextBlock[];
+  ts: string;
+  pins: string[];
+}
+
+interface Proposal {
+  proposal_id: string;
+  turn_id: string;
+  path: string;
+  cells: ProposedCell[];
+  status: "pending" | "accepted" | "rejected";
+  acceptedIds: string[];
+}
+
+const ROOT = "/home/you/projects/churn-study";
+
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+let idCounter = 0;
+function hex(n: number) {
+  idCounter++;
+  const r = mulberry32(idCounter * 7919 + n);
+  let s = "";
+  for (let i = 0; i < n; i++) s += Math.floor(r() * 16).toString(16);
+  return s;
+}
+const newCellId = () => "c" + hex(6);
+const newRunId = () => "r" + hex(11);
+
+const months = Array.from({ length: 36 }, (_, i) => `${2024 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
+
+function ordersTable(name = "orders"): TableData {
+  const rnd = mulberry32(42);
+  const statuses = ["completed", "completed", "completed", "completed", "refunded", "cancelled"];
+  const regions = ["EMEA", "NA", "APAC", "LATAM"];
+  const rows: unknown[][] = [];
+  for (let i = 0; i < 500; i++) {
+    const amt = Math.round((8 + rnd() * 70 + (rnd() < 0.05 ? 300 : 0)) * 100) / 100;
+    rows.push([100000 + i, `C${String(Math.floor(rnd() * 9000) + 1000)}`, months[Math.floor(rnd() * 36)], amt, statuses[Math.floor(rnd() * statuses.length)], rnd() < 0.03 ? null : regions[Math.floor(rnd() * 4)]]);
+  }
+  return {
+    name,
+    shape: [120431, 6],
+    columns: [
+      { name: "order_id", dtype: "int64" }, { name: "customer_id", dtype: "object" }, { name: "month", dtype: "object" },
+      { name: "amount", dtype: "float64" }, { name: "status", dtype: "object" }, { name: "region", dtype: "object" },
+    ],
+    rows,
+    truncated: true,
+  };
+}
+
+function monthlyTable(): TableData {
+  const rnd = mulberry32(7);
+  return {
+    name: "monthly",
+    shape: [36, 3],
+    columns: [{ name: "month", dtype: "object" }, { name: "orders", dtype: "int64" }, { name: "churn_rate", dtype: "float64" }],
+    rows: months.map((m, i) => [m, Math.round(2900 + i * 40 + rnd() * 400), Math.round((0.052 - i * 0.0004 + rnd() * 0.006) * 10000) / 10000]),
+    truncated: false,
+  };
+}
+
+function describeTable(src: TableData): TableData {
+  const numIdx = src.columns.map((c, i) => (/int|float/.test(c.dtype) ? i : -1)).filter((i) => i >= 0);
+  const stats = ["count", "mean", "std", "min", "25%", "50%", "75%", "max"];
+  const rows = stats.map((s) => [s, ...numIdx.map((i) => {
+    const v = src.rows.map((r) => r[i] as number).filter((x) => typeof x === "number").sort((a, b) => a - b);
+    const mean = v.reduce((a, b) => a + b, 0) / v.length;
+    const std = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1));
+    const q = (p: number) => v[Math.floor(p * (v.length - 1))];
+    const val = { count: src.shape[0], mean, std, min: v[0], "25%": q(0.25), "50%": q(0.5), "75%": q(0.75), max: v[v.length - 1] }[s]!;
+    return Math.round(val * 100) / 100;
+  })]);
+  return { shape: [8, numIdx.length], columns: [{ name: "", dtype: "object" }, ...numIdx.map((i) => src.columns[i])], rows, truncated: false };
+}
+
+function chartSpec(): Record<string, unknown> {
+  const t = monthlyTable();
+  return {
+    $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+    title: "Monthly churn rate",
+    data: { values: t.rows.map((r) => ({ month: r[0], churn_rate: r[2], orders: r[1] })) },
+    mark: { type: "line", point: true },
+    encoding: {
+      x: { field: "month", type: "ordinal", title: "Month" },
+      y: { field: "churn_rate", type: "quantitative", title: "Churn rate", axis: { format: ".1%" } },
+    },
+  };
+}
+
+const DEMO_CELLS: Omit<Cell, "id">[] = [
+  { kind: "markdown", meta: {}, source: "# Churn study\n\nMonthly churn from the `orders` table, defined as $\\text{churn} = \\frac{\\text{lost}}{\\text{active}_{t-1}}$.\n\nData: `data/orders.parquet`, exported 2026-12-01." },
+  { kind: "python", meta: {}, source: 'import pandas as pd\n\norders = pd.read_parquet("data/orders.parquet")\norders' },
+  { kind: "sql", meta: { name: "monthly" }, source: "SELECT month,\n       count(*)                          AS orders,\n       avg(status = 'refunded')::DOUBLE  AS churn_rate\nFROM orders\nGROUP BY month\nORDER BY month" },
+  { kind: "python", meta: {}, source: 'import ekara\n\nekara.chart(monthly, x="month", y="churn_rate", kind="line")' },
+  { kind: "python", meta: {}, source: 'print("\\x1b[1mRows by status\\x1b[0m")\nfor status, n in orders.status.value_counts().items():\n    print(f"  {status:<10} {n:>7,}")' },
+];
+
+export interface FakeOptions {
+  /** Base latency for simulated work, in ms. 0 in tests. */
+  latency?: number;
+  seed?: boolean;
+}
+
+export class FakeBackend {
+  private sockets = new Set<SocketLike>();
+  private nbs = new Map<string, NB>();
+  private runs = new Map<string, { run: RunSummary; code: string; outputs: Output[] }>();
+  private turns = new Map<string, Turn>();
+  private threads = new Map<string, { thread_id: string; title: string; path: string; turnIds: string[] }>();
+  private proposals = new Map<string, Proposal>();
+  private files: FileEvent[] = [];
+  private usage: UsageRecord[] = [];
+  private queue: { path: string; id: string; run_id: string; actor: Actor }[] = [];
+  private running: { path: string; id: string; run_id: string; timers: ReturnType<typeof setTimeout>[]; finish: (status: RunSummary["status"]) => void } | null = null;
+  private kernel = new Map<string, "starting" | "idle" | "busy" | "dead">();
+  private pendingContinuation = new Map<string, { thread_id: string; path: string; run_ids: string[] }>();
+  private jobs = 0;
+  latency: number;
+  settings: Settings = {
+    model: "mock/ekara-mock",
+    review_model: undefined,
+    local_only: false,
+    providers: { mock: { configured: true }, anthropic: { configured: false }, openai: { configured: false }, openrouter: { configured: false }, ollama: { configured: false, base_url: "http://127.0.0.1:11434" } },
+    theme: "system",
+    budget: { per_turn_usd: 1, per_day_usd: 10 },
+    auto_run_accepted: false,
+  };
+  /** Every request received, for assertions in tests. */
+  log: { method: string; params: unknown }[] = [];
+
+  constructor(opts: FakeOptions = {}) {
+    this.latency = opts.latency ?? 0;
+    if (opts.seed !== false) this.seed();
+  }
+
+  // ---------- transport ----------
+  factory(): SocketFactory {
+    return () => this.connect();
+  }
+
+  connect(): SocketLike {
+    const be = this;
+    const sock: SocketLike = {
+      onopen: null, onclose: null, onmessage: null, onerror: null,
+      send(data: string) {
+        if (!be.sockets.has(sock)) return;
+        void be.handle(sock, data);
+      },
+      close() {
+        if (!be.sockets.delete(sock)) return;
+        setTimeout(() => sock.onclose?.(), 0);
+      },
+    };
+    this.sockets.add(sock);
+    setTimeout(() => sock.onopen?.(), 0);
+    return sock;
+  }
+
+  /** Simulate a dropped connection (server restart, network blip). */
+  dropConnections() {
+    for (const s of [...this.sockets]) {
+      this.sockets.delete(s);
+      s.onclose?.();
+    }
+  }
+
+  private emit<E extends keyof Events>(method: E, params: Events[E]) {
+    const msg = JSON.stringify({ jsonrpc: "2.0", method, params });
+    for (const s of this.sockets) s.onmessage?.({ data: msg });
+  }
+
+  private async handle(sock: SocketLike, data: string) {
+    const req = JSON.parse(data) as { id: number; method: MethodName; params: unknown };
+    this.log.push({ method: req.method, params: req.params });
+    const h = (this.methods as Record<string, Handler>)[req.method];
+    let reply: unknown;
+    try {
+      if (!h) throw Object.assign(new Error(`method not found: ${req.method}`), { code: -32601 });
+      const result = await h.call(this, req.params ?? {});
+      reply = { jsonrpc: "2.0", id: req.id, result: result ?? {} };
+    } catch (e) {
+      const err = e as Error & { code?: number; kind?: string };
+      reply = { jsonrpc: "2.0", id: req.id, error: { code: err.code ?? -32000, message: err.message, data: { kind: err.kind ?? "app" } } };
+    }
+    const send = () => this.sockets.has(sock) && sock.onmessage?.({ data: JSON.stringify(reply) });
+    if (this.latency) setTimeout(send, Math.min(this.latency, 30));
+    else queueMicrotask(send);
+  }
+
+  private later(ms: number, fn: () => void) {
+    return setTimeout(fn, this.latency ? ms : 0);
+  }
+
+  // ---------- seed ----------
+  private seed() {
+    const nb = this.newNb("analysis.py");
+    for (const c of DEMO_CELLS) nb.cells.push({ ...c, id: newCellId() });
+    nb.cells.forEach((c) => (nb.states[c.id] = c.kind === "markdown" ? "ok" : "never_run"));
+    // Pre-run the first three code cells so the demo opens with outputs.
+    const user: Actor = { kind: "user" };
+    for (const c of nb.cells.slice(1, 5)) {
+      const outs = this.simulate(nb, c);
+      const run = this.recordRun(nb, c, outs.status, user, outs.outputs, 0.08 + (c.source.length % 7) / 10, "2026-12-27T15:0" + (nb.cells.indexOf(c)) + ":12Z");
+      nb.states[c.id] = run.status === "ok" ? "ok" : "error";
+    }
+    nb.states[nb.cells[4].id] = "stale";
+    const scratch = this.newNb("scratch.py");
+    scratch.cells.push({ id: newCellId(), kind: "python", meta: {}, source: "2 + 2" });
+    scratch.states[scratch.cells[0].id] = "never_run";
+
+    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const runIds = [...this.runs.keys()];
+    this.files.push(
+      { file_event_id: "fe" + hex(8), ts: ago(30), op: "create", path: "data/orders.parquet", abs_path: `${ROOT}/data/orders.parquet`, size: 4_812_330, actor: { kind: "external" } },
+      { file_event_id: "fe" + hex(8), ts: ago(5), op: "create", path: "reports/monthly_churn.csv", abs_path: `${ROOT}/reports/monthly_churn.csv`, size: 1_204, actor: { kind: "user" }, run_id: runIds[1] },
+      { file_event_id: "fe" + hex(8), ts: ago(4.5), op: "create", path: ".ekara/scratch/s1/tmp_profile.json", abs_path: `${ROOT}/.ekara/scratch/s1/tmp_profile.json`, size: 2_310, actor: { kind: "agent", provider: "mock", model: "ekara-mock" }, turn_id: "t-seed01" },
+      { file_event_id: "fe" + hex(8), ts: ago(4.4), op: "modify", path: "notes/findings.md", abs_path: `${ROOT}/notes/findings.md`, size: 812, actor: { kind: "agent", provider: "mock", model: "ekara-mock" }, turn_id: "t-seed01", diff: "@@ -1,3 +1,4 @@\n # Findings\n-Churn looks flat.\n+Churn falls from 5.4% to 4.1% over 36 months.\n+Refunds spike in 2025-11.\n" },
+      { file_event_id: "fe" + hex(8), ts: ago(2), op: "create", path: "reports/fig_churn.png", abs_path: `${ROOT}/reports/fig_churn.png`, size: 88_412, actor: { kind: "user" }, run_id: runIds[2] },
+    );
+    this.files.reverse();
+
+    // Usage history: a few days of spend so the Usage tab has shape.
+    const models = [["anthropic", "claude-opus-5-5", 5, 25], ["anthropic", "claude-haiku-5-5", 1, 5], ["mock", "ekara-mock", 0, 0]] as const;
+    const rnd = mulberry32(3);
+    for (let d = 6; d >= 0; d--)
+      for (let k = 0; k < 3 + Math.floor(rnd() * 4); k++) {
+        const [provider, model, pin, pout] = models[Math.floor(rnd() * (d === 0 ? 3 : 2))];
+        const input = Math.floor(2000 + rnd() * 30000);
+        const output = Math.floor(200 + rnd() * 2000);
+        const cache_read = Math.floor(rnd() * 40000);
+        const usd = provider === "mock" ? 0 : (input * pin + output * pout + cache_read * pin * 0.1) / 1e6;
+        const ts = new Date(Date.now() - d * 86400_000 - k * 1800_000).toISOString();
+        this.usage.push({ ts, feature: k % 4 === 3 ? "review" : "chat", provider, model, turn_id: "t-hist" + d + k, tokens: { input, cache_read, cache_write: 0, output, thinking: null }, cost: { usd: Math.round(usd * 10000) / 10000, source: provider === "mock" ? "computed" : "computed" } });
+      }
+  }
+
+  private newNb(path: string): NB {
+    const nb: NB = { path, revision: 1, cells: [], states: {}, outputs: {}, lastRuns: {} };
+    this.nbs.set(path, nb);
+    this.kernel.set(path, "idle");
+    return nb;
+  }
+
+  private nb(path: string): NB {
+    const nb = this.nbs.get(path);
+    if (!nb) throw Object.assign(new Error(`no such notebook: ${path}`), { kind: "not_found" });
+    return nb;
+  }
+
+  private view(nb: NB) {
+    return { path: nb.path, revision: nb.revision, cells: structuredClone(nb.cells), states: { ...nb.states }, outputs: structuredClone(nb.outputs), last_runs: structuredClone(nb.lastRuns) };
+  }
+
+  private bump(nb: NB) {
+    nb.revision++;
+    return nb.revision;
+  }
+
+  private recordRun(nb: NB, cell: Cell, status: RunSummary["status"], actor: Actor, outputs: Output[], duration: number, startedAt?: string, runId?: string) {
+    const run: RunSummary = { run_id: runId ?? newRunId(), cell_id: cell.id, status, started_at: startedAt ?? new Date().toISOString(), duration_s: Math.round(duration * 1000) / 1000, actor };
+    if (status === "error") {
+      const err = outputs.find((o) => o.output_type === "error") as { ename: string } | undefined;
+      if (err) run.error_name = err.ename;
+    }
+    this.runs.set(run.run_id, { run, code: cell.source, outputs: structuredClone(outputs) });
+    nb.outputs[cell.id] = outputs;
+    nb.lastRuns[cell.id] = run;
+    return run;
+  }
+
+  // ---------- simulated execution ----------
+  private findTable(nb: NB, name?: string): TableData | undefined {
+    for (const c of nb.cells)
+      for (const o of nb.outputs[c.id] ?? [])
+        if ((o.output_type === "execute_result" || o.output_type === "display_data") && o.data[MIME_TABLE]) {
+          const t = o.data[MIME_TABLE] as TableData;
+          if (!name || t.name === name) return t;
+        }
+    return undefined;
+  }
+
+  simulate(nb: NB, cell: Cell): { status: RunSummary["status"]; outputs: Output[] } {
+    const src = cell.source;
+    const outs: Output[] = [];
+    if (cell.kind === "markdown") return { status: "ok", outputs: [] };
+    if (cell.kind === "sql") {
+      if (!/select/i.test(src)) return { status: "error", outputs: [{ output_type: "error", ename: "ParserException", evalue: "Parser Error: syntax error at or near \"" + src.split(/\s+/)[0] + "\"", traceback: ["\x1b[31mParserException\x1b[0m: Parser Error: syntax error"] }] };
+      const t = monthlyTable();
+      t.name = cell.meta.name || "result";
+      outs.push({ output_type: "display_data", data: { [MIME_ROWCOUNT]: { inputs: [{ name: "orders", rows: 120431 }], outputs: [{ name: t.name, rows: t.shape[0] }], new_nulls: {} }, "text/plain": "orders 120,431 → monthly 36 rows" } });
+      outs.push({ output_type: "execute_result", execution_count: null, data: { [MIME_TABLE]: t, "text/plain": `<${t.shape[0]} rows × ${t.shape[1]} columns>` } });
+      return { status: "ok", outputs: outs };
+    }
+    if (/raise |1\s*\/\s*0|undefined_name/.test(src)) {
+      const isZero = /1\s*\/\s*0/.test(src);
+      const ename = isZero ? "ZeroDivisionError" : /raise (\w+)/.exec(src)?.[1] ?? "NameError";
+      const evalue = isZero ? "division by zero" : /raise \w+\(["'](.*)["']\)/.exec(src)?.[1] ?? "name 'undefined_name' is not defined";
+      return { status: "error", outputs: [{ output_type: "error", ename, evalue, traceback: [
+        "\x1b[0;31m---------------------------------------------------------------------------\x1b[0m",
+        `\x1b[0;31m${ename}\x1b[0m                         Traceback (most recent call last)`,
+        `Cell \x1b[0;32mIn[3], line 1\x1b[0m\n\x1b[0;32m----> 1\x1b[0m ${src.split("\n")[0]}`,
+        `\x1b[0;31m${ename}\x1b[0m: ${evalue}`,
+      ] }] };
+    }
+    for (const m of src.matchAll(/print\((?:f)?(["'])(.*?)\1\)/g)) {
+      const text = m[2].replace(/\\x1b/g, "\x1b").replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+      outs.push({ output_type: "stream", name: "stdout", text: text + "\n" });
+    }
+    if (/value_counts/.test(src)) outs.push({ output_type: "stream", name: "stdout", text: "  completed   80,287\n  refunded    20,071\n  \x1b[33mcancelled   20,073\x1b[0m\n" });
+    if (/warn/i.test(src)) outs.push({ output_type: "stream", name: "stderr", text: "UserWarning: something to look at\n" });
+    const describe = /(\w+)\.describe\(\)/.exec(src);
+    if (describe) {
+      const t = this.findTable(nb, describe[1]) ?? ordersTable(describe[1]);
+      const d = describeTable(t);
+      outs.push({ output_type: "execute_result", execution_count: 1, data: { [MIME_TABLE]: d, "text/plain": "describe()" } });
+    } else if (/read_parquet|read_csv|DataFrame\(/.test(src)) {
+      const name = /(\w+)\s*=\s*pd\./.exec(src)?.[1] ?? "df";
+      const t = ordersTable(name);
+      outs.push({ output_type: "execute_result", execution_count: 1, data: { [MIME_TABLE]: t, "text/plain": `<${t.shape[0]} rows × ${t.shape[1]} columns>` } });
+    } else if (/ekara\.chart|alt\.Chart|vega/.test(src)) {
+      outs.push({ output_type: "display_data", data: { [MIME_VEGALITE]: chartSpec(), "text/plain": "<Chart>" } });
+    } else if (/to_html|HTML\(/.test(src)) {
+      outs.push({ output_type: "display_data", data: { "text/html": "<table><tr><th>metric</th><th>value</th></tr><tr><td>churn</td><td>4.1%</td></tr></table>", "text/plain": "<HTML>" } });
+    } else if (/plt\.|savefig|Image/.test(src)) {
+      outs.push({ output_type: "display_data", data: { "image/svg+xml": demoSvg(), "text/plain": "<Figure>" } });
+    } else if (/Markdown\(|Latex\(/.test(src)) {
+      outs.push({ output_type: "display_data", data: { "text/markdown": "**Result:** $\\hat\\beta = 0.42$", "text/plain": "<Markdown>" } });
+    } else {
+      const last = src.trim().split("\n").pop() ?? "";
+      const m = /^\s*(\d+(?:\.\d+)?)\s*([+\-*])\s*(\d+(?:\.\d+)?)\s*$/.exec(last);
+      if (m) {
+        const [a, b] = [Number(m[1]), Number(m[3])];
+        const v = m[2] === "+" ? a + b : m[2] === "-" ? a - b : a * b;
+        outs.push({ output_type: "execute_result", execution_count: 1, data: { "text/plain": String(v) } });
+      } else if (/^\s*len\((\w+)\)\s*$/.test(last)) {
+        outs.push({ output_type: "execute_result", execution_count: 1, data: { "text/plain": "120431" } });
+      }
+    }
+    return { status: "ok", outputs: outs };
+  }
+
+  private enqueue(path: string, ids: string[], actor: Actor) {
+    const nb = this.nb(path);
+    const job_id = "j" + ++this.jobs;
+    for (const id of ids) {
+      const cell = nb.cells.find((c) => c.id === id);
+      if (!cell) throw Object.assign(new Error(`no such cell: ${id}`), { kind: "not_found" });
+      if (cell.kind === "markdown") continue;
+      const run_id = newRunId();
+      this.queue.push({ path, id, run_id, actor });
+      nb.states[id] = "queued";
+      this.emit("cell.queued", { path, id, run_id });
+    }
+    this.emit("cell.states", { path, states: { ...nb.states } });
+    this.pump();
+    return { job_id };
+  }
+
+  private setKernel(path: string, status: "starting" | "idle" | "busy" | "dead") {
+    this.kernel.set(path, status);
+    this.emit("kernel.status", { path, status });
+  }
+
+  private pump(): void {
+    if (this.running || !this.queue.length) return;
+    const job = this.queue.shift()!;
+    const nb = this.nbs.get(job.path);
+    const cell = nb?.cells.find((c) => c.id === job.id);
+    if (!nb || !cell) return this.pump();
+    this.setKernel(job.path, "busy");
+    nb.states[cell.id] = "running";
+    nb.outputs[cell.id] = [];
+    this.emit("cell.started", { path: job.path, id: cell.id, run_id: job.run_id });
+    this.emit("cell.states", { path: job.path, states: { ...nb.states } });
+    const { status, outputs } = this.simulate(nb, cell);
+    const started = Date.now();
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const streamed: Output[] = [];
+    const slow = /sleep|train|fit\(/.test(cell.source);
+    outputs.forEach((o, i) => {
+      timers.push(this.later(120 + i * 140 + (slow ? i * 600 : 0), () => {
+        streamed.push(o);
+        this.emit("cell.output", { path: job.path, id: cell.id, output: o });
+      }));
+    });
+    const finish = (st: RunSummary["status"]) => {
+      timers.forEach(clearTimeout);
+      this.running = null;
+      let outs = st === "ok" || st === "error" ? outputs : streamed;
+      if (st === "interrupted") outs = [...streamed, { output_type: "error", ename: "KeyboardInterrupt", evalue: "", traceback: ["\x1b[0;31mKeyboardInterrupt\x1b[0m: "] }];
+      const run = this.recordRun(nb, cell, st, job.actor, outs, (Date.now() - started) / 1000 || 0.05 + outputs.length * 0.11, undefined, job.run_id);
+      nb.states[cell.id] = st === "ok" ? "ok" : "error";
+      // Downstream cells that read names this cell defines become stale (very rough).
+      this.emit("cell.finished", { path: job.path, id: cell.id, run, outputs: outs });
+      this.emit("cell.states", { path: job.path, states: { ...nb.states } });
+      const fileMatch = /to_(?:csv|parquet)\(["']([^"']+)["']/.exec(cell.source);
+      if (st === "ok" && fileMatch) this.fileEvent({ op: "create", path: fileMatch[1], size: 1840, actor: job.actor, run_id: run.run_id });
+      if (!this.queue.length) this.setKernel(job.path, "idle");
+      this.afterRun(job.path, run);
+      this.pump();
+    };
+    this.running = { path: job.path, id: cell.id, run_id: job.run_id, timers, finish };
+    timers.push(this.later(220 + outputs.length * 140 + (slow ? 2400 : 0), () => finish(status)));
+  }
+
+  private afterRun(path: string, run: RunSummary) {
+    for (const [pid, cont] of this.pendingContinuation) {
+      cont.run_ids = cont.run_ids.filter((r) => r !== run.run_id);
+      if (!cont.run_ids.length) {
+        this.pendingContinuation.delete(pid);
+        if (this.settings.auto_run_accepted) this.later(150, () => this.startTurn(path, "", cont.thread_id, [], run));
+      }
+    }
+  }
+
+  private fileEvent(e: Omit<FileEvent, "file_event_id" | "ts" | "abs_path">) {
+    const ev: FileEvent = { file_event_id: "fe" + hex(8), ts: new Date().toISOString(), abs_path: `${ROOT}/${e.path}`, ...e };
+    this.files.unshift(ev);
+    this.emit("file.changed", { event: ev });
+    return ev;
+  }
+
+  // ---------- agent (mock provider behaviour from rpc.md) ----------
+  private agentActor(): Actor {
+    const [provider, ...rest] = this.settings.model.split("/");
+    return { kind: "agent", provider, model: rest.join("/") };
+  }
+
+  private lastOkRun(nb: NB): RunSummary | undefined {
+    return Object.values(nb.lastRuns).filter((r) => r.status === "ok").sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  }
+
+  private startTurn(path: string, message: string, thread_id: string, pins: string[], continuationRun?: RunSummary) {
+    const nb = this.nb(path);
+    const turn_id = "t-" + hex(10);
+    const thread = this.threads.get(thread_id)!;
+    thread.turnIds.push(turn_id);
+    const turn: Turn = { turn_id, thread_id, path, message, answer: "", status: "ok", citations: [], uncited: [], usage: [], context: [], ts: new Date().toISOString(), pins };
+    this.turns.set(turn_id, turn);
+    const isContinue = !!continuationRun || message.trim().toLowerCase() === "continue";
+    const tc = (name: string, input: unknown, summary: string, at: number) => {
+      const tool_call_id = "tc" + hex(6);
+      this.later(at, () => this.emit("agent.tool_call", { turn_id, tool_call_id, name, input, status: "running" }));
+      this.later(at + 180, () => this.emit("agent.tool_call", { turn_id, tool_call_id, name, input, status: "done", result_summary: summary }));
+    };
+    const stream = (text: string, at: number) => {
+      const parts = text.match(/.{1,14}(\s|$)|.+/g) ?? [text];
+      parts.forEach((p, i) => this.later(at + i * 35, () => this.emit("agent.delta", { turn_id, text: p })));
+      return at + parts.length * 35;
+    };
+    let end: number;
+    if (isContinue) {
+      const run = continuationRun ?? this.lastOkRun(nb);
+      tc("cell_read_output", { cell_id: run?.cell_id }, run ? `table digest · run ${run.run_id}` : "no output", 60);
+      let answer: string;
+      if (run) {
+        const outs = this.runs.get(run.run_id)?.outputs ?? [];
+        const table = outs.map((o) => ("data" in o ? (o.data[MIME_TABLE] as TableData | undefined) : undefined)).find(Boolean);
+        let figure = "120,431";
+        let what = "`orders` has";
+        let unit = " rows";
+        if (table && table.rows[0]?.[0] === "count") {
+          const mean = table.rows.find((r) => r[0] === "mean");
+          figure = String(mean?.[2] ?? mean?.[1] ?? "42.17");
+          what = "The mean order amount is";
+          unit = "";
+        }
+        answer = `${what} ${figure}${unit} ⟦run:${run.run_id}⟧. About 17% of orders were refunded, so treat the mean with care.`;
+        turn.citations = [{ marker: `⟦run:${run.run_id}⟧`, run_id: run.run_id, figure, valid: true }];
+        turn.uncited = ["17%"];
+      } else {
+        answer = "There is no run output to read yet.";
+      }
+      end = stream(answer, 320);
+      turn.answer = answer;
+    } else {
+      const table = this.findTable(nb);
+      tc("notebook_read", { path }, `${nb.cells.length} cells, ${Object.keys(nb.outputs).length} with outputs`, 60);
+      const source = table?.name ? `${table.name}.describe()` : 'print("hello from mock")';
+      const proposal_id = "p" + hex(8);
+      const lastCode = [...nb.cells].reverse().find((c) => c.kind !== "markdown");
+      const proposal: Proposal = { proposal_id, turn_id, path, cells: [{ kind: "python", source, after: lastCode?.id ?? null }], status: "pending", acceptedIds: [] };
+      this.proposals.set(proposal_id, proposal);
+      const tcid = "tc" + hex(6);
+      this.later(300, () => this.emit("agent.tool_call", { turn_id, tool_call_id: tcid, name: "propose_cells", input: { cells: proposal.cells }, status: "running" }));
+      this.later(420, () => {
+        this.emit("agent.proposal", { turn_id, proposal_id, cells: proposal.cells, rationale: table?.name ? `Summarise \`${table.name}\` before answering, so every figure comes from a run.` : "Check the kernel responds." });
+        this.emit("agent.tool_call", { turn_id, tool_call_id: tcid, name: "propose_cells", input: { cells: proposal.cells }, status: "done", result_summary: "1 cell proposed" });
+      });
+      turn.answer = "I proposed 1 cell. Accept it to run.";
+      end = stream(turn.answer, 520);
+    }
+    const [provider, ...rest] = this.settings.model.split("/");
+    const rec: UsageRecord = { ts: new Date().toISOString(), feature: "chat", turn_id, provider, model: rest.join("/"), tokens: { input: 100, cache_read: 0, cache_write: 0, output: 20, thinking: null }, cost: { usd: 0, source: "computed" } };
+    turn.usage = [rec];
+    turn.context = this.buildContext(nb, message, pins);
+    this.later(end + 60, () => {
+      this.usage.push(rec);
+      this.emit("usage.recorded", { record: rec });
+      this.emit("agent.turn_finished", { turn_id, answer: turn.answer, citations: turn.citations, uncited: turn.uncited, usage: turn.usage, status: turn.status });
+    });
+    return { turn_id, thread_id };
+  }
+
+  private buildContext(nb: NB, message: string, pins: string[]): ContextBlock[] {
+    const tok = (s: string) => Math.max(1, Math.ceil(s.length / 4));
+    const sys = "You are Ekara's analysis agent. Propose cells; never claim a number without a run citation ⟦run:<id>⟧. Use .ekara/scratch for temp files.";
+    const tools = "notebook_read, cell_read_output, propose_cells, data_profile, data_sample, files_write";
+    const nbText = nb.cells.map((c) => `# %% [${c.kind}] id=${c.id}\n${c.source}`).join("\n\n");
+    const blocks: ContextBlock[] = [
+      { label: "System prompt", kind: "system", tokens: 812, text: sys },
+      { label: "Tools (6)", kind: "tools", tokens: 1460, text: tools },
+      { label: "Project memory", kind: "memory", tokens: tok("# Metric definitions\nchurn = lost / active previous month"), text: "# Metric definitions\nchurn = lost / active previous month" },
+      ...pins.map((p) => ({ label: `Pinned ${p}`, kind: "pin", tokens: 120, text: p.endsWith(".output") ? `digest of ${p}: schema, shape, profile, 20 rows` : nb.cells.find((c) => p.includes(c.id))?.source ?? p })),
+      { label: "Notebook snapshot", kind: "notebook", tokens: tok(nbText), text: nbText },
+      { label: "This message", kind: "message", tokens: tok(message || "(continuation)"), text: message || "(continuation after accepted cells ran)" },
+    ];
+    return blocks;
+  }
+
+  // ---------- methods ----------
+  methods: { [M in MethodName]: (p: Methods[M][0]) => Methods[M][1] | Promise<Methods[M][1]> } = {
+    "server.hello": () => ({ version: "0.1.0-fake", project: { root: ROOT, name: "churn-study" }, notebooks: [...this.nbs.keys()], settings: structuredClone(this.settings) }),
+    "project.notebooks": () => [...this.nbs.keys()],
+    "notebook.create": ({ path }) => {
+      if (!/\.(py|ipynb)$/.test(path)) throw Object.assign(new Error("notebook path must end in .py or .ipynb"), { code: -32602 });
+      if (this.nbs.has(path)) throw Object.assign(new Error(`${path} already exists`), { kind: "exists" });
+      const nb = this.newNb(path);
+      const c: Cell = { id: newCellId(), kind: "python", source: "", meta: {} };
+      nb.cells.push(c);
+      nb.states[c.id] = "never_run";
+      this.fileEvent({ op: "create", path, size: 40, actor: { kind: "user" } });
+      return this.view(nb);
+    },
+    "notebook.open": ({ path }) => this.view(this.nb(path)),
+    "cell.insert": ({ path, after, kind, source }) => {
+      const nb = this.nb(path);
+      const cell: Cell = { id: newCellId(), kind, source, meta: {} };
+      const idx = after === null ? 0 : nb.cells.findIndex((c) => c.id === after) + 1;
+      nb.cells.splice(idx, 0, cell);
+      nb.states[cell.id] = kind === "markdown" ? "ok" : "never_run";
+      return { cell: structuredClone(cell), revision: this.bump(nb) };
+    },
+    "cell.update": ({ path, id, source, kind }) => {
+      const nb = this.nb(path);
+      const c = nb.cells.find((x) => x.id === id);
+      if (!c) throw Object.assign(new Error(`no such cell: ${id}`), { kind: "not_found" });
+      if (source !== undefined && source !== c.source) {
+        c.source = source;
+        if (nb.states[id] === "ok" || nb.states[id] === "error") nb.states[id] = "stale";
+        this.emit("cell.states", { path, states: { ...nb.states } });
+      }
+      if (kind) {
+        c.kind = kind;
+        if (kind === "markdown") nb.states[id] = "ok";
+      }
+      return { revision: this.bump(nb) };
+    },
+    "cell.delete": ({ path, id }) => {
+      const nb = this.nb(path);
+      nb.cells = nb.cells.filter((c) => c.id !== id);
+      delete nb.states[id];
+      return { revision: this.bump(nb) };
+    },
+    "cell.move": ({ path, id, index }) => {
+      const nb = this.nb(path);
+      const i = nb.cells.findIndex((c) => c.id === id);
+      const [c] = nb.cells.splice(i, 1);
+      nb.cells.splice(index, 0, c);
+      return { revision: this.bump(nb) };
+    },
+    "notebook.save": ({ path }) => ({ revision: this.nb(path).revision }),
+    "cell.run": ({ path, ids }) => this.enqueue(path, ids, { kind: "user" }),
+    "notebook.run_all": ({ path }) => this.enqueue(path, this.nb(path).cells.filter((c) => c.kind !== "markdown").map((c) => c.id), { kind: "user" }),
+    "kernel.interrupt": ({ path }) => {
+      for (const q of this.queue.filter((x) => x.path === path)) {
+        const nb = this.nb(path);
+        nb.states[q.id] = nb.lastRuns[q.id] ? "stale" : "never_run";
+      }
+      this.queue = this.queue.filter((q) => q.path !== path);
+      if (this.running?.path === path) this.running.finish("interrupted");
+      else this.emit("cell.states", { path, states: { ...this.nb(path).states } });
+      return {};
+    },
+    "kernel.restart": ({ path }) => {
+      const nb = this.nb(path);
+      this.queue = this.queue.filter((q) => q.path !== path);
+      if (this.running?.path === path) this.running.finish("died");
+      this.setKernel(path, "starting");
+      for (const c of nb.cells) nb.states[c.id] = c.kind === "markdown" ? "ok" : "never_run";
+      this.emit("cell.states", { path, states: { ...nb.states } });
+      this.later(300, () => this.setKernel(path, "idle"));
+      return {};
+    },
+    "runs.list": ({ path, cell_id, limit }) => {
+      let rs = [...this.runs.values()].map((r) => r.run);
+      if (path) {
+        const ids = new Set(this.nbs.get(path)?.cells.map((c) => c.id) ?? []);
+        rs = rs.filter((r) => ids.has(r.cell_id) || [...this.nbs.get(path)!.cells].length === 0);
+      }
+      if (cell_id) rs = rs.filter((r) => r.cell_id === cell_id);
+      rs.sort((a, b) => b.started_at.localeCompare(a.started_at));
+      return structuredClone(rs.slice(0, limit ?? 200));
+    },
+    "run.get": ({ run_id }) => {
+      const r = this.runs.get(run_id);
+      if (!r) throw Object.assign(new Error(`no such run: ${run_id}`), { kind: "not_found" });
+      return structuredClone(r);
+    },
+    "data.profile": ({ path, cell_id, column }) => {
+      const nb = this.nb(path);
+      const out = (nb.outputs[cell_id] ?? []).find((o) => "data" in o && o.data[MIME_TABLE]) as { data: Record<string, unknown> } | undefined;
+      if (!out) throw Object.assign(new Error("cell has no table output"), { kind: "no_table" });
+      const cols = profileTable(out.data[MIME_TABLE] as TableData);
+      return { columns: column ? cols.filter((c) => c.name === column) : cols };
+    },
+    "settings.get": () => structuredClone(this.settings),
+    "settings.update": (patch) => {
+      this.settings = { ...this.settings, ...patch, budget: { ...this.settings.budget, ...(patch.budget ?? {}) }, providers: { ...this.settings.providers, ...(patch.providers ?? {}) } };
+      return structuredClone(this.settings);
+    },
+    "agent.set_key": ({ provider, key }) => {
+      if (!key) throw Object.assign(new Error("empty key"), { code: -32602 });
+      this.settings.providers[provider] = { ...(this.settings.providers[provider] ?? {}), configured: true };
+      return { configured: true };
+    },
+    "agent.send": ({ path, message, pins, thread_id }) => {
+      this.nb(path);
+      let tid = thread_id;
+      if (!tid || !this.threads.has(tid)) {
+        tid = "th-" + hex(8);
+        this.threads.set(tid, { thread_id: tid, title: message.slice(0, 48) || "New thread", path, turnIds: [] });
+      }
+      return this.startTurn(path, message, tid, pins ?? []);
+    },
+    "agent.interrupt": ({ turn_id }) => {
+      const t = this.turns.get(turn_id);
+      if (t) t.status = "interrupted";
+      return {};
+    },
+    "agent.threads": ({ path }) => [...this.threads.values()].filter((t) => t.path === path).map((t) => ({
+      thread_id: t.thread_id,
+      title: t.title,
+      turns: t.turnIds.map((id) => this.turns.get(id)!).map((x): TurnSummary => ({ turn_id: x.turn_id, message: x.message, answer: x.answer, status: x.status, ts: x.ts, citations: x.citations, uncited: x.uncited, usage: x.usage })),
+    })),
+    "proposal.accept": ({ proposal_id, run }) => {
+      const p = this.proposals.get(proposal_id);
+      if (!p) throw Object.assign(new Error(`no such proposal: ${proposal_id}`), { kind: "not_found" });
+      if (p.status !== "pending") throw Object.assign(new Error(`proposal already ${p.status}`), { kind: "conflict" });
+      const nb = this.nb(p.path);
+      const cells: Cell[] = [];
+      let after: string | null | undefined;
+      for (const pc of p.cells) {
+        const cell: Cell = { id: newCellId(), kind: pc.kind, source: pc.source, meta: { actor: `agent:${this.settings.model}` } };
+        const anchor = after ?? pc.after;
+        const idx = anchor ? nb.cells.findIndex((c) => c.id === anchor) + 1 : nb.cells.length;
+        nb.cells.splice(idx <= 0 ? nb.cells.length : idx, 0, cell);
+        nb.states[cell.id] = "never_run";
+        cells.push(cell);
+        after = cell.id;
+      }
+      p.status = "accepted";
+      p.acceptedIds = cells.map((c) => c.id);
+      const revision = this.bump(nb);
+      this.emit("notebook.changed", { path: p.path, revision, cells: structuredClone(nb.cells), reason: "agent" });
+      let job_id: string | undefined;
+      if (run) {
+        const before = this.queue.length;
+        job_id = this.enqueue(p.path, p.acceptedIds, this.agentActor()).job_id;
+        const runIds = [...this.queue.slice(before).map((q) => q.run_id), ...(this.running && p.acceptedIds.includes(this.running.id) ? [this.running.run_id] : [])];
+        this.pendingContinuation.set(proposal_id, { thread_id: this.turns.get(p.turn_id)!.thread_id, path: p.path, run_ids: runIds });
+      }
+      return { cells: structuredClone(cells), revision, job_id };
+    },
+    "proposal.reject": ({ proposal_id }) => {
+      const p = this.proposals.get(proposal_id);
+      if (p) p.status = "rejected";
+      return {};
+    },
+    "turn.get": ({ turn_id }) => {
+      const t = this.turns.get(turn_id);
+      if (!t) throw Object.assign(new Error(`no such turn: ${turn_id}`), { kind: "not_found" });
+      return {
+        turn: { turn_id: t.turn_id, message: t.message, answer: t.answer, status: t.status, ts: t.ts, citations: t.citations, uncited: t.uncited },
+        context: structuredClone(t.context),
+        request_payload: { model: this.settings.model, max_tokens: 4096, system: t.context[0]?.text, tools: ["notebook_read", "cell_read_output", "propose_cells"], messages: [{ role: "user", content: t.message || "continue" }] },
+        usage: structuredClone(t.usage),
+      };
+    },
+    "files.list": ({ limit }) => structuredClone(this.files.slice(0, limit ?? 500)),
+    "files.preview": ({ path }) => {
+      if (/\.png$|\.svg$/.test(path)) return { kind: "image", data_url: "data:image/svg+xml;base64," + btoa(demoSvg()), size: 88412 };
+      if (/\.csv$|\.parquet$/.test(path)) return { kind: "table", table: monthlyTable(), size: 1204 };
+      if (/\.(md|py|json|txt|toml)$/.test(path)) return { kind: "text", text: path.endsWith(".json") ? '{\n  "columns": 6,\n  "rows": 120431\n}\n' : "# Findings\nChurn falls from 5.4% to 4.1% over 36 months.\nRefunds spike in 2025-11.\n", size: 812 };
+      return { kind: "binary", size: 4096 };
+    },
+    "files.move": ({ src, dst }) => {
+      if (dst.startsWith("/") || dst.includes("..")) throw Object.assign(new Error("path escapes the project root"), { code: -32602 });
+      return { event: this.fileEvent({ op: "move", path: dst, src, size: this.files.find((f) => f.path === src)?.size, actor: { kind: "user" } }) };
+    },
+    "files.delete": ({ path }) => ({ event: this.fileEvent({ op: "delete", path, size: this.files.find((f) => f.path === path)?.size, actor: { kind: "user" } }) }),
+    "files.restore": ({ file_event_id }) => {
+      const e = this.files.find((f) => f.file_event_id === file_event_id);
+      if (!e) throw Object.assign(new Error("no such file event"), { kind: "not_found" });
+      return { event: this.fileEvent({ op: "restore", path: e.path, size: e.size, actor: { kind: "user" } }) };
+    },
+    "usage.summary": ({ days }) => {
+      const since = Date.now() - (days ?? 30) * 86400_000;
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const recs = this.usage.filter((r) => Date.parse(r.ts) >= Math.min(since, days === 1 ? startOfToday.getTime() : since));
+      const group = (key: (r: UsageRecord) => string) => {
+        const m = new Map<string, { usd: number; tokens: number }>();
+        for (const r of recs) {
+          const k = key(r);
+          const g = m.get(k) ?? { usd: 0, tokens: 0 };
+          g.usd += r.cost.usd ?? 0;
+          g.tokens += (r.tokens.input ?? 0) + (r.tokens.output ?? 0) + (r.tokens.cache_read ?? 0);
+          m.set(k, g);
+        }
+        return [...m.entries()].map(([k, v]) => ({ k, usd: Math.round(v.usd * 10000) / 10000, tokens: v.tokens }));
+      };
+      return {
+        total_usd: Math.round(recs.reduce((a, r) => a + (r.cost.usd ?? 0), 0) * 10000) / 10000,
+        by_day: group((r) => r.ts.slice(0, 10)).map(({ k, ...v }) => ({ day: k, ...v })).sort((a, b) => a.day.localeCompare(b.day)),
+        by_model: group((r) => `${r.provider}/${r.model}`).map(({ k, ...v }) => ({ model: k, ...v })),
+        by_feature: group((r) => r.feature).map(({ k, ...v }) => ({ feature: k, ...v })),
+        records: structuredClone([...recs].reverse()),
+      };
+    },
+    "usage.export_csv": () => {
+      const path = `.ekara/exports/usage-${new Date().toISOString().slice(0, 10)}.csv`;
+      this.fileEvent({ op: "create", path, size: 120 * this.usage.length, actor: { kind: "user" } });
+      return { path };
+    },
+  };
+}
+
+function demoSvg() {
+  const pts = Array.from({ length: 24 }, (_, i) => `${20 + i * 15},${120 - Math.round(40 * Math.sin(i / 3) + i * 2)}`).join(" ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160"><rect width="400" height="160" fill="#ffffff"/><polyline points="${pts}" fill="none" stroke="#2f6db5" stroke-width="2"/><text x="20" y="20" font-family="sans-serif" font-size="12" fill="#333">loss</text></svg>`;
+}
+
+export function kindOf(kind: string): CellKind {
+  return kind === "sql" || kind === "markdown" ? kind : "python";
+}

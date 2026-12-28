@@ -1,0 +1,275 @@
+// Types copied from docs/v1/rpc.md (contract v0). Keep in sync with that file.
+
+export type CellKind = "python" | "markdown" | "sql";
+export type CellState = "ok" | "stale" | "error" | "never_run" | "running" | "queued";
+
+export interface Cell {
+  id: string;
+  kind: CellKind;
+  source: string;
+  meta: Record<string, string>;
+}
+
+/** nbformat v4 output dict, plus Ekara MIME types in `data`. */
+export type Output =
+  | { output_type: "stream"; name: "stdout" | "stderr"; text: string | string[] }
+  | { output_type: "display_data"; data: MimeBundle; metadata?: Record<string, unknown> }
+  | { output_type: "execute_result"; data: MimeBundle; metadata?: Record<string, unknown>; execution_count?: number | null }
+  | { output_type: "error"; ename: string; evalue: string; traceback: string[] };
+
+export type MimeBundle = Record<string, unknown>;
+
+export interface Actor {
+  kind: "user" | "agent" | "external";
+  provider?: string;
+  model?: string;
+}
+
+export interface RunSummary {
+  /** Not in contract v0; the server marks profile runs with kind "profile". */
+  kind?: string;
+  notebook?: string;
+  run_id: string;
+  cell_id: string;
+  status: "ok" | "error" | "interrupted" | "died";
+  started_at: string;
+  duration_s: number;
+  actor: Actor;
+  error_name?: string;
+}
+
+export const MIME_TABLE = "application/vnd.ekara.table+json";
+export const MIME_VEGALITE = "application/vnd.vegalite.v5+json";
+export const MIME_ROWCOUNT = "application/vnd.ekara.rowcount+json";
+
+export interface TableData {
+  name?: string;
+  shape: [number, number];
+  columns: { name: string; dtype: string }[];
+  rows: unknown[][];
+  truncated: boolean;
+}
+
+export interface RowCountData {
+  inputs: { name: string; rows: number }[];
+  outputs: { name: string; rows: number }[];
+  new_nulls: Record<string, number>;
+}
+
+export interface NotebookView {
+  kernel?: KernelStatus;
+  path: string;
+  revision: number;
+  cells: Cell[];
+  states: Record<string, CellState>;
+  outputs: Record<string, Output[]>;
+  last_runs: Record<string, RunSummary>;
+}
+
+export interface ColumnProfile {
+  name: string;
+  dtype: string;
+  nulls: number;
+  null_pct: number;
+  distinct: number;
+  min?: unknown;
+  max?: unknown;
+  mean?: number;
+  std?: number;
+  top?: [unknown, number][];
+  histogram?: { bins: number[]; counts: number[] };
+}
+
+export interface Settings {
+  model: string;
+  review_model?: string;
+  local_only: boolean;
+  providers: Record<string, { configured: boolean; base_url?: string }>;
+  theme: "system" | "light" | "dark";
+  budget: { per_turn_usd?: number; per_day_usd?: number };
+  auto_run_accepted: boolean;
+}
+
+export interface FileEvent {
+  file_event_id: string;
+  ts: string;
+  op: "create" | "modify" | "move" | "delete" | "restore";
+  path: string;
+  abs_path: string;
+  size?: number;
+  actor: Actor;
+  run_id?: string;
+  turn_id?: string;
+  diff?: string;
+  /** Not in contract v0 for every op; for moves, the source path when the backend sends it. */
+  src?: string;
+}
+
+export interface UsageTokens {
+  input: number | null;
+  cache_read: number | null;
+  cache_write: number | null;
+  output: number | null;
+  thinking: number | null;
+}
+
+export interface UsageRecord {
+  ts: string;
+  feature: string;
+  turn_id?: string;
+  provider: string;
+  model: string;
+  tokens: UsageTokens;
+  cost: { usd: number | null; source: "reported" | "computed" | "unpriced" | "local" };
+}
+
+/** The server sends token totals per group as an object; older fakes sent a number. */
+export type GroupTokens = number | Partial<UsageTokens>;
+
+export interface UsageSummary {
+  total_usd: number;
+  by_day: { day: string; usd: number; tokens?: GroupTokens; calls?: number }[];
+  by_model: { model: string; usd: number; tokens?: GroupTokens; calls?: number }[];
+  by_feature: { feature: string; usd: number; tokens?: GroupTokens; calls?: number }[];
+  by_notebook?: { notebook: string; usd: number; tokens?: GroupTokens; calls?: number }[];
+  price_table?: string;
+  records: UsageRecord[];
+}
+
+export interface Citation {
+  marker: string;
+  run_id: string;
+  figure: string;
+  valid: boolean;
+  reason?: string;
+}
+
+/** The contract does not define TurnSummary yet; these are the fields the server sends and the UI uses. */
+export interface TurnSummary {
+  turn_id: string;
+  kind?: string;
+  model?: string;
+  started_at?: string;
+  finished_at?: string;
+  proposals?: (ProposalEvent & { status?: string; accepted_cell_ids?: string[] })[];
+  tool_calls?: Omit<ToolCallEvent, "turn_id">[];
+  message?: string;
+  answer?: string;
+  status?: TurnStatus;
+  ts?: string;
+  citations?: Citation[];
+  uncited?: string[];
+  usage?: UsageRecord[];
+}
+
+export type TurnStatus = "ok" | "error" | "interrupted" | "refused";
+
+export interface ContextBlock {
+  label: string;
+  kind: string;
+  tokens: number;
+  text: string;
+}
+
+export interface ProposedCell {
+  kind: CellKind;
+  source: string;
+  after?: string | null;
+}
+
+export interface Hello {
+  version: string;
+  project: { root: string; name: string };
+  notebooks: string[];
+  settings: Settings;
+}
+
+export type KernelStatus = "starting" | "idle" | "busy" | "dead";
+
+/** Method name -> [params, result]. */
+export interface Methods {
+  "server.hello": [Record<string, never> | undefined, Hello];
+  "project.notebooks": [Record<string, never> | undefined, string[]];
+  "notebook.create": [{ path: string }, NotebookView];
+  "notebook.open": [{ path: string }, NotebookView];
+  "cell.insert": [{ path: string; after: string | null; kind: CellKind; source: string }, { cell: Cell; revision: number }];
+  "cell.update": [{ path: string; id: string; source?: string; kind?: CellKind }, { revision: number }];
+  "cell.delete": [{ path: string; id: string }, { revision: number }];
+  "cell.move": [{ path: string; id: string; index: number }, { revision: number }];
+  "notebook.save": [{ path: string }, { revision: number }];
+  "cell.run": [{ path: string; ids: string[] }, { job_id: string }];
+  "notebook.run_all": [{ path: string }, { job_id: string }];
+  "kernel.interrupt": [{ path: string }, Record<string, never>];
+  "kernel.restart": [{ path: string }, Record<string, never>];
+  "runs.list": [{ path?: string; cell_id?: string; limit?: number }, RunSummary[]];
+  "run.get": [{ run_id: string }, { run: RunSummary; code: string; outputs: Output[] }];
+  "data.profile": [{ path: string; cell_id: string; column?: string }, { columns: ColumnProfile[] }];
+  "settings.get": [Record<string, never> | undefined, Settings];
+  "settings.update": [Partial<Settings>, Settings];
+  "agent.set_key": [{ provider: string; key: string }, { configured: true }];
+  "agent.send": [{ path: string; message: string; pins?: string[]; thread_id?: string }, { turn_id: string; thread_id: string }];
+  "agent.interrupt": [{ turn_id: string }, Record<string, never>];
+  "agent.threads": [{ path: string }, { thread_id: string; title: string; turns: TurnSummary[] }[]];
+  "proposal.accept": [{ proposal_id: string; run?: boolean }, { cells: Cell[]; revision: number; job_id?: string }];
+  "proposal.reject": [{ proposal_id: string }, Record<string, never>];
+  "turn.get": [{ turn_id: string }, { turn: TurnSummary & Record<string, unknown>; context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[] }];
+  "files.list": [{ limit?: number }, FileEvent[]];
+  "files.preview": [{ path: string }, { kind: "text" | "image" | "table" | "binary"; text?: string; data_url?: string; table?: TableData; size: number }];
+  "files.move": [{ src: string; dst: string }, { event: FileEvent }];
+  "files.delete": [{ path: string }, { event: FileEvent }];
+  "files.restore": [{ file_event_id: string }, { event: FileEvent }];
+  "usage.summary": [{ days?: number }, UsageSummary];
+  "usage.export_csv": [Record<string, never> | undefined, { path: string }];
+}
+
+export type MethodName = keyof Methods;
+export type ParamsOf<M extends MethodName> = Methods[M][0];
+export type ResultOf<M extends MethodName> = Methods[M][1];
+
+export interface ToolCallEvent {
+  turn_id: string;
+  tool_call_id: string;
+  name: string;
+  input: unknown;
+  status: "running" | "done" | "error";
+  result_summary?: string;
+}
+
+export interface ProposalEvent {
+  turn_id: string;
+  path?: string;
+  proposal_id: string;
+  cells: ProposedCell[];
+  rationale: string;
+}
+
+export interface TurnFinishedEvent {
+  turn_id: string;
+  thread_id?: string;
+  answer: string;
+  citations: Citation[];
+  uncited: string[];
+  usage: UsageRecord[];
+  status: TurnStatus;
+}
+
+/** Notification name -> params. */
+export interface Events {
+  "cell.queued": { path: string; id: string; run_id?: string };
+  "cell.started": { path: string; id: string; run_id?: string };
+  "cell.output": { path: string; id: string; output: Output };
+  "cell.finished": { path: string; id: string; run: RunSummary; outputs: Output[] };
+  "cell.states": { path: string; states: Record<string, CellState> };
+  "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent" };
+  "kernel.status": { path: string; status: KernelStatus };
+  /** Not in contract v0; sent by the server at the start of every turn, including automatic continuations. */
+  "agent.turn_started": { turn_id: string; thread_id: string; path: string; kind?: string; message?: string; continuation_of?: string | null };
+  "agent.delta": { turn_id: string; text: string };
+  "agent.tool_call": ToolCallEvent;
+  "agent.proposal": ProposalEvent;
+  "agent.turn_finished": TurnFinishedEvent;
+  "file.changed": { event: FileEvent };
+  "usage.recorded": { record: UsageRecord };
+}
+
+export type EventName = keyof Events;

@@ -1,0 +1,85 @@
+import type { Actor } from "../rpc/types";
+
+export function formatUsd(v: number | null | undefined, opts: { zero?: string } = {}): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return "—";
+  if (v === 0) return opts.zero ?? "$0.00";
+  const a = Math.abs(v);
+  if (a < 0.001) return "<$0.001";
+  if (a < 0.1) return `$${v.toFixed(3)}`;
+  if (a < 1000) return `$${v.toFixed(2)}`;
+  return `$${Math.round(v).toLocaleString("en-US")}`;
+}
+
+export function formatTokens(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "";
+  if (n < 1024) return `${n} B`;
+  const u = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${u[i]}`;
+}
+
+export function formatDuration(s: number | null | undefined): string {
+  if (s === null || s === undefined) return "";
+  if (s < 1) return `${Math.max(0.01, s).toFixed(2)}s`;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(Math.round(s % 60)).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** Raw-ish value formatting for grids: no thousands separators (ids and exact values stay verifiable). */
+export function formatNumber(v: unknown): string {
+  if (typeof v === "number") {
+    if (Number.isInteger(v)) return String(v);
+    const a = Math.abs(v);
+    if (a !== 0 && (a < 0.0001 || a >= 1e15)) return v.toExponential(3);
+    return String(Math.round(v * 1e6) / 1e6);
+  }
+  if (v === null || v === undefined) return "";
+  if (typeof v === "boolean") return v ? "True" : "False";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+export function relativeTime(iso: string, now = Date.now()): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = (now - t) / 1000;
+  if (d < 10) return "just now";
+  if (d < 60) return `${Math.floor(d)}s ago`;
+  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
+  return `${Math.floor(d / 86400)}d ago`;
+}
+
+export function clockTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
+export function shortId(id: string, n = 7): string {
+  return id.length > n ? id.slice(0, n) : id;
+}
+
+export function actorLabel(a: Actor | undefined): string {
+  if (!a) return "unknown";
+  if (a.kind === "user") return "you";
+  if (a.kind === "agent") return a.model ? a.model : a.provider ?? "agent";
+  return "external";
+}
+
+export function actorTitle(a: Actor | undefined): string {
+  if (!a) return "unknown actor";
+  if (a.kind === "user") return "You";
+  if (a.kind === "agent") return `Agent · ${[a.provider, a.model].filter(Boolean).join("/")}`;
+  return "External program (editor, git, other tools)";
+}

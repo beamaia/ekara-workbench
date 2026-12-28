@@ -1,0 +1,509 @@
+import { create } from "zustand";
+import type { RpcClient } from "../rpc/client";
+import { RpcError } from "../rpc/client";
+import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
+import type { ColumnProfile } from "../rpc/types";
+import { attachUserMessage, emptyData, notebookFromView, reduce, restoreTurn, setProposalStatus, type Data, type NotebookData } from "./reducers";
+import { extractPins } from "../lib/mentions";
+
+export type ThemePref = "system" | "light" | "dark";
+export type BottomTab = "runlog" | "context" | "usage";
+
+export type Drawer =
+  | { kind: "run"; run_id: string }
+  | { kind: "profile"; source?: { path: string; cell_id: string }; column: string; profile: ColumnProfile; tableName?: string }
+  | { kind: "file"; path: string; abs_path?: string }
+  | { kind: "data"; title: string; columns: { name: string; dtype: string }[]; rows: unknown[][] }
+  | { kind: "code"; title: string; code: string; language: "json" | "python" | "sql" | "text" };
+
+export interface Toast {
+  id: number;
+  text: string;
+  kind: "info" | "error" | "ok";
+}
+
+export interface AppState extends Data {
+  client: RpcClient | null;
+  conn: ConnStatusLike;
+  hello: Hello | null;
+  settings: Settings | null;
+  notebookList: string[];
+  activePath: string | null;
+  selectedCell: string | null;
+  editingCell: string | null;
+  bootError: string | null;
+  usageToday: number; // from usage.summary at boot; live records are added on top
+  usageTodayAt: number;
+  activeThread: Record<string, string | undefined>;
+  contextTurn: string | null;
+  theme: ThemePref;
+  bottomTab: BottomTab;
+  bottomOpen: boolean;
+  drawer: Drawer | null;
+  paletteOpen: boolean;
+  settingsOpen: boolean;
+  composerDraft: string;
+  toasts: Toast[];
+  pendingEdits: Record<string, { source?: string; kind?: CellKind }>;
+
+  init(client: RpcClient): () => void;
+  boot(): Promise<void>;
+  openNotebook(path: string): Promise<void>;
+  createNotebook(path: string): Promise<void>;
+  select(id: string | null, edit?: boolean): void;
+  insertCell(after: string | null, kind?: CellKind, source?: string, edit?: boolean): Promise<string | null>;
+  editSource(id: string, source: string): void;
+  setKind(id: string, kind: CellKind): Promise<void>;
+  deleteCell(id: string): Promise<void>;
+  moveCell(id: string, delta: number): Promise<void>;
+  flushEdits(): Promise<void>;
+  runCells(ids: string[]): Promise<void>;
+  runAll(): Promise<void>;
+  interrupt(): Promise<void>;
+  restart(): Promise<void>;
+  sendMessage(message: string): Promise<void>;
+  interruptTurn(turn_id: string): Promise<void>;
+  acceptProposal(id: string, run: boolean, edited?: string[]): Promise<void>;
+  rejectProposal(id: string): Promise<void>;
+  newThread(): void;
+  updateSettings(patch: Partial<Settings>): Promise<void>;
+  setKey(provider: string, key: string): Promise<void>;
+  setTheme(t: ThemePref): void;
+  setBottomTab(t: BottomTab): void;
+  toggleBottom(): void;
+  openDrawer(d: Drawer | null): void;
+  setPalette(open: boolean): void;
+  setSettingsOpen(open: boolean): void;
+  setComposerDraft(s: string): void;
+  setContextTurn(id: string | null): void;
+  toast(text: string, kind?: Toast["kind"]): void;
+  dismissToast(id: number): void;
+  refreshUsage(): Promise<UsageSummary | null>;
+  call: RpcClient["call"];
+}
+
+let toastId = 0;
+const editTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const editPromises = new Map<string, Promise<unknown>>();
+const EDIT_DEBOUNCE_MS = 400;
+
+function readTheme(): ThemePref {
+  try {
+    const t = localStorage.getItem("ekara.theme");
+    return t === "light" || t === "dark" ? t : "system";
+  } catch {
+    return "system";
+  }
+}
+
+export function errorText(e: unknown): string {
+  if (e instanceof RpcError) return e.data?.kind && e.data.kind !== "app" ? `${e.message} (${e.data.kind})` : e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+export const useApp = create<AppState>((set, get) => {
+  const nb = (): NotebookData | null => {
+    const s = get();
+    return s.activePath ? s.notebooks[s.activePath] ?? null : null;
+  };
+  const patchNb = (path: string, fn: (n: NotebookData) => NotebookData) =>
+    set((s) => (s.notebooks[path] ? { notebooks: { ...s.notebooks, [path]: fn(s.notebooks[path]) } } : {}));
+  const guard = async <T,>(p: Promise<T>, what: string): Promise<T | null> => {
+    try {
+      return await p;
+    } catch (e) {
+      get().toast(`${what}: ${errorText(e)}`, "error");
+      return null;
+    }
+  };
+  const callFn = ((...args: Parameters<RpcClient["call"]>) => {
+    const c = get().client;
+    if (!c) return Promise.reject(new Error("not connected"));
+    return (c.call as (...a: unknown[]) => Promise<unknown>)(...args);
+  }) as RpcClient["call"];
+
+  return {
+    ...emptyData(),
+    client: null,
+    conn: "connecting",
+    hello: null,
+    settings: null,
+    notebookList: [],
+    activePath: null,
+    selectedCell: null,
+    editingCell: null,
+    bootError: null,
+    usageToday: 0,
+    usageTodayAt: 0,
+    activeThread: {},
+    contextTurn: null,
+    theme: readTheme(),
+    bottomTab: "runlog",
+    bottomOpen: true,
+    drawer: null,
+    paletteOpen: false,
+    settingsOpen: false,
+    composerDraft: "",
+    toasts: [],
+    pendingEdits: {},
+    call: callFn,
+
+    init(client) {
+      set({ client });
+      const offAny = client.onAny((method, params) => {
+        set((s) => reduce(s, method as EventName, params as Events[EventName]));
+      });
+      const offStatus = client.onStatus((status, reconnected) => {
+        set({ conn: status });
+        if (status === "open" && reconnected) void get().boot();
+      });
+      set({ conn: client.status });
+      return () => {
+        offAny();
+        offStatus();
+      };
+    },
+
+    async boot() {
+      const call = get().call;
+      try {
+        const hello = await call("server.hello");
+        set({ hello, settings: hello.settings, notebookList: hello.notebooks, bootError: null });
+        if (!localStorage.getItem("ekara.theme") && hello.settings.theme && hello.settings.theme !== "system") get().setTheme(hello.settings.theme);
+        const key = `ekara.lastNotebook.${hello.project.root}`;
+        const want = get().activePath ?? localStorage.getItem(key);
+        const path = want && hello.notebooks.includes(want) ? want : hello.notebooks[0];
+        if (path) await get().openNotebook(path);
+        void call("files.list", { limit: 500 }).then((files) => set({ files }), () => {});
+        void call("runs.list", { limit: 200 }).then((runs) => set({ runs }), () => {});
+        void get().refreshUsage();
+      } catch (e) {
+        set({ bootError: errorText(e) });
+      }
+    },
+
+    async refreshUsage() {
+      try {
+        const s = await get().call("usage.summary", { days: 1 });
+        set({ usageToday: s.total_usd, usageTodayAt: Date.now(), usageLive: [] });
+        return s;
+      } catch {
+        return null;
+      }
+    },
+
+    async openNotebook(path) {
+      const view = await guard(get().call("notebook.open", { path }), `Could not open ${path}`);
+      if (!view) return;
+      set((s) => ({
+        notebooks: { ...s.notebooks, [path]: notebookFromView(view, s.notebooks[path]?.kernel ?? "idle") },
+        activePath: path,
+        selectedCell: s.activePath === path ? s.selectedCell : view.cells[0]?.id ?? null,
+        editingCell: null,
+      }));
+      const root = get().hello?.project.root;
+      if (root) localStorage.setItem(`ekara.lastNotebook.${root}`, path);
+      void get().call("agent.threads", { path }).then((threads) => {
+        set((s) => {
+          let d: Data = s;
+          for (const th of threads) for (const t of th.turns) d = restoreTurn(d, th, path, t);
+          const last = threads[threads.length - 1];
+          return { ...d, activeThread: { ...s.activeThread, [path]: s.activeThread[path] ?? last?.thread_id } };
+        });
+      }, () => {});
+    },
+
+    async createNotebook(path) {
+      let p = path.trim();
+      if (!p) return;
+      if (!/\.(py|ipynb)$/.test(p)) p += ".py";
+      const view = await guard(get().call("notebook.create", { path: p }), "Could not create notebook");
+      if (!view) return;
+      set((s) => ({
+        notebookList: s.notebookList.includes(p) ? s.notebookList : [...s.notebookList, p],
+        notebooks: { ...s.notebooks, [p]: notebookFromView(view) },
+        activePath: p,
+        selectedCell: view.cells[0]?.id ?? null,
+        editingCell: view.cells[0]?.id ?? null,
+      }));
+      const root = get().hello?.project.root;
+      if (root) localStorage.setItem(`ekara.lastNotebook.${root}`, p);
+    },
+
+    select(id, edit = false) {
+      set({ selectedCell: id, editingCell: edit ? id : null });
+    },
+
+    async insertCell(after, kind = "python", source = "", edit = true) {
+      const n = nb();
+      if (!n) return null;
+      await get().flushEdits();
+      const r = await guard(get().call("cell.insert", { path: n.path, after, kind, source }), "Insert failed");
+      if (!r) return null;
+      patchNb(n.path, (x) => {
+        const cells = [...x.cells];
+        const idx = after === null ? 0 : cells.findIndex((c) => c.id === after) + 1;
+        if (!cells.some((c) => c.id === r.cell.id)) cells.splice(idx, 0, r.cell);
+        return { ...x, cells, revision: r.revision, states: { ...x.states, [r.cell.id]: x.states[r.cell.id] ?? (kind === "markdown" ? "ok" : "never_run") } };
+      });
+      set({ selectedCell: r.cell.id, editingCell: edit ? r.cell.id : null });
+      return r.cell.id;
+    },
+
+    editSource(id, source) {
+      const n = nb();
+      if (!n) return;
+      const path = n.path;
+      patchNb(path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === id ? { ...c, source } : c)) }));
+      set((s) => ({ pendingEdits: { ...s.pendingEdits, [id]: { ...s.pendingEdits[id], source } } }));
+      const t = editTimers.get(id);
+      if (t) clearTimeout(t);
+      editTimers.set(id, setTimeout(() => void flushOne(path, id), EDIT_DEBOUNCE_MS));
+    },
+
+    async setKind(id, kind) {
+      const n = nb();
+      if (!n) return;
+      patchNb(n.path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === id ? { ...c, kind } : c)) }));
+      const r = await guard(get().call("cell.update", { path: n.path, id, kind }), "Could not change cell kind");
+      if (r) patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
+    },
+
+    async deleteCell(id) {
+      const n = nb();
+      if (!n) return;
+      const idx = n.cells.findIndex((c) => c.id === id);
+      const before = n.cells;
+      patchNb(n.path, (x) => ({ ...x, cells: x.cells.filter((c) => c.id !== id) }));
+      const next = before[idx + 1]?.id ?? before[idx - 1]?.id ?? null;
+      set({ selectedCell: next, editingCell: null });
+      const r = await guard(get().call("cell.delete", { path: n.path, id }), "Delete failed");
+      if (!r) patchNb(n.path, (x) => ({ ...x, cells: before }));
+      else patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
+    },
+
+    async moveCell(id, delta) {
+      const n = nb();
+      if (!n) return;
+      const i = n.cells.findIndex((c) => c.id === id);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= n.cells.length) return;
+      const cells = [...n.cells];
+      const [c] = cells.splice(i, 1);
+      cells.splice(j, 0, c);
+      patchNb(n.path, (x) => ({ ...x, cells }));
+      const r = await guard(get().call("cell.move", { path: n.path, id, index: j }), "Move failed");
+      if (r) patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
+    },
+
+    async flushEdits() {
+      const n = nb();
+      if (!n) return;
+      const ids = Object.keys(get().pendingEdits);
+      await Promise.all([...ids.map((id) => flushOne(n.path, id)), ...editPromises.values()]);
+    },
+
+    async runCells(ids) {
+      const n = nb();
+      if (!n || !ids.length) return;
+      await get().flushEdits();
+      const runnable = ids.filter((id) => n.cells.find((c) => c.id === id)?.kind !== "markdown");
+      if (!runnable.length) return;
+      patchNb(n.path, (x) => ({ ...x, states: { ...x.states, ...Object.fromEntries(runnable.map((id) => [id, x.states[id] === "running" ? "running" : "queued"])) } }));
+      await guard(get().call("cell.run", { path: n.path, ids: runnable }), "Run failed");
+    },
+
+    async runAll() {
+      const n = nb();
+      if (!n) return;
+      await get().flushEdits();
+      await guard(get().call("notebook.run_all", { path: n.path }), "Run all failed");
+    },
+
+    async interrupt() {
+      const n = nb();
+      if (n) await guard(get().call("kernel.interrupt", { path: n.path }), "Interrupt failed");
+    },
+
+    async restart() {
+      const n = nb();
+      if (!n) return;
+      const r = await guard(get().call("kernel.restart", { path: n.path }), "Restart failed");
+      if (r) {
+        patchNb(n.path, (x) => ({ ...x, states: Object.fromEntries(x.cells.map((c) => [c.id, c.kind === "markdown" ? "ok" : "never_run"])) }));
+        get().toast("Kernel restarted. All cells are now never run.", "info");
+      }
+    },
+
+    async sendMessage(message) {
+      const n = nb();
+      const text = message.trim();
+      if (!n || !text) return;
+      await get().flushEdits();
+      const pins = extractPins(text);
+      const thread_id = get().activeThread[n.path];
+      try {
+        const r = await get().call("agent.send", { path: n.path, message: text, pins: pins.length ? pins : undefined, thread_id });
+        set((s) => ({
+          ...attachUserMessage(s, r.turn_id, { thread_id: r.thread_id, path: n.path, message: text, pins }),
+          activeThread: { ...s.activeThread, [n.path]: r.thread_id },
+          contextTurn: r.turn_id,
+        }));
+      } catch (e) {
+        get().toast(`Agent: ${errorText(e)}`, "error");
+        throw e;
+      }
+    },
+
+    async interruptTurn(turn_id) {
+      await guard(get().call("agent.interrupt", { turn_id }), "Could not stop the agent");
+    },
+
+    async acceptProposal(id, run, edited) {
+      set((s) => setProposalStatus(s, id, { status: "accepting", error: undefined }));
+      try {
+        // With edits, accept without running, apply the edits, then run the edited cells (decision D7).
+        const r = await get().call("proposal.accept", { proposal_id: id, run: edited ? false : run });
+        const path = get().turns[get().proposals[id]?.turn_id]?.path ?? get().activePath;
+        set((s) => setProposalStatus(s, id, { status: "accepted", acceptedCellIds: r.cells.map((c) => c.id) }));
+        if (path)
+          patchNb(path, (x) => {
+            if (r.revision < x.revision) return x;
+            const cells = [...x.cells];
+            const known = new Set(cells.map((c) => c.id));
+            const prop = get().proposals[id];
+            let anchor = prop?.cells[0]?.after ?? null;
+            for (const c of r.cells) {
+              if (known.has(c.id)) { anchor = c.id; continue; }
+              const idx = anchor ? cells.findIndex((y) => y.id === anchor) + 1 : cells.length;
+              cells.splice(idx > 0 ? idx : cells.length, 0, c);
+              anchor = c.id;
+            }
+            return { ...x, cells, revision: r.revision, states: { ...Object.fromEntries(r.cells.map((c) => [c.id, "never_run" as const])), ...x.states } };
+          });
+        if (edited && path) {
+          for (let i = 0; i < r.cells.length; i++) {
+            const src = edited[i];
+            if (src !== undefined && src !== r.cells[i].source) {
+              await get().call("cell.update", { path, id: r.cells[i].id, source: src });
+              patchNb(path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === r.cells[i].id ? { ...c, source: src } : c)) }));
+            }
+          }
+          if (run) await get().call("cell.run", { path, ids: r.cells.map((c) => c.id) });
+        }
+        if (r.cells[0]) set({ selectedCell: r.cells[0].id });
+      } catch (e) {
+        set((s) => setProposalStatus(s, id, { status: "error", error: errorText(e) }));
+        get().toast(`Accept failed: ${errorText(e)}`, "error");
+      }
+    },
+
+    async rejectProposal(id) {
+      const prev = get().proposals[id]?.status;
+      set((s) => setProposalStatus(s, id, { status: "rejected" }));
+      try {
+        await get().call("proposal.reject", { proposal_id: id });
+      } catch (e) {
+        set((s) => setProposalStatus(s, id, { status: prev ?? "pending" }));
+        get().toast(`Reject failed: ${errorText(e)}`, "error");
+      }
+    },
+
+    newThread() {
+      const p = get().activePath;
+      if (p) set((s) => ({ activeThread: { ...s.activeThread, [p]: undefined } }));
+    },
+
+    async updateSettings(patch) {
+      const r = await guard(get().call("settings.update", patch), "Could not save settings");
+      if (r) set({ settings: r });
+    },
+
+    async setKey(provider, key) {
+      const r = await guard(get().call("agent.set_key", { provider, key }), `Could not store the ${provider} key`);
+      if (r) {
+        set((s) => (s.settings ? { settings: { ...s.settings, providers: { ...s.settings.providers, [provider]: { ...s.settings.providers[provider], configured: true } } } } : {}));
+        get().toast(`${provider} key stored outside the project.`, "ok");
+      }
+    },
+
+    setTheme(t) {
+      try {
+        if (t === "system") localStorage.removeItem("ekara.theme");
+        else localStorage.setItem("ekara.theme", t);
+      } catch {
+        /* storage unavailable */
+      }
+      set({ theme: t });
+      applyTheme(t);
+      if (get().settings && get().settings!.theme !== t) void get().call("settings.update", { theme: t }).then((s) => set({ settings: s }), () => {});
+    },
+
+    setBottomTab(t) {
+      set({ bottomTab: t, bottomOpen: true });
+    },
+    toggleBottom() {
+      set((s) => ({ bottomOpen: !s.bottomOpen }));
+    },
+    openDrawer(d) {
+      set({ drawer: d });
+    },
+    setPalette(open) {
+      set({ paletteOpen: open });
+    },
+    setSettingsOpen(open) {
+      set({ settingsOpen: open });
+    },
+    setComposerDraft(s) {
+      set({ composerDraft: s });
+    },
+    setContextTurn(id) {
+      set({ contextTurn: id });
+    },
+    toast(text, kind = "info") {
+      const id = ++toastId;
+      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, kind }] }));
+      setTimeout(() => get().dismissToast(id), kind === "error" ? 8000 : 4000);
+    },
+    dismissToast(id) {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+    },
+  };
+
+  async function flushOne(path: string, id: string) {
+    const t = editTimers.get(id);
+    if (t) clearTimeout(t);
+    editTimers.delete(id);
+    const pending = get().pendingEdits[id];
+    if (!pending) return editPromises.get(id);
+    set((s) => {
+      const { [id]: _drop, ...rest } = s.pendingEdits;
+      void _drop;
+      return { pendingEdits: rest };
+    });
+    const p = get()
+      .call("cell.update", { path, id, ...pending })
+      .then((r) => patchNb(path, (x) => ({ ...x, revision: Math.max(x.revision, r.revision) })))
+      .catch((e) => get().toast(`Save failed: ${errorText(e)}`, "error"))
+      .finally(() => editPromises.delete(id));
+    editPromises.set(id, p);
+    return p;
+  }
+});
+
+export function resolvedTheme(t: ThemePref): "light" | "dark" {
+  if (t !== "system") return t;
+  return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+export function applyTheme(t: ThemePref) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.theme = resolvedTheme(t);
+  window.dispatchEvent(new CustomEvent("ekara-theme"));
+}
+
+/** Today's spend: the boot summary plus live records since then. */
+export function selectToday(s: AppState): number {
+  return s.usageToday + s.usageLive.reduce((a, r) => a + (r.cost.usd ?? 0), 0);
+}

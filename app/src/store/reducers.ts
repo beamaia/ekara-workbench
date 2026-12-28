@@ -1,0 +1,269 @@
+// Pure state transitions for server notifications. The Zustand store applies these; tests call them directly.
+import type {
+  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, ProposedCell,
+  RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
+} from "../rpc/types";
+
+export interface NotebookData {
+  path: string;
+  revision: number;
+  cells: Cell[];
+  states: Record<string, CellState>;
+  outputs: Record<string, Output[]>;
+  lastRuns: Record<string, RunSummary>;
+  kernel: KernelStatus;
+  /** run_id announced at cell.started, before the run summary exists */
+  currentRun: Record<string, string>;
+  /** When each cell started running (client clock), for a live timer */
+  startedAt: Record<string, number>;
+}
+
+export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string };
+
+export interface ProposalData {
+  proposal_id: string;
+  turn_id: string;
+  cells: ProposedCell[];
+  rationale: string;
+  status: "pending" | "accepting" | "accepted" | "rejected" | "error";
+  acceptedCellIds?: string[];
+  error?: string;
+}
+
+export interface TurnData {
+  turn_id: string;
+  thread_id?: string;
+  path?: string;
+  /** user message; "" for automatic continuations */
+  message: string;
+  pins: string[];
+  items: TurnItem[];
+  tools: Record<string, ToolCallEvent & { ts: string }>;
+  status: "streaming" | TurnStatus;
+  answer?: string;
+  citations: Citation[];
+  uncited: string[];
+  usage: UsageRecord[];
+  startedAt: string;
+  finishedAt?: string;
+  error?: string;
+}
+
+export interface Data {
+  notebooks: Record<string, NotebookData>;
+  turns: Record<string, TurnData>;
+  turnOrder: string[];
+  proposals: Record<string, ProposalData>;
+  files: FileEvent[];
+  usageLive: UsageRecord[];
+  runs: RunSummary[];
+}
+
+export const emptyData = (): Data => ({ notebooks: {}, turns: {}, turnOrder: [], proposals: {}, files: [], usageLive: [], runs: [] });
+
+export function notebookFromView(v: NotebookView, kernel: KernelStatus = "idle"): NotebookData {
+  return { path: v.path, revision: v.revision, cells: v.cells, states: v.states, outputs: v.outputs, lastRuns: v.last_runs, kernel: v.kernel ?? kernel, currentRun: {}, startedAt: {} };
+}
+
+/** Rebuilds a finished turn from agent.threads history (tool calls, proposals, answer). */
+export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t: TurnSummary): Data {
+  if (d.turns[t.turn_id] && d.turns[t.turn_id].status === "streaming") return d;
+  const items: TurnItem[] = [];
+  const tools: TurnData["tools"] = {};
+  const proposals = { ...d.proposals };
+  for (const tc of t.tool_calls ?? []) {
+    tools[tc.tool_call_id] = { ...tc, turn_id: t.turn_id, ts: t.started_at ?? t.ts ?? "" };
+    items.push({ type: "tool", id: tc.tool_call_id });
+  }
+  for (const pr of t.proposals ?? []) {
+    const st = pr.status === "accepted" || pr.status === "rejected" ? pr.status : "pending";
+    proposals[pr.proposal_id] = { proposal_id: pr.proposal_id, turn_id: t.turn_id, cells: pr.cells, rationale: pr.rationale, status: d.proposals[pr.proposal_id]?.status ?? st, acceptedCellIds: pr.accepted_cell_ids };
+    items.push({ type: "proposal", id: pr.proposal_id });
+  }
+  if (t.answer) items.push({ type: "text", text: t.answer });
+  const turn = newTurn(t.turn_id, {
+    thread_id: th.thread_id, path, message: t.kind === "continuation" ? "" : t.message ?? "", items, tools,
+    status: t.status ?? "ok", answer: t.answer, citations: t.citations ?? [], uncited: t.uncited ?? [], usage: t.usage ?? [],
+    startedAt: t.started_at ?? t.ts ?? new Date().toISOString(), finishedAt: t.finished_at,
+  });
+  const exists = !!d.turns[t.turn_id];
+  return { ...d, proposals, turns: { ...d.turns, [t.turn_id]: turn }, turnOrder: exists ? d.turnOrder : [...d.turnOrder, t.turn_id] };
+}
+
+/** Appends an output, merging consecutive stream chunks of the same name like Jupyter does. */
+export function appendOutput(list: Output[], o: Output): Output[] {
+  const last = list[list.length - 1];
+  if (o.output_type === "stream" && last && last.output_type === "stream" && last.name === o.name) {
+    const text = joinText(last.text) + joinText(o.text);
+    return [...list.slice(0, -1), { ...last, text }];
+  }
+  return [...list, o];
+}
+
+export function joinText(t: string | string[]): string {
+  return Array.isArray(t) ? t.join("") : t;
+}
+
+function patchNb(d: Data, path: string, fn: (nb: NotebookData) => NotebookData): Data {
+  const nb = d.notebooks[path];
+  if (!nb) return d;
+  return { ...d, notebooks: { ...d.notebooks, [path]: fn(nb) } };
+}
+
+export function newTurn(turn_id: string, init: Partial<TurnData> = {}): TurnData {
+  return { turn_id, message: "", pins: [], items: [], tools: {}, status: "streaming", citations: [], uncited: [], usage: [], startedAt: new Date().toISOString(), ...init };
+}
+
+function patchTurn(d: Data, turn_id: string, fn: (t: TurnData) => TurnData): Data {
+  const existing = d.turns[turn_id];
+  const t = fn(existing ?? newTurn(turn_id));
+  return { ...d, turns: { ...d.turns, [turn_id]: t }, turnOrder: existing ? d.turnOrder : [...d.turnOrder, turn_id] };
+}
+
+const MAX_RUNS = 500;
+const MAX_FILES = 1000;
+
+export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): Data {
+  switch (method) {
+    case "cell.queued": {
+      const e = p as Events["cell.queued"];
+      return patchNb(d, e.path, (nb) => ({ ...nb, states: { ...nb.states, [e.id]: "queued" } }));
+    }
+    case "cell.started": {
+      const e = p as Events["cell.started"];
+      return patchNb(d, e.path, (nb) => ({
+        ...nb,
+        states: { ...nb.states, [e.id]: "running" },
+        outputs: { ...nb.outputs, [e.id]: [] },
+        currentRun: e.run_id ? { ...nb.currentRun, [e.id]: e.run_id } : nb.currentRun,
+        startedAt: { ...nb.startedAt, [e.id]: Date.now() },
+      }));
+    }
+    case "cell.output": {
+      const e = p as Events["cell.output"];
+      return patchNb(d, e.path, (nb) => {
+        if (e.output.output_type === "display_data" && (e.output.metadata as { clear?: boolean } | undefined)?.clear) return { ...nb, outputs: { ...nb.outputs, [e.id]: [] } };
+        return { ...nb, outputs: { ...nb.outputs, [e.id]: appendOutput(nb.outputs[e.id] ?? [], e.output) } };
+      });
+    }
+    case "cell.finished": {
+      const e = p as Events["cell.finished"];
+      const d2 = patchNb(d, e.path, (nb) => {
+        const { [e.id]: _a, ...currentRun } = nb.currentRun;
+        const { [e.id]: _b, ...startedAt } = nb.startedAt;
+        void _a; void _b;
+        return {
+          ...nb,
+          outputs: { ...nb.outputs, [e.id]: e.outputs },
+          lastRuns: { ...nb.lastRuns, [e.id]: e.run },
+          states: { ...nb.states, [e.id]: e.run.status === "ok" ? "ok" : "error" },
+          currentRun,
+          startedAt,
+        };
+      });
+      return { ...d2, runs: [e.run, ...d2.runs.filter((r) => r.run_id !== e.run.run_id)].slice(0, MAX_RUNS) };
+    }
+    case "cell.states": {
+      const e = p as Events["cell.states"];
+      return patchNb(d, e.path, (nb) => ({ ...nb, states: { ...nb.states, ...e.states } }));
+    }
+    case "notebook.changed": {
+      const e = p as Events["notebook.changed"];
+      return patchNb(d, e.path, (nb) => {
+        if (e.revision < nb.revision) return nb;
+        const ids = new Set(e.cells.map((c) => c.id));
+        const states: Record<string, CellState> = {};
+        for (const c of e.cells) states[c.id] = nb.states[c.id] ?? (c.kind === "markdown" ? "ok" : "never_run");
+        const outputs = Object.fromEntries(Object.entries(nb.outputs).filter(([k]) => ids.has(k)));
+        return { ...nb, revision: e.revision, cells: e.cells, states, outputs };
+      });
+    }
+    case "kernel.status": {
+      const e = p as Events["kernel.status"];
+      return patchNb(d, e.path, (nb) => ({ ...nb, kernel: e.status }));
+    }
+    case "agent.turn_started": {
+      const e = p as Events["agent.turn_started"];
+      return patchTurn(d, e.turn_id, (t) => ({ ...t, thread_id: e.thread_id, path: e.path, message: t.message || (e.continuation_of ? "" : e.message ?? "") }));
+    }
+    case "agent.delta": {
+      const e = p as Events["agent.delta"];
+      return patchTurn(d, e.turn_id, (t) => {
+        const last = t.items[t.items.length - 1];
+        const items: TurnItem[] = last && last.type === "text" ? [...t.items.slice(0, -1), { type: "text", text: last.text + e.text }] : [...t.items, { type: "text", text: e.text }];
+        return { ...t, items };
+      });
+    }
+    case "agent.tool_call": {
+      const e = p as Events["agent.tool_call"];
+      return patchTurn(d, e.turn_id, (t) => {
+        const seen = !!t.tools[e.tool_call_id];
+        return {
+          ...t,
+          tools: { ...t.tools, [e.tool_call_id]: { ...t.tools[e.tool_call_id], ...e, ts: t.tools[e.tool_call_id]?.ts ?? new Date().toISOString() } },
+          items: seen ? t.items : [...t.items, { type: "tool", id: e.tool_call_id }],
+        };
+      });
+    }
+    case "agent.proposal": {
+      const e = p as Events["agent.proposal"];
+      const d2 = patchTurn(d, e.turn_id, (t) => (t.items.some((i) => i.type === "proposal" && i.id === e.proposal_id) ? t : { ...t, path: t.path ?? e.path, items: [...t.items, { type: "proposal", id: e.proposal_id }] }));
+      const prev = d2.proposals[e.proposal_id];
+      return { ...d2, proposals: { ...d2.proposals, [e.proposal_id]: { proposal_id: e.proposal_id, turn_id: e.turn_id, cells: e.cells, rationale: e.rationale, status: prev?.status ?? "pending", acceptedCellIds: prev?.acceptedCellIds } } };
+    }
+    case "agent.turn_finished": {
+      const e = p as Events["agent.turn_finished"];
+      return patchTurn(d, e.turn_id, (t) => ({
+        ...t,
+        thread_id: t.thread_id ?? e.thread_id,
+        status: e.status,
+        answer: e.answer,
+        citations: e.citations ?? [],
+        uncited: e.uncited ?? [],
+        usage: e.usage ?? [],
+        finishedAt: new Date().toISOString(),
+      }));
+    }
+    case "file.changed": {
+      const e = p as Events["file.changed"];
+      if (d.files.some((f) => f.file_event_id === e.event.file_event_id)) return d;
+      return { ...d, files: [e.event, ...d.files].slice(0, MAX_FILES) };
+    }
+    case "usage.recorded": {
+      const e = p as Events["usage.recorded"];
+      return { ...d, usageLive: [...d.usageLive, e.record] };
+    }
+    default:
+      return d;
+  }
+}
+
+/** Merges the result of agent.send with a turn that may already exist from early events. */
+export function attachUserMessage(d: Data, turn_id: string, init: { thread_id: string; path: string; message: string; pins: string[]; startedAt?: string }): Data {
+  return patchTurn(d, turn_id, (t) => ({ ...t, ...init, startedAt: init.startedAt ?? t.startedAt }));
+}
+
+export function setProposalStatus(d: Data, id: string, patch: Partial<ProposalData>): Data {
+  const p = d.proposals[id];
+  if (!p) return d;
+  return { ...d, proposals: { ...d.proposals, [id]: { ...p, ...patch } } };
+}
+
+/** Where a ghost (proposed) cell should render: after the cell id given, or at the end. */
+export function ghostAnchors(d: Data, path: string, cells: Cell[]): Record<string, ProposalData[]> {
+  const out: Record<string, ProposalData[]> = {};
+  const ids = new Set(cells.map((c) => c.id));
+  for (const tid of d.turnOrder) {
+    const t = d.turns[tid];
+    if (t.path && t.path !== path) continue;
+    for (const it of t.items) {
+      if (it.type !== "proposal") continue;
+      const pr = d.proposals[it.id];
+      if (!pr || (pr.status !== "pending" && pr.status !== "accepting" && pr.status !== "error")) continue;
+      const after = pr.cells[0]?.after;
+      const key = after && ids.has(after) ? after : "__end__";
+      (out[key] ??= []).push(pr);
+    }
+  }
+  return out;
+}
