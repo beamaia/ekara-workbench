@@ -7,6 +7,7 @@ can do by calling these methods.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -79,8 +80,10 @@ class ProjectService:
         self._init_subsystems(start_watcher)
 
     def _init_subsystems(self, start_watcher: bool) -> None:
-        """Hook for later subsystems (usage, files, agent)."""
-        self.files = None
+        """Attach the subsystems: file activity, usage ledger, agent."""
+        from ekara_core.project.files import FileActivity
+
+        self.files = FileActivity(self, start=start_watcher)
         self.usage = None
         self.agent = None
 
@@ -132,6 +135,47 @@ class ProjectService:
     def run_finished(self, run_id: str) -> None:
         if self.files is not None:
             self.files.close_window(run_id)
+
+    def doc_changed_externally(self, abs_path: str) -> bool:
+        with self._lock:
+            docs = [d for d in self._docs.values() if str(d.abs_path) == abs_path]
+        return any(d.file_changed_externally() for d in docs)
+
+    def on_file_changed(self, abs_path: Path, actor: dict) -> None:
+        """A watched file was created or modified by someone other than Ekara."""
+        with self._lock:
+            docs = [d for d in self._docs.values() if d.abs_path == abs_path]
+        for doc in docs:
+            conflicts = doc.merge_external()
+            if conflicts is None:
+                continue
+            self.bus.emit(
+                "notebook.changed",
+                {
+                    "path": doc.rel,
+                    "revision": doc.revision,
+                    "cells": doc.cell_dicts(),
+                    "reason": "external",
+                    "conflicts": conflicts,
+                },
+            )
+            ex = self.existing_executor(doc.rel)
+            if ex is not None:
+                ex.emit_states()
+
+    def forget_document(self, rel: str) -> None:
+        """The notebook file is being moved or deleted: stop its kernel, drop it."""
+        with self._lock:
+            doc = self._docs.pop(rel, None)
+            ex = self._executors.pop(rel, None)
+            t = self._autosave_timers.pop(rel, None)
+        if t is not None:
+            t.cancel()
+        if doc is not None and doc.dirty:
+            with contextlib.suppress(Exception):
+                self.save_document(doc)
+        if ex is not None:
+            ex.shutdown()
 
     # ---- documents and executors -----------------------------------------------------
 
@@ -344,3 +388,25 @@ class ProjectService:
 
     def rpc_settings_update(self, **patch: Any) -> dict[str, Any]:
         return self.settings.update(patch)
+
+    # ---- RPC: files ----------------------------------------------------------------------
+
+    def rpc_files_list(self, limit: int | None = 500) -> list[dict[str, Any]]:
+        from ekara_core.project.files import check_limit
+
+        return self.files.events(check_limit(limit))
+
+    def rpc_files_preview(self, path: str) -> dict[str, Any]:
+        return self.files.preview(path)
+
+    def rpc_files_move(self, src: str, dst: str) -> dict[str, Any]:
+        return {"event": self.files.move(src, dst)}
+
+    def rpc_files_delete(self, path: str) -> dict[str, Any]:
+        return {"event": self.files.delete(path)}
+
+    def rpc_files_restore(self, file_event_id: str) -> dict[str, Any]:
+        return {"event": self.files.restore(file_event_id)}
+
+    def rpc_files_scratch(self) -> list[dict[str, Any]]:
+        return self.files.scratch()

@@ -1,0 +1,508 @@
+"""File activity (FS-01 to FS-06, design doc 07).
+
+A `watchfiles` watcher on the project root records every create, modify, move and
+delete to `.ekara/events/files.jsonl` and publishes `file.changed`. Events are
+credited to the cell run whose attribution window contains them (start of the run to
+finish + 500 ms), otherwise to `external`. Deletions made through Ekara go to
+`.ekara/trash/` and can be restored. Paths outside the project root are rejected.
+"""
+
+from __future__ import annotations
+
+import base64
+import collections
+import contextlib
+import difflib
+import hashlib
+import json
+import logging
+import mimetypes
+import os
+import re
+import shutil
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ekara_core.errors import EkaraError, InvalidParams, not_found
+from ekara_core.ids import ulid
+from ekara_core.project.paths import resolve_in_root, to_rel
+from ekara_core.project.runs import append_jsonl, read_jsonl
+
+if TYPE_CHECKING:
+    from ekara_core.project.service import ProjectService
+
+log = logging.getLogger(__name__)
+
+WINDOW_GRACE_S = 0.5
+OWN_WRITE_S = 3.0
+SHA_MAX_BYTES = 50 * 1024 * 1024
+DIFF_MAX_BYTES = 1024 * 1024
+DIFF_MAX_LINES = 400
+PREVIEW_TEXT_BYTES = 256 * 1024
+PREVIEW_IMAGE_BYTES = 5 * 1024 * 1024
+SHADOW_ENTRIES = 2000
+
+_IGNORED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ipynb_checkpoints",
+                 ".mypy_cache", ".pytest_cache", ".ruff_cache"}
+_ATOMIC_TMP = re.compile(r"^\..+\.[0-9a-f]{32}\.tmp$")
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
+_TABLE_SUFFIXES = {".csv", ".tsv", ".parquet"}
+EXTERNAL = {"kind": "external"}
+USER = {"kind": "user"}
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _sha256(path: Path, size: int) -> str | None:
+    if size > SHA_MAX_BYTES:
+        return None
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def _read_text(path: Path, size: int) -> str | None:
+    if size > DIFF_MAX_BYTES:
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:8192]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+class FileActivity:
+    def __init__(self, service: ProjectService, start: bool = True) -> None:
+        self.service = service
+        self.root = service.root
+        self.log_path = service.state_dir / "events" / "files.jsonl"
+        self.trash_dir = service.state_dir / "trash"
+        self.scratch_dir = service.state_dir / "scratch"
+        self._lock = threading.Lock()
+        self._windows: dict[str, dict[str, Any]] = {}
+        self._own: dict[str, float] = {}  # abs path -> expiry (monotonic)
+        self._shadow: collections.OrderedDict[str, tuple[str, str]] = collections.OrderedDict()
+        self._sha: dict[str, str] = {}  # rel -> last known sha (for move detection)
+        self._events: list[dict[str, Any]] = read_jsonl(self.log_path)
+        self._stop = threading.Event()
+        self.ready = threading.Event()
+        self._thread: threading.Thread | None = None
+        if start:
+            self._thread = threading.Thread(target=self._watch, name="ekara-files", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(5)
+
+    # ---- attribution windows -----------------------------------------------------------
+
+    def open_window(self, run_id: str, actor: dict, turn_id: str | None = None) -> None:
+        with self._lock:
+            self._windows[run_id] = {
+                "run_id": run_id, "actor": actor, "turn_id": turn_id,
+                "start": time.time(), "end": None,
+            }
+
+    def close_window(self, run_id: str) -> None:
+        with self._lock:
+            w = self._windows.get(run_id)
+            if w is not None:
+                w["end"] = time.time()
+            # Forget windows that closed long ago.
+            cutoff = time.time() - 600
+            for rid in [r for r, w in self._windows.items() if w["end"] and w["end"] < cutoff]:
+                del self._windows[rid]
+
+    def _attribute(self, t: float) -> tuple[dict, str | None, str | None, list[str]]:
+        with self._lock:
+            hits = [
+                w for w in self._windows.values()
+                if w["start"] - 0.05 <= t and (w["end"] is None or t <= w["end"] + WINDOW_GRACE_S)
+            ]
+        if not hits:
+            return dict(EXTERNAL), None, None, []
+        hits.sort(key=lambda w: w["start"])
+        w = hits[-1]
+        overlap = [h["run_id"] for h in hits] if len(hits) > 1 else []
+        return w["actor"], w["run_id"], w["turn_id"], overlap
+
+    # ---- own writes ----------------------------------------------------------------------
+
+    def expect_own_write(self, abs_path: Path) -> None:
+        """Ekara itself is about to write this path (a notebook save): don't log it."""
+        with self._lock:
+            self._own[str(abs_path)] = time.monotonic() + OWN_WRITE_S
+
+    def _is_own(self, abs_path: str) -> bool:
+        with self._lock:
+            exp = self._own.get(abs_path)
+            if exp is None:
+                return False
+            if exp < time.monotonic():
+                del self._own[abs_path]
+                return False
+            return True
+
+    # ---- the event log ---------------------------------------------------------------------
+
+    def _record(self, event: dict[str, Any]) -> dict[str, Any]:
+        event = {"v": 1, "file_event_id": ulid(), "ts": _now_iso(), **event}
+        event = {k: v for k, v in event.items() if v is not None and v != []}
+        with self._lock:
+            append_jsonl(self.log_path, event)
+            self._events.append(event)
+        self.service.bus.emit("file.changed", {"event": event})
+        return event
+
+    def _event_fields(self, abs_path: Path) -> dict[str, Any]:
+        return {"path": to_rel(self.root, abs_path), "abs_path": str(abs_path)}
+
+    def record_user_event(self, op: str, abs_path: Path, **extra: Any) -> dict[str, Any]:
+        size = abs_path.stat().st_size if abs_path.is_file() else None
+        return self._record({"op": op, **self._event_fields(abs_path), "size": size,
+                             "actor": dict(USER), **extra})
+
+    def record_agent_event(self, op: str, abs_path: Path, actor: dict, turn_id: str | None,
+                           **extra: Any) -> dict[str, Any]:
+        size = abs_path.stat().st_size if abs_path.is_file() else None
+        return self._record({"op": op, **self._event_fields(abs_path), "size": size,
+                             "actor": actor, "turn_id": turn_id, **extra})
+
+    def events(self, limit: int | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            evs = list(self._events)
+        evs.reverse()
+        return evs[:limit] if limit is not None else evs
+
+    def event(self, file_event_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for e in reversed(self._events):
+                if e.get("file_event_id") == file_event_id:
+                    return e
+        return None
+
+    # ---- watcher ---------------------------------------------------------------------------
+
+    def _ignored(self, abs_path: str) -> bool:
+        try:
+            rel = Path(abs_path).relative_to(self.root)
+        except ValueError:
+            return True
+        parts = rel.parts
+        if not parts:
+            return True
+        if parts[0] == ".ekara":
+            return len(parts) < 3 or parts[1] != "scratch"
+        if any(p in _IGNORED_DIRS for p in parts):
+            return True
+        name = parts[-1]
+        return bool(_ATOMIC_TMP.match(name)) or name.startswith(".keys.")
+
+    def _watch(self) -> None:
+        try:
+            from watchfiles._rust_notify import RustNotify
+        except ImportError:  # pragma: no cover
+            log.warning("watchfiles not available; file activity is off")
+            self.ready.set()
+            return
+        try:
+            notify = RustNotify([str(self.root)], False, False, 300, True, True)
+        except Exception:
+            log.exception("could not start the file watcher")
+            self.ready.set()
+            return
+        with notify as watcher:
+            self.ready.set()
+            while not self._stop.is_set():
+                raw = watcher.watch(100, 50, 1000, self._stop)
+                if raw in ("timeout", "signal"):
+                    continue
+                if raw == "stop":
+                    return
+                try:
+                    self._handle(raw)
+                except Exception:
+                    log.exception("handling file changes failed")
+
+    def _handle(self, raw: set[tuple[int, str]]) -> None:
+        # Latest change per path wins (1 added, 2 modified, 3 deleted).
+        changes: dict[str, int] = {}
+        for change, path in sorted(raw, key=lambda c: c[1]):
+            if self._ignored(path):
+                continue
+            prev = changes.get(path)
+            if prev == 1 and change == 2:
+                continue  # created then written: still a create
+            changes[path] = change
+        if not changes:
+            return
+        added = [p for p, c in changes.items() if c != 3 and os.path.isfile(p)]
+        deleted = [p for p, c in changes.items() if c == 3 and not os.path.exists(p)]
+        now = time.time()
+        moved_from: dict[str, str] = {}
+        for d in deleted:
+            sha = self._sha.get(to_rel(self.root, Path(d)))
+            if not sha:
+                continue
+            for a in added:
+                if a not in moved_from and changes[a] == 1 and self._file_sha(a) == sha:
+                    moved_from[a] = d
+                    break
+        for path, change in changes.items():
+            if path in moved_from.values():
+                continue
+            if self._is_own(path) and not self.service.doc_changed_externally(path):
+                # Ekara's own notebook save: keep the shadow current, log nothing.
+                self._remember(Path(path))
+                continue
+            if change == 3:
+                if os.path.exists(path):
+                    continue
+                rel = to_rel(self.root, Path(path))
+                actor, run_id, turn_id, overlap = self._attribute(now)
+                self._sha.pop(rel, None)
+                self._shadow.pop(rel, None)
+                self._record({"op": "delete", "path": rel, "abs_path": path, "actor": actor,
+                              "run_id": run_id, "turn_id": turn_id, "overlap": overlap})
+                continue
+            p = Path(path)
+            if not p.is_file():
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            actor, run_id, turn_id, overlap = self._attribute(min(st.st_mtime, now))
+            rel = to_rel(self.root, p)
+            if path in moved_from:
+                src_rel = to_rel(self.root, Path(moved_from[path]))
+                self._sha.pop(src_rel, None)
+                self._shadow.pop(src_rel, None)
+                self._remember(p)
+                self._record({"op": "move", "path": rel, "abs_path": path, "src": src_rel,
+                              "size": st.st_size, "actor": actor, "run_id": run_id,
+                              "turn_id": turn_id, "overlap": overlap})
+                continue
+            op = "create" if change == 1 and rel not in self._sha else "modify"
+            old = self._shadow.get(rel)
+            sha = self._remember(p, st.st_size)
+            if op == "modify" and old is not None and sha == old[0]:
+                continue  # touched, content unchanged
+            diff = None
+            if op == "modify" and old is not None:
+                new_text = self._shadow.get(rel, (None, None))[1]
+                if new_text is not None:
+                    diff = self._diff(rel, old[1], new_text)
+            self._record({"op": op, "path": rel, "abs_path": path, "size": st.st_size,
+                          "sha256": sha, "actor": actor, "run_id": run_id, "turn_id": turn_id,
+                          "overlap": overlap, "diff": diff})
+            self.service.on_file_changed(p, actor)
+
+    def _file_sha(self, path: str) -> str | None:
+        try:
+            return _sha256(Path(path), os.path.getsize(path))
+        except OSError:
+            return None
+
+    def _remember(self, p: Path, size: int | None = None) -> str | None:
+        try:
+            size = p.stat().st_size if size is None else size
+        except OSError:
+            return None
+        rel = to_rel(self.root, p)
+        sha = _sha256(p, size)
+        if sha:
+            self._sha[rel] = sha
+        text = _read_text(p, size)
+        if text is not None and sha:
+            self._shadow[rel] = (sha, text)
+            self._shadow.move_to_end(rel)
+            while len(self._shadow) > SHADOW_ENTRIES:
+                self._shadow.popitem(last=False)
+        else:
+            self._shadow.pop(rel, None)
+        return sha
+
+    @staticmethod
+    def _diff(rel: str, old: str, new: str) -> str:
+        lines = list(difflib.unified_diff(
+            old.splitlines(keepends=True), new.splitlines(keepends=True),
+            fromfile=f"a/{rel}", tofile=f"b/{rel}",
+        ))
+        if len(lines) > DIFF_MAX_LINES:
+            lines = lines[:DIFF_MAX_LINES] + [f"... diff truncated ({len(lines)} lines)\n"]
+        return "".join(lines)
+
+    # ---- operations (RPC) -----------------------------------------------------------------
+
+    def _check_movable(self, abs_path: Path, rel: str) -> None:
+        parts = Path(rel).parts
+        if parts and parts[0] == ".ekara" and (len(parts) < 3 or parts[1] != "scratch"):
+            raise EkaraError("forbidden", f"Ekara's own state cannot be changed here: {rel}")
+        if abs_path == self.root:
+            raise EkaraError("forbidden", "the project root cannot be moved or deleted")
+
+    def move(self, src: str, dst: str) -> dict[str, Any]:
+        src_abs = resolve_in_root(self.root, src)
+        dst_abs = resolve_in_root(self.root, dst)
+        src_rel, dst_rel = to_rel(self.root, src_abs), to_rel(self.root, dst_abs)
+        self._check_movable(src_abs, src_rel)
+        self._check_movable(dst_abs, dst_rel)
+        if not src_abs.exists():
+            raise not_found("file", src_rel)
+        if dst_abs.exists():
+            raise EkaraError("exists", f"destination exists: {dst_rel}", path=dst_rel)
+        self.service.forget_document(src_rel)
+        dst_abs.parent.mkdir(parents=True, exist_ok=True)
+        self.expect_own_write(src_abs)
+        self.expect_own_write(dst_abs)
+        shutil.move(str(src_abs), str(dst_abs))
+        if dst_abs.is_file():
+            self._sha.pop(src_rel, None)
+            self._shadow.pop(src_rel, None)
+            self._remember(dst_abs)
+        return self.record_user_event("move", dst_abs, src=src_rel)
+
+    def delete(self, path: str) -> dict[str, Any]:
+        abs_path = resolve_in_root(self.root, path)
+        rel = to_rel(self.root, abs_path)
+        self._check_movable(abs_path, rel)
+        if not abs_path.exists() and not abs_path.is_symlink():
+            raise not_found("file", rel)
+        self.service.forget_document(rel)
+        event_id = ulid()
+        dest_dir = self.trash_dir / event_id
+        dest_dir.mkdir(parents=True)
+        dest = dest_dir / abs_path.name
+        size = abs_path.stat().st_size if abs_path.is_file() else None
+        self.expect_own_write(abs_path)
+        shutil.move(str(abs_path), str(dest))
+        trash_rel = to_rel(self.root, dest)
+        (dest_dir / "meta.json").write_text(json.dumps(
+            {"original_path": rel, "deleted_at": _now_iso(), "file_event_id": event_id}
+        ))
+        self._sha.pop(rel, None)
+        self._shadow.pop(rel, None)
+        event = {"v": 1, "file_event_id": event_id, "ts": _now_iso(), "op": "delete",
+                 "path": rel, "abs_path": str(abs_path), "size": size, "actor": dict(USER),
+                 "trash_path": trash_rel}
+        event = {k: v for k, v in event.items() if v is not None}
+        with self._lock:
+            append_jsonl(self.log_path, event)
+            self._events.append(event)
+        self.service.bus.emit("file.changed", {"event": event})
+        return event
+
+    def restore(self, file_event_id: str) -> dict[str, Any]:
+        ev = self.event(file_event_id)
+        if ev is None:
+            raise not_found("file event", file_event_id)
+        if ev.get("op") != "delete" or not ev.get("trash_path"):
+            raise EkaraError("not_restorable", "only deletions made through Ekara can be restored")
+        src = self.root / ev["trash_path"]
+        if not src.exists() and not src.is_symlink():
+            raise EkaraError("not_restorable", "the trashed file is gone (already restored?)")
+        dst = resolve_in_root(self.root, ev["path"])
+        if dst.exists():
+            raise EkaraError("exists", f"a file already exists at {ev['path']}", path=ev["path"])
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        self.expect_own_write(dst)
+        shutil.move(str(src), str(dst))
+        with contextlib.suppress(OSError):
+            (src.parent / "meta.json").unlink()
+            src.parent.rmdir()
+        if dst.is_file():
+            self._remember(dst)
+        return self.record_user_event("restore", dst, restored_from=file_event_id)
+
+    def preview(self, path: str) -> dict[str, Any]:
+        abs_path = resolve_in_root(self.root, path)
+        if not abs_path.is_file():
+            raise not_found("file", to_rel(self.root, abs_path))
+        size = abs_path.stat().st_size
+        suffix = abs_path.suffix.lower()
+        out: dict[str, Any] = {"size": size, "path": to_rel(self.root, abs_path),
+                               "abs_path": str(abs_path)}
+        if suffix in _IMAGE_SUFFIXES and size <= PREVIEW_IMAGE_BYTES:
+            mime = mimetypes.guess_type(abs_path.name)[0] or "application/octet-stream"
+            data = base64.b64encode(abs_path.read_bytes()).decode()
+            return {**out, "kind": "image", "data_url": f"data:{mime};base64,{data}"}
+        if suffix in _TABLE_SUFFIXES:
+            table = _table_preview(abs_path)
+            if table is not None:
+                return {**out, "kind": "table", "table": table}
+        with open(abs_path, "rb") as f:
+            head = f.read(PREVIEW_TEXT_BYTES + 1)
+        if b"\x00" not in head[:8192]:
+            try:
+                text = head[:PREVIEW_TEXT_BYTES].decode("utf-8")
+            except UnicodeDecodeError as e:
+                if e.start < PREVIEW_TEXT_BYTES - 4:
+                    return {**out, "kind": "binary"}
+                text = head[: e.start].decode("utf-8")
+            return {**out, "kind": "text", "text": text, "truncated": len(head) > PREVIEW_TEXT_BYTES}
+        return {**out, "kind": "binary"}
+
+    def scratch(self) -> list[dict[str, Any]]:
+        out = []
+        if not self.scratch_dir.is_dir():
+            return out
+        for session in sorted(self.scratch_dir.iterdir()):
+            if not session.is_dir():
+                continue
+            for dirpath, _dirs, files in os.walk(session):
+                for name in sorted(files):
+                    p = Path(dirpath) / name
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    out.append({"session": session.name, "path": to_rel(self.root, p),
+                                "abs_path": str(p), "size": st.st_size,
+                                "mtime": datetime.fromtimestamp(st.st_mtime, UTC).isoformat()})
+        return out
+
+
+def _table_preview(path: Path, limit: int = 100) -> dict[str, Any] | None:
+    try:
+        import pandas as pd
+
+        if path.suffix.lower() == ".parquet":
+            df = pd.read_parquet(path)
+        else:
+            sep = "\t" if path.suffix.lower() == ".tsv" else ","
+            df = pd.read_csv(path, sep=sep, nrows=limit + 1)
+    except Exception:  # noqa: BLE001 - not a readable table: fall back to text
+        return None
+    head = df.head(limit)
+    rows = json.loads(head.to_json(orient="values", date_format="iso", default_handler=str))
+    return {
+        "columns": [{"name": str(c), "dtype": str(t)} for c, t in head.dtypes.items()],
+        "rows": rows,
+        "truncated": len(df) > limit,
+    }
+
+
+def check_limit(limit: Any) -> int | None:
+    if limit is None:
+        return None
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        raise InvalidParams("limit must be a non-negative integer")
+    return limit
