@@ -164,7 +164,7 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
       </div>
       <div className="file-meta">
         <Avatar actor={e.actor} />
-        <span>{e.movedTo ? "moved away" : op.label}{e.count > 1 ? ` · ${e.count} writes` : ""}</span>
+        <span title={e.count > 1 ? `${e.count} writes since ${new Date(e.first_ts).toLocaleString()}` : undefined}>{e.movedTo ? "moved away" : op.label}{e.count > 1 ? ` ×${e.count}` : ""}</span>
         {e.size !== undefined && !gone && <span className="num">{formatBytes(e.size)}</span>}
         <span title={new Date(e.ts).toLocaleString()}>{relativeTime(e.ts)}</span>
         {e.overlap && e.overlap.length > 1 && <span className="overlap" title={`Written while ${e.overlap.length} runs overlapped (${e.overlap.join(", ")}); attribution may be ambiguous`}>⚑ ambiguous</span>}

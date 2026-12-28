@@ -125,6 +125,9 @@
   --ek-chart-8: #5f6b78;
   --ek-chart-grid: #e8e6e0;
   --ek-chart-axis: #55595f;
+  /* Sequential ramp for heatmaps and colour scales (low → high); dark keeps low values off-white (CV-r1-07). */
+  --ek-ramp-lo: #eaf1f9;
+  --ek-ramp-hi: #1d4f8c;
   --ek-spark: #8fb8b4;
   --ek-spark-strong: #0f6b66;
 }
@@ -218,6 +221,8 @@
   --ek-chart-8: #a3adb8;
   --ek-chart-grid: #2a2f35;
   --ek-chart-axis: #a9afb6;
+  --ek-ramp-lo: #1a2633;
+  --ek-ramp-hi: #9cc8f7;
   --ek-spark: #2f6f69;
   --ek-spark-strong: #4cc3b6;
 }

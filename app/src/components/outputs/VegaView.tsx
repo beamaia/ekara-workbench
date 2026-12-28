@@ -18,7 +18,7 @@ export function vegaConfig() {
     font,
     padding: 4,
     view: { stroke: "transparent" },
-    range: { category: palette },
+    range: { category: palette, ramp: [v("--ek-ramp-lo"), v("--ek-ramp-hi")], heatmap: [v("--ek-ramp-lo"), v("--ek-ramp-hi")] },
     mark: { color: palette[0] },
     line: { strokeWidth: 2 },
     point: { size: 28, filled: true },
