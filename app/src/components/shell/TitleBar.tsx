@@ -1,0 +1,105 @@
+import { useApp, selectToday, resolvedTheme } from "../../store/app";
+import { Icon } from "../common/Icon";
+import { MenuButton, type MenuItem } from "../common/bits";
+import { formatUsd } from "../../lib/format";
+import { isFakeMode } from "../../rpc";
+
+export const MODEL_CHOICES = [
+  { id: "mock/ekara-mock", note: "deterministic, offline" },
+  { id: "anthropic/claude-opus-5-5", note: "Anthropic" },
+  { id: "anthropic/claude-haiku-5-5", note: "Anthropic, fast" },
+  { id: "openrouter/google/gemini-4-neon", note: "OpenRouter" },
+  { id: "ollama/qwen3-coder:14b", note: "local" },
+];
+
+const REMOTE = (provider: string) => provider !== "ollama" && provider !== "mock";
+
+export function TitleBar() {
+  const hello = useApp((s) => s.hello);
+  const settings = useApp((s) => s.settings);
+  const conn = useApp((s) => s.conn);
+  const kernel = useApp((s) => (s.activePath ? s.notebooks[s.activePath]?.kernel : undefined));
+  const activePath = useApp((s) => s.activePath);
+  const today = useApp(selectToday);
+  const theme = useApp((s) => s.theme);
+  const setTheme = useApp((s) => s.setTheme);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const setBottomTab = useApp((s) => s.setBottomTab);
+  const setSettingsOpen = useApp((s) => s.setSettingsOpen);
+  const setPalette = useApp((s) => s.setPalette);
+  const resolved = resolvedTheme(theme);
+  const dayBudget = settings?.budget.per_day_usd;
+  const overBudget = dayBudget ? today >= dayBudget * 0.8 : false;
+
+  const modelItems = (): MenuItem[] => {
+    const choices = [...MODEL_CHOICES];
+    if (settings && !choices.some((c) => c.id === settings.model)) choices.unshift({ id: settings.model, note: "current" });
+    return [
+      ...choices.map((c): MenuItem => {
+        const provider = c.id.split("/")[0];
+        const blocked = !!settings?.local_only && REMOTE(provider);
+        const needsKey = provider !== "mock" && provider !== "ollama" && !settings?.providers[provider]?.configured;
+        return {
+          label: c.id,
+          icon: settings?.model === c.id ? "check" : undefined,
+          hint: blocked ? "local-only" : needsKey ? "needs key" : c.note,
+          disabled: blocked,
+          onSelect: () => void updateSettings({ model: c.id }),
+        };
+      }),
+      { separator: true, label: "" },
+      { label: "Models and keys…", icon: "gear", onSelect: () => setSettingsOpen(true) },
+    ];
+  };
+
+  return (
+    <header className="titlebar">
+      <div className="brand">
+        <span className="brand-mark" aria-hidden>E</span>
+        <span className="brand-name" data-testid="project-name">{hello?.project.name ?? "Ekara"}</span>
+        {hello && <span className="brand-path" title={hello.project.root}>{hello.project.root}</span>}
+      </div>
+      {isFakeMode() && <span className="fake-badge" title="In-memory fake backend (?fake=1). Nothing is executed.">fake backend</span>}
+      <span className="tb-sep" />
+      {activePath && (
+        <span className={`kernel-status k-${kernel ?? "idle"}`} data-testid="kernel-status" title={`Python kernel for ${activePath}`}>
+          <span className="kdot" />
+          kernel {kernel ?? "idle"}
+        </span>
+      )}
+      {conn !== "open" && (
+        <span className={`conn-banner${conn === "closed" || conn === "unauthorized" ? " closed" : ""}`} role="status">
+          <Icon name={conn === "closed" || conn === "unauthorized" ? "alert" : "restart"} size={12} className={conn === "closed" || conn === "unauthorized" ? undefined : "spin"} />
+          {conn === "connecting" ? "connecting…" : conn === "reconnecting" ? "reconnecting…" : conn === "unauthorized" ? "token rejected" : "disconnected"}
+        </span>
+      )}
+      <span className="tb-spacer" />
+      <div className="tb-group">
+        <button type="button" className="btn ghost sm" onClick={() => setPalette(true)} title="Command palette">
+          <Icon name="search" size={13} /> Commands <span className="kbd">{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span>
+        </button>
+        {settings?.local_only && (
+          <span className="pill s-ok" title="Local-only: remote providers are removed, so no remote call is possible"><Icon name="lock" size={11} /> local-only</span>
+        )}
+        <MenuButton items={modelItems} className="btn model-btn" title="Model for the agent" align="right" label="Model">
+          <Icon name="spark" size={13} />
+          <span className="model-name" data-testid="model-name">{settings?.model ?? "…"}</span>
+          <Icon name="chevronDown" size={12} />
+        </MenuButton>
+        <button type="button" className="spend" onClick={() => setBottomTab("usage")} title={`Model spend today in this project${dayBudget ? ` (budget ${formatUsd(dayBudget)}/day)` : ""}. Click for details.`} data-testid="today-spend">
+          <strong style={overBudget ? { color: "var(--ek-stale)" } : undefined}>{formatUsd(today)}</strong> today
+        </button>
+        <span className="tb-sep" />
+        <button type="button" className="icon-btn" data-testid="theme-toggle"
+          title={`Theme: ${theme === "system" ? `system (${resolved})` : theme}. Click for ${resolved === "dark" ? "light" : "dark"}.`}
+          aria-label={`Switch to ${resolved === "dark" ? "light" : "dark"} theme`}
+          onClick={() => setTheme(resolved === "dark" ? "light" : "dark")}>
+          <Icon name={resolved === "dark" ? "sun" : "moon"} />
+        </button>
+        <button type="button" className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)} data-testid="open-settings">
+          <Icon name="gear" />
+        </button>
+      </div>
+    </header>
+  );
+}

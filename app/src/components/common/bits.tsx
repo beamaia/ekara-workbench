@@ -1,0 +1,183 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { Actor, CellState } from "../../rpc/types";
+import { actorTitle } from "../../lib/format";
+import { Icon } from "./Icon";
+
+export function Avatar({ actor, size }: { actor?: Actor; size?: "lg" }) {
+  const kind = actor?.kind ?? "external";
+  return (
+    <span className={`avatar a-${kind}${size ? " " + size : ""}`} title={actorTitle(actor)} aria-label={actorTitle(actor)}>
+      {kind === "user" ? <Icon name="user" size={size ? 14 : 11} /> : kind === "agent" ? <Icon name="spark" size={size ? 14 : 11} /> : <Icon name="dot" size={size ? 14 : 11} fill />}
+    </span>
+  );
+}
+
+const STATE_LABEL: Record<CellState, string> = { ok: "ok", stale: "stale", error: "error", never_run: "never run", running: "running", queued: "queued" };
+const STATE_TITLE: Record<CellState, string> = {
+  ok: "Output is current for this code and its inputs",
+  stale: "Code or an upstream cell changed since this output was produced",
+  error: "The last run failed",
+  never_run: "This cell has not run in the current kernel",
+  running: "Running now",
+  queued: "Waiting in the kernel queue",
+};
+
+export function StateBadge({ state, extra }: { state: CellState; extra?: ReactNode }) {
+  return (
+    <span className={`pill s-${state}`} title={STATE_TITLE[state]} data-state={state}>
+      <span className="dot" />
+      {STATE_LABEL[state]}
+      {extra}
+    </span>
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  icon?: Parameters<typeof Icon>[0]["name"];
+  hint?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect?: () => void;
+  separator?: boolean;
+}
+
+/** A popup menu anchored to an element; closes on outside click and Escape. */
+export function Menu({ anchor, items, onClose, align = "left" }: { anchor: HTMLElement; items: MenuItem[]; onClose: () => void; align?: "left" | "right" }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: -999, left: -999 });
+  const [active, setActive] = useState(-1);
+  useLayoutEffect(() => {
+    const r = anchor.getBoundingClientRect();
+    const m = ref.current!.getBoundingClientRect();
+    let left = align === "right" ? r.right - m.width : r.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - m.width - 8));
+    let top = r.bottom + 4;
+    if (top + m.height > window.innerHeight - 8) top = Math.max(8, r.top - m.height - 4);
+    setPos({ top, left });
+    ref.current?.focus();
+  }, [anchor, align]);
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener("mousedown", down);
+    return () => document.removeEventListener("mousedown", down);
+  }, [anchor, onClose]);
+  const selectable = items.map((it, i) => (!it.separator && !it.disabled ? i : -1)).filter((i) => i >= 0);
+  return createPortal(
+    <div className="menu" ref={ref} role="menu" tabIndex={-1} style={pos}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); onClose(); anchor.focus(); }
+        else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const k = selectable.indexOf(active);
+          const next = e.key === "ArrowDown" ? selectable[(k + 1) % selectable.length] : selectable[(k - 1 + selectable.length) % selectable.length];
+          setActive(next);
+        } else if (e.key === "Enter" && active >= 0) { e.preventDefault(); items[active].onSelect?.(); onClose(); }
+      }}>
+      {items.map((it, i) =>
+        it.separator ? <div key={i} className="menu-sep" /> : (
+          <button key={i} role="menuitem" type="button" disabled={it.disabled} className={`menu-item${it.danger ? " danger" : ""}${i === active ? " active" : ""}`}
+            onMouseEnter={() => setActive(i)} onClick={() => { it.onSelect?.(); onClose(); }}>
+            {it.icon && <Icon name={it.icon} size={14} />}
+            {it.label}
+            {it.hint && <span className="menu-hint">{it.hint}</span>}
+          </button>
+        ),
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+/** A button that opens a Menu. */
+export function MenuButton({ items, children, className = "icon-btn", title, align, label }: { items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; title?: string; align?: "left" | "right"; label?: string }) {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <button type="button" className={className} title={title} aria-label={label ?? title} aria-haspopup="menu" aria-expanded={!!el}
+        onClick={(e) => { e.stopPropagation(); setEl(el ? null : e.currentTarget); }}>
+        {children}
+      </button>
+      {el && <Menu anchor={el} items={typeof items === "function" ? items() : items} onClose={() => setEl(null)} align={align} />}
+    </>
+  );
+}
+
+export function Dialog({ title, onClose, children, footer, width }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    const first = ref.current?.querySelector<HTMLElement>("input, select, textarea, button:not(.dialog-close)");
+    first?.focus();
+    return () => prev?.focus?.();
+  }, []);
+  return createPortal(
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref} style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}>
+        <div className="dialog-head">
+          <h2>{title}</h2>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="icon-btn dialog-close" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
+        </div>
+        <div className="dialog-body">{children}</div>
+        {footer && <div className="dialog-foot">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function DrawerShell({ title, subtitle, onClose, children, actions }: { title: ReactNode; subtitle?: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return createPortal(
+    <div className="drawer-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
+        <div className="drawer-head">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h2>{title}</h2>
+            {subtitle && <div className="hint">{subtitle}</div>}
+          </div>
+          {actions}
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close" autoFocus><Icon name="x" /></button>
+        </div>
+        <div className="drawer-body">{children}</div>
+      </aside>
+    </div>,
+    document.body,
+  );
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
+/** Seconds since `since`, updated every 100 ms while mounted. */
+export function useElapsed(since: number | undefined): number | undefined {
+  const [, force] = useState(0);
+  useEffect(() => {
+    if (since === undefined) return;
+    const t = setInterval(() => force((x) => x + 1), 100);
+    return () => clearInterval(t);
+  }, [since]);
+  return since === undefined ? undefined : (Date.now() - since) / 1000;
+}

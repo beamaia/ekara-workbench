@@ -1,0 +1,263 @@
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useApp } from "../../store/app";
+import type { TurnData } from "../../store/reducers";
+import { renderAnswer, renderMarkdown } from "../../lib/markdown";
+import { citationSummary } from "../../lib/citations";
+import { sumUsage } from "../../lib/usage";
+import { formatTokens, formatUsd, clockTime } from "../../lib/format";
+import { insertMention, mentionAt, mentionOptions, type MentionOption } from "../../lib/mentions";
+import { Icon } from "../common/Icon";
+import { ProposalView } from "./ProposalView";
+
+function ToolRow({ t }: { t: TurnData["tools"][string] }) {
+  const [open, setOpen] = useState(false);
+  const input = t.input && typeof t.input === "object" ? Object.entries(t.input as Record<string, unknown>).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" ") : "";
+  return (
+    <div className={`tool-row ts-${t.status}`} data-testid="tool-call">
+      <button type="button" className="tool-line" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {t.status === "running" ? <Icon name="restart" size={12} className="spin" /> : t.status === "error" ? <Icon name="alert" size={12} /> : <Icon name="check" size={12} />}
+        <span className="tool-name mono">{t.name}</span>
+        <span className="tool-in mono">{input.length > 60 ? input.slice(0, 60) + "…" : input}</span>
+        {t.result_summary && <span className="tool-out">→ {t.result_summary}</span>}
+      </button>
+      {open && <pre className="code-block tool-detail">{JSON.stringify({ input: t.input, status: t.status, result: t.result_summary }, null, 2)}</pre>}
+    </div>
+  );
+}
+
+function Footer({ t }: { t: TurnData }) {
+  const setContextTurn = useApp((s) => s.setContextTurn);
+  const setBottomTab = useApp((s) => s.setBottomTab);
+  const u = sumUsage(t.usage);
+  const cites = citationSummary(t.citations, t.uncited);
+  const label = u.label === "estimated" ? "estimated" : u.label === "none" ? "" : u.label;
+  return (
+    <div className="turn-foot" data-testid="turn-footer">
+      {t.status !== "ok" && t.status !== "streaming" && <span className={`pill ${t.status === "interrupted" ? "s-stale" : "s-error"}`}>{t.status}</span>}
+      {cites && <span className={t.uncited.length || t.citations.some((c) => !c.valid) ? "foot-warn" : "foot-ok"}>{cites}</span>}
+      {t.usage.length > 0 && (
+        <span className="foot-usage num" title={`input ${u.input} · cache read ${u.cache_read} · cache write ${u.cache_write} · output ${u.output}${u.thinking ? ` (thinking ${u.thinking})` : ""}${u.partial ? " · some counts not reported" : ""}`}>
+          {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out · <b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label}` : ""}
+        </span>
+      )}
+      {u.models.length > 0 && <span className="foot-model mono">{u.models.join(", ")}</span>}
+      <span style={{ flex: 1 }} />
+      <button type="button" className="link-btn" onClick={() => { setContextTurn(t.turn_id); setBottomTab("context"); }} title="See exactly what the model received for this turn">context</button>
+    </div>
+  );
+}
+
+const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean }) {
+  const proposals = useApp((s) => s.proposals);
+  const openDrawer = useApp((s) => s.openDrawer);
+  const autoRun = useApp((s) => s.settings?.auto_run_accepted);
+  const send = useApp((s) => s.sendMessage);
+  const interruptTurn = useApp((s) => s.interruptTurn);
+  const finished = t.status !== "streaming";
+  // While streaming, show streamed text items in order; when finished, show the final answer (with chips) in place of the text.
+  const answerHtml = useMemo(() => (finished && t.answer ? renderAnswer(t.answer, { citations: t.citations, uncited: t.uncited, verified: true }) : ""), [finished, t.answer, t.citations, t.uncited]);
+  const hasAccepted = t.items.some((i) => i.type === "proposal" && proposals[i.id]?.status === "accepted");
+  const onClick = (e: React.MouseEvent) => {
+    const chip = (e.target as HTMLElement).closest<HTMLElement>(".ek-cite");
+    if (chip?.dataset.run) openDrawer({ kind: "run", run_id: chip.dataset.run });
+  };
+  let lastTextIdx = -1;
+  t.items.forEach((it, i) => { if (it.type === "text") lastTextIdx = i; });
+  return (
+    <div className="turn" data-testid="turn" data-turn-id={t.turn_id} data-status={t.status}>
+      {t.message ? (
+        <div className="msg-user">
+          <div className="msg-meta"><span className="avatar a-user"><Icon name="user" size={11} /></span><b>You</b><span className="hint">{clockTime(t.startedAt)}</span></div>
+          <div className="msg-user-text">{t.message}</div>
+          {t.pins.length > 0 && <div className="pins">{t.pins.map((p) => <span key={p} className="pin mono" title="Pinned into the context">@{p}</span>)}</div>}
+        </div>
+      ) : (
+        <div className="msg-cont hint"><Icon name="zap" size={11} /> Continued after accepted cells ran</div>
+      )}
+      <div className="msg-agent" onClick={onClick}>
+        <div className="msg-meta"><span className="avatar a-agent"><Icon name="spark" size={11} /></span><b>Agent</b>{!finished && <span className="typing" aria-label="working"><i /><i /><i /></span>}</div>
+        {t.items.map((it, i) => {
+          if (it.type === "tool") return t.tools[it.id] ? <ToolRow key={it.id} t={t.tools[it.id]} /> : null;
+          if (it.type === "proposal") return proposals[it.id] ? <ProposalView key={it.id} p={proposals[it.id]} variant="card" /> : null;
+          if (finished && t.answer) return i === lastTextIdx ? <div key={i} className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} /> : null;
+          return <div key={i} className="prose answer streaming" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />;
+        })}
+        {finished && t.answer && lastTextIdx === -1 && <div className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
+        {!finished && (
+          <button type="button" className="btn ghost sm stop-btn" onClick={() => void interruptTurn(t.turn_id)}><Icon name="stop" size={9} /> Stop</button>
+        )}
+        {finished && <Footer t={t} />}
+        {finished && isLast && hasAccepted && !autoRun && (
+          <button type="button" className="btn sm continue-btn" data-testid="continue" onClick={() => void send("continue")}>
+            <Icon name="zap" size={12} /> Continue with the results
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+function Composer() {
+  const draft = useApp((s) => s.composerDraft);
+  const setDraft = useApp((s) => s.setComposerDraft);
+  const send = useApp((s) => s.sendMessage);
+  const nb = useApp((s) => (s.activePath ? s.notebooks[s.activePath] : undefined));
+  const streaming = useApp((s) => s.turnOrder.some((id) => s.turns[id].status === "streaming" && s.turns[id].path === s.activePath));
+  const settings = useApp((s) => s.settings);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [active, setActive] = useState(0);
+  const [sending, setSending] = useState(false);
+  const options: MentionOption[] = useMemo(
+    () => (mention && nb ? mentionOptions(nb.cells, (id) => (nb.outputs[id]?.length ?? 0) > 0, mention.query) : []),
+    [mention, nb],
+  );
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = Math.min(180, Math.max(40, el.scrollHeight)) + "px";
+  }, [draft]);
+  useEffect(() => {
+    if (draft && document.activeElement !== ref.current && draft.startsWith("@")) {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(draft.length, draft.length);
+    }
+  }, [draft]);
+  const pick = (o: MentionOption) => {
+    const el = ref.current!;
+    const r = insertMention(draft, mention!.start, el.selectionStart, o.value);
+    setDraft(r.text);
+    setMention(null);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(r.caret, r.caret); });
+  };
+  const submit = async () => {
+    if (!draft.trim() || sending) return;
+    setSending(true);
+    try {
+      await send(draft);
+      setDraft("");
+    } catch {
+      /* toast shown by the store; keep the draft */
+    } finally {
+      setSending(false);
+    }
+  };
+  const provider = settings?.model.split("/")[0] ?? "";
+  const needsKey = provider && provider !== "mock" && provider !== "ollama" && !settings?.providers[provider]?.configured;
+  return (
+    <div className="composer">
+      {mention && options.length > 0 && (
+        <div className="mention-pop" role="listbox" aria-label="Mention a cell or output">
+          {options.map((o, i) => (
+            <button key={o.value} type="button" role="option" aria-selected={i === active} className={`mention-opt${i === active ? " active" : ""}`}
+              onMouseDown={(e) => { e.preventDefault(); pick(o); }} onMouseEnter={() => setActive(i)}>
+              <span className="mono">{o.label}</span><span className="hint">{o.detail}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {needsKey && <div className="composer-warn"><Icon name="alert" size={12} /> No key for <b>{provider}</b>. Add one in settings, or pick the mock model.</div>}
+      <div className="composer-box">
+        <textarea
+          ref={ref}
+          className="composer-input"
+          data-testid="composer"
+          rows={1}
+          value={draft}
+          disabled={!nb}
+          placeholder={nb ? "Ask about your data. @ to pin a cell or output." : "Open a notebook to chat"}
+          aria-label="Message the agent"
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const m = mentionAt(e.target.value, e.target.selectionStart);
+            setMention(m);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (mention && options.length) {
+              if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => (a + 1) % options.length); return; }
+              if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => (a - 1 + options.length) % options.length); return; }
+              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(options[active]); return; }
+              if (e.key === "Escape") { e.preventDefault(); setMention(null); return; }
+            }
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+          }}
+          onBlur={() => setTimeout(() => setMention(null), 100)}
+        />
+        <button type="button" className="btn primary send-btn" data-testid="send" disabled={!draft.trim() || !nb || sending} onClick={() => void submit()} aria-label="Send">
+          <Icon name="send" size={14} />
+        </button>
+      </div>
+      <div className="composer-hint hint">
+        <span><kbd>↵</kbd> send · <kbd>⇧</kbd><kbd>↵</kbd> newline · <kbd>@</kbd> pin</span>
+        <span style={{ flex: 1 }} />
+        {streaming && <span>agent working…</span>}
+        {settings?.budget.per_turn_usd !== undefined && <span title="Per-turn budget">limit {formatUsd(settings.budget.per_turn_usd)}/turn</span>}
+      </div>
+    </div>
+  );
+}
+
+export function ChatPanel() {
+  const path = useApp((s) => s.activePath);
+  const turns = useApp((s) => s.turns);
+  const order = useApp((s) => s.turnOrder);
+  const activeThread = useApp((s) => (s.activePath ? s.activeThread[s.activePath] : undefined));
+  const newThread = useApp((s) => s.newThread);
+  const setDraft = useApp((s) => s.setComposerDraft);
+  const scroller = useRef<HTMLDivElement>(null);
+  const threads = useMemo(() => {
+    const m = new Map<string, { id: string; title: string; n: number }>();
+    for (const id of order) {
+      const t = turns[id];
+      if (t.path !== path || !t.thread_id) continue;
+      const th = m.get(t.thread_id) ?? { id: t.thread_id, title: t.message || "Thread", n: 0 };
+      th.n++;
+      m.set(t.thread_id, th);
+    }
+    return [...m.values()];
+  }, [order, turns, path]);
+  const shown = order.map((id) => turns[id]).filter((t) => t.path === path && activeThread && t.thread_id === activeThread);
+  const lastSig = shown.length ? `${shown.length}:${shown[shown.length - 1].items.length}:${shown[shown.length - 1].status}:${JSON.stringify(shown[shown.length - 1].items.at(-1))?.length}` : "";
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 160 || shown.at(-1)?.status === "streaming") el.scrollTop = el.scrollHeight;
+  }, [lastSig, shown]);
+  return (
+    <section className="chat" aria-label="Chat">
+      <div className="panel-head">
+        <span className="panel-title">Agent</span>
+        {threads.length > 0 ? (
+          <select className="select sm thread-select" value={activeThread ?? ""} aria-label="Thread"
+            onChange={(e) => useApp.setState((s) => ({ activeThread: { ...s.activeThread, [path!]: e.target.value || undefined } }))}>
+            {!activeThread && <option value="">New thread</option>}
+            {threads.map((t) => <option key={t.id} value={t.id}>{t.title.slice(0, 40)} ({t.n})</option>)}
+          </select>
+        ) : (
+          <span className="panel-sub">{path ? `on ${path}` : ""}</span>
+        )}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="icon-btn sm" title="New thread" aria-label="New thread" onClick={newThread} disabled={!activeThread}><Icon name="plus" size={14} /></button>
+      </div>
+      <div className="chat-scroll" ref={scroller}>
+        {shown.length === 0 ? (
+          <div className="chat-empty">
+            <div className="chat-empty-mark"><Icon name="spark" size={20} /></div>
+            <strong>Ask about your data</strong>
+            <p>The agent reads the notebook, <b>proposes</b> cells, runs only what you accept, and cites the run behind every number it states.</p>
+            <div className="chat-suggest">
+              {["What does this data look like?", "Summarise the monthly churn", "Why did this cell fail?"].map((q) => (
+                <button key={q} type="button" className="btn sm" onClick={() => setDraft(q)}>{q}</button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          shown.map((t, i) => <Turn key={t.turn_id} t={t} isLast={i === shown.length - 1} />)
+        )}
+      </div>
+      <Composer />
+    </section>
+  );
+}
