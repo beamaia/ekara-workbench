@@ -8,6 +8,8 @@ const ALLOWED = /^(MIT|ISC|BSD-2-Clause|BSD-3-Clause|0BSD|Apache-2\.0|BlueOak-1\
 const EXCEPTIONS = {
   argparse: "PSF-2.0 (permissive); used only by markdown-it's CLI entry, not bundled",
   lightningcss: "MPL-2.0; Vite build-time CSS tool, dev dependency, not shipped",
+  "axe-core": "MPL-2.0; accessibility checker used only by the Playwright tests (UI-05), not shipped",
+  "@axe-core/playwright": "MPL-2.0; Playwright adapter for axe-core, test-only, not shipped",
 };
 // Platform binaries of lightningcss (lightningcss-linux-x64-gnu, -musl, -darwin-arm64, ...).
 const exceptionFor = (name) => EXCEPTIONS[name] ?? (name.startsWith("lightningcss-") ? "MPL-2.0; native binary of lightningcss, build-time only" : undefined);

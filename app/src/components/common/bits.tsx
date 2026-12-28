@@ -5,9 +5,9 @@ import { actorTitle } from "../../lib/format";
 import { Icon } from "./Icon";
 
 export function Avatar({ actor, size }: { actor?: Actor; size?: "lg" }) {
-  const kind = actor?.kind ?? "external";
+  const kind = actor?.kind === "reviewer" ? "agent" : actor?.kind ?? "external";
   return (
-    <span className={`avatar a-${kind}${size ? " " + size : ""}`} title={actorTitle(actor)} aria-label={actorTitle(actor)}>
+    <span className={`avatar a-${kind}${size ? " " + size : ""}`} title={actorTitle(actor)} aria-label={actorTitle(actor)} role="img">
       {kind === "user" ? <Icon name="user" size={size ? 14 : 11} /> : kind === "agent" ? <Icon name="spark" size={size ? 14 : 11} /> : <Icon name="dot" size={size ? 14 : 11} fill />}
     </span>
   );

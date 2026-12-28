@@ -360,7 +360,7 @@ export class FakeBackend {
       if (!/select/i.test(src)) return { status: "error", outputs: [{ output_type: "error", ename: "ParserException", evalue: "Parser Error: syntax error at or near \"" + src.split(/\s+/)[0] + "\"", traceback: ["\x1b[31mParserException\x1b[0m: Parser Error: syntax error"] }] };
       const t = monthlyTable();
       t.name = cell.meta.name || "result";
-      outs.push({ output_type: "display_data", data: { [MIME_ROWCOUNT]: { inputs: [{ name: "orders", rows: FULL_ROWS }], outputs: [{ name: t.name, rows: t.shape[0] }], new_nulls: {} }, "text/plain": "orders 5,000 → monthly 36 rows" } });
+      outs.push({ output_type: "display_data", data: { [MIME_ROWCOUNT]: { inputs: [{ name: "orders", rows: FULL_ROWS }], outputs: [{ name: t.name, rows: t.shape[0] as number, from: ["orders"], change: (t.shape[0] as number) - FULL_ROWS }], new_nulls: {} }, "text/plain": "orders 5,000 → monthly 36 rows" } });
       outs.push({ output_type: "execute_result", execution_count: null, data: { [MIME_TABLE]: t, "text/plain": `<${t.shape[0]} rows × ${t.shape[1]} columns>` } });
       return { status: "ok", outputs: outs };
     }
@@ -855,7 +855,7 @@ export class FakeBackend {
           return so.desc ? -d : d;
         });
       }
-      return { columns: t.columns, rows: rows.slice(offset, offset + limit), total_rows: live ? t.shape[0] : t.rows.length, filtered_rows: rows.length, source: live ? "kernel" as const : "output_sample" as const };
+      return { columns: t.columns, rows: rows.slice(offset, offset + limit), total_rows: (live ? t.shape[0] : t.rows.length) ?? t.rows.length, filtered_rows: rows.length, source: live ? "kernel" as const : "output_sample" as const, ...(live ? {} : { reason: "kernel restarted", sample_rows: t.rows.length }) };
     },
     "files.preview": ({ path }) => {
       if (/\.png$|\.svg$/.test(path)) return { kind: "image", data_url: "data:image/svg+xml;base64," + btoa(demoSvg()), size: 88412 };

@@ -63,7 +63,7 @@ export function CommandPalette() {
               else if (e.key === "Enter") { e.preventDefault(); run(shown[active]); }
             }} />
         </div>
-        <div className="palette-list" role="listbox">
+        <div className="palette-list" role="listbox" aria-label="Commands">
           {shown.length === 0 && <div className="empty">No matching command</div>}
           {shown.map((c, i) => (
             <div key={c.id}>

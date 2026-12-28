@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../common/Icon";
+import { copyText } from "../common/bits";
+import { useApp } from "../../store/app";
 import { TableGrid } from "./TableGrid";
 import type { TableData } from "../../rpc/types";
 
@@ -43,6 +45,31 @@ export function specToTable(spec: Spec): TableData | null {
   };
 }
 
+/** Show code: the cell that made the chart, then the full, copyable Vega-Lite spec (DA-r1-13, CV-r1-07). */
+function ChartCode({ spec, cellId }: { spec: Spec; cellId?: string }) {
+  const source = useApp((s) => {
+    if (!cellId) return undefined;
+    for (const n of Object.values(s.notebooks)) { const c = n.cells.find((x) => x.id === cellId); if (c) return c.source; }
+    return undefined;
+  });
+  const toast = useApp((s) => s.toast);
+  const [full, setFull] = useState(false);
+  const json = JSON.stringify(spec, null, 2);
+  const shown = full || !spec.data?.values ? json : JSON.stringify({ ...spec, data: { values: `[${spec.data.values.length} rows; "Show full spec" or Copy includes them]` } }, null, 2);
+  return (
+    <div className="vega-code">
+      {source !== undefined && (<><div className="hint">Made by cell <code>{cellId}</code>:</div><pre className="code-block">{source}</pre></>)}
+      <div className="vega-code-bar">
+        <span className="hint">Vega-Lite spec{spec.data?.values ? ` with ${spec.data.values.length} rows inline` : ""}; paste it into any Vega editor.</span>
+        <span style={{ flex: 1 }} />
+        {spec.data?.values && <button type="button" className="btn ghost sm" onClick={() => setFull(!full)}>{full ? "Collapse data" : "Show full spec"}</button>}
+        <button type="button" className="btn sm" onClick={() => void copyText(json).then(() => toast("Vega-Lite spec copied", "ok"))}><Icon name="copy" size={12} /> Copy spec</button>
+      </div>
+      <pre className="code-block">{shown}</pre>
+    </div>
+  );
+}
+
 export function VegaView({ spec, cellId }: { spec: Spec; cellId?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,12 +111,7 @@ export function VegaView({ spec, cellId }: { spec: Spec; cellId?: string }) {
         </button>
       </div>
       {panel === "data" && table && <TableGrid table={table} maxHeight={240} compact />}
-      {panel === "code" && (
-        <div className="vega-code">
-          {cellId && <div className="hint">Produced by cell <code>{cellId}</code>. Vega-Lite spec:</div>}
-          <pre className="code-block">{JSON.stringify({ ...spec, data: spec.data?.values ? { values: `[${spec.data.values.length} rows, see Show data]` } : spec.data }, null, 2)}</pre>
-        </div>
-      )}
+      {panel === "code" && <ChartCode spec={spec} cellId={cellId} />}
     </div>
   );
 }

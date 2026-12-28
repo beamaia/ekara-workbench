@@ -152,7 +152,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
       </div>
       <div className="cell-main">
         <div className="cell-head">
-          <MenuButton items={kindMenu} className="tag-btn" title="Cell kind (M markdown, Y python, S sql)" label={`Cell kind: ${cell.kind}`}>
+          <MenuButton items={kindMenu} className="tag-btn" title="Cell kind (M markdown, Y python, S sql)" label={`${cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}: cell kind ${cell.kind}`}>
             <span className={`tag k-${cell.kind}`}>{cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}</span>
           </MenuButton>
           <button type="button" className="cell-id mono" title="Copy cell id (use @id in chat)" onClick={() => void copyText(cell.id).then(() => toast(`Copied ${cell.id}`, "ok"))}>{cell.id}</button>

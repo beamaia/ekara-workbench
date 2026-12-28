@@ -36,7 +36,7 @@ export function imageOf(o: Output, i: number): ViewerImage | null {
   if (d[MIME_IMAGE_REF]) {
     const r = d[MIME_IMAGE_REF] as ImageRef;
     const m = /^\/media\/([^/]+)\/(.+)$/.exec(r.url);
-    return { src: mediaUrl(r.url), alt, width: r.width, height: r.height, bytes: r.bytes, mime: r.mime, path: m ? `.ekara/runs/${m[1]}/media/${m[2]}` : undefined };
+    return { src: mediaUrl(r.url), alt, width: r.width ?? undefined, height: r.height ?? undefined, bytes: r.bytes, mime: r.mime, path: m ? `.ekara/runs/${m[1]}/media/${m[2]}` : undefined };
   }
   if (d["image/png"]) return { src: `data:image/png;base64,${str(d["image/png"]).trim()}`, alt, mime: "image/png" };
   if (d["image/jpeg"]) return { src: `data:image/jpeg;base64,${str(d["image/jpeg"]).trim()}`, alt, mime: "image/jpeg" };
@@ -50,7 +50,7 @@ function ImageOut({ img, onOpen }: { img: ViewerImage; onOpen: () => void }) {
       <button type="button" className={`img-out${img.mime === "image/svg+xml" ? "" : " raster"}`} onClick={onOpen} title="Open in the viewer (zoom, pan, download)" data-testid="image-output">
         <img src={img.src} alt={img.alt} width={img.width} height={img.height} />
       </button>
-      {img.bytes !== undefined && <div className="img-ref-meta hint num">{img.width} × {img.height} · {formatBytes(img.bytes)} · stored as a file{img.path ? <> (<code>{img.path}</code>)</> : null}</div>}
+      {img.bytes !== undefined && <div className="img-ref-meta hint num">{img.width ? `${img.width} × ${img.height} · ` : ""}{formatBytes(img.bytes)} · stored as a file{img.path ? <> (<code>{img.path}</code>)</> : null}</div>}
     </div>
   );
 }

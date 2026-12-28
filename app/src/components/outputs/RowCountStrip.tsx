@@ -1,32 +1,57 @@
 import type { RowCountData } from "../../rpc/types";
 import { Icon } from "../common/Icon";
 
-/** "orders 120,431 → monthly 36 rows · new nulls: none" (TR-06). */
+const fmt = (n: number) => n.toLocaleString("en-US");
+const pct = (change: number, base: number) => {
+  const p = (change / base) * 100;
+  const abs = Math.abs(p);
+  return `${p > 0 ? "+" : "−"}${abs < 0.1 ? abs.toFixed(2) : abs.toFixed(1)}%`;
+};
+
+/**
+ * TR-06 row counts. v0.2: each output names the input it derives from, so the strip compares like with like
+ * ("orders 5,000 → joined 5,028 (+28, +0.6%)"); new frames are labelled new; only the core flags fan-out.
+ */
 export function RowCountStrip({ data }: { data: RowCountData }) {
-  const fmt = (n: number) => n.toLocaleString("en-US");
-  const inRows = data.inputs.reduce((a, b) => a + b.rows, 0);
-  const outRows = data.outputs.reduce((a, b) => a + b.rows, 0);
+  const rowsOf = (name: string) => data.inputs.find((i) => i.name === name)?.rows;
   const nulls = Object.entries(data.new_nulls ?? {}).filter(([, n]) => n > 0);
-  const single = data.inputs.length === 1 && data.outputs.length === 1;
-  const growth = single && inRows > 0 && outRows > inRows ? outRows / inRows : 0;
-  const delta = outRows - inRows;
+  const v2 = data.outputs.some((o) => o.from !== undefined);
+  const f = data.fanout;
   return (
-    <div className={`rowcount${growth > 1 ? " warn" : ""}`} data-testid="rowcount" title="Rows before and after this cell (TR-06)">
+    <div className={`rowcount${f ? " warn" : ""}`} data-testid="rowcount" title="Rows before and after this cell (TR-06)">
       <Icon name="table" size={13} />
-      <span className="rc-flow">
-        {data.inputs.map((i, k) => (
-          <span key={i.name}>{k > 0 && " + "}<b>{i.name}</b> <span className="num">{fmt(i.rows)}</span></span>
-        ))}
-        <span className="rc-arrow" aria-label="becomes"> → </span>
-        {data.outputs.map((o, k) => (
-          <span key={o.name}>{k > 0 && ", "}<b>{o.name}</b> <span className="num">{fmt(o.rows)}</span></span>
-        ))}
-        {" rows"}
+      <span className="rc-flows">
+        {v2
+          ? data.outputs.map((o) => {
+              const src = o.from?.[0];
+              const base = src !== undefined ? rowsOf(src) : undefined;
+              const change = o.change ?? (base !== undefined ? o.rows - base : undefined);
+              return (
+                <span key={o.name} className="rc-flow">
+                  {src !== undefined && base !== undefined ? (
+                    <><b>{src}</b>{o.from!.length > 1 && <span className="rc-meta"> +{o.from!.length - 1}</span>} <span className="num">{fmt(base)}</span><span className="rc-arrow" aria-label="becomes"> → </span></>
+                  ) : null}
+                  <b>{o.name}</b> <span className="num">{fmt(o.rows)}</span>{" rows"}
+                  {src === undefined || base === undefined
+                    ? <span className="rc-meta"> (new)</span>
+                    : change ? <span className="rc-meta num"> ({change > 0 ? "+" : "−"}{fmt(Math.abs(change))}, {pct(change, base)})</span> : <span className="rc-meta"> (same)</span>}
+                </span>
+              );
+            })
+          : (
+            <span className="rc-flow">
+              {data.inputs.map((i, k) => <span key={i.name}>{k > 0 && " + "}<b>{i.name}</b> <span className="num">{fmt(i.rows)}</span></span>)}
+              <span className="rc-arrow" aria-label="becomes"> → </span>
+              {data.outputs.map((o, k) => <span key={o.name}>{k > 0 && ", "}<b>{o.name}</b> <span className="num">{fmt(o.rows)}</span></span>)}{" rows"}
+            </span>
+          )}
       </span>
-      {inRows > 0 && delta !== 0 && (
-        <span className="rc-meta num">· {delta > 0 ? "+" : "−"}{fmt(Math.abs(delta))} ({delta > 0 ? "+" : "−"}{Math.abs((delta / inRows) * 100).toFixed(delta / inRows > -0.001 && delta < 0 ? 3 : 1)}%)</span>
+      {f && (
+        <span className="rc-warn" data-testid="fanout">
+          <Icon name="alert" size={12} /> fan-out {f.factor.toFixed(2)}× joining <b>{f.left}</b>{f.key?.length ? <> on <code>{f.key.join(", ")}</code></> : null}
+          {f.duplicated_keys ? <>: {fmt(f.duplicated_keys)} duplicated key{f.duplicated_keys === 1 ? "" : "s"}{f.example ? <> (e.g. <code>{JSON.stringify(f.example)}</code>)</> : null}</> : null}
+        </span>
       )}
-      {growth > 1 && <span className="rc-warn"><Icon name="alert" size={12} /> fan-out {growth.toFixed(2)}×: check join keys</span>}
       <span className="rc-meta">· new nulls: {nulls.length ? nulls.map(([c, n]) => `${c} ${fmt(n)}`).join(", ") : "none"}</span>
     </div>
   );

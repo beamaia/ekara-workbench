@@ -4,43 +4,19 @@
  * Screenshots go to $EKARA_SHOTS (default: the session scratchpad ui/ folder).
  */
 import { test, expect, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { startServer, SHOTS, type Server } from "./server";
 
-const PORT = Number(process.env.EKARA_E2E_PORT ?? 8766);
-const REPO = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const SHOTS = process.env.EKARA_SHOTS ?? "/tmp/claude-0/-home-user/be36612a-3131-515d-8bdd-de83e8baaf7e/scratchpad/ui";
-let server: ChildProcess | null = null;
+let server: Server;
 let url = "";
-let log = "";
 
 test.beforeAll(async () => {
-  mkdirSync(SHOTS, { recursive: true });
-  const project = mkdtempSync(join(process.env.EKARA_E2E_TMP ?? tmpdir(), "ekara-e2e-"));
-  server = spawn("uv", ["run", "--project", "core", "ekara", "serve", "--project", project, "--port", String(PORT), "--no-browser"], { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] });
-  url = await new Promise<string>((ok, fail) => {
-    const timer = setTimeout(() => fail(new Error(`ekara serve did not start:\n${log}`)), 60_000);
-    const onData = (b: Buffer) => {
-      log += b.toString();
-      const m = /\{"port": ?(\d+), ?"token": ?"([^"]+)"\}/.exec(log) ?? /(http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+)/.exec(log);
-      if (!m) return;
-      clearTimeout(timer);
-      ok(m.length === 3 ? `http://127.0.0.1:${m[1]}/?token=${m[2]}` : m[1]);
-    };
-    server!.stdout!.on("data", onData);
-    server!.stderr!.on("data", onData);
-    server!.on("exit", (code) => fail(new Error(`ekara serve exited with ${code}:\n${log}`)));
-  });
+  server = await startServer();
+  url = server.url;
 });
 
 test.afterAll(async () => {
-  if (!server) return;
-  server.kill("SIGTERM");
-  await new Promise((r) => setTimeout(r, 500));
-  if (server.exitCode === null) server.kill("SIGKILL");
+  await server?.stop();
 });
 
 async function typeInEditor(page: Page, cell: ReturnType<Page["locator"]>, text: string) {
@@ -116,12 +92,18 @@ test("notebook, agent proposal, cited answer, themes", async ({ page }) => {
   // 5. Toggle the theme.
   await page.getByTestId("tab-runlog").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await page.getByTestId("theme-toggle").click();
+  await page.getByTestId("theme-dark").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "smoke-dark.png") });
-  await page.getByTestId("theme-toggle").click();
+  await page.getByTestId("theme-light").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  // "Follow system" can be chosen again (CV-r1-09); the emulated system scheme is light.
+  await page.getByTestId("theme-system").click();
+  await expect(page.getByTestId("theme-system")).toHaveAttribute("aria-checked", "true");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
 
   expect(errors).toEqual([]);
 });

@@ -269,7 +269,7 @@ export function ChatPanel() {
           <select className="select sm thread-select" value={activeThread ?? ""} aria-label="Thread"
             onChange={(e) => useApp.setState((s) => ({ activeThread: { ...s.activeThread, [path!]: e.target.value || undefined } }))}>
             {!activeThread && <option value="">New thread</option>}
-            {threads.map((t) => <option key={t.id} value={t.id}>{t.title.slice(0, 40)} ({t.n})</option>)}
+            {threads.map((t) => <option key={t.id} value={t.id} title={t.title}>{t.title.length > 48 ? t.title.slice(0, 47) + "…" : t.title} · {t.n} turn{t.n === 1 ? "" : "s"}</option>)}
           </select>
         ) : (
           <span className="panel-sub">{path ? `on ${path}` : ""}</span>

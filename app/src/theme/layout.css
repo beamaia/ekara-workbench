@@ -77,3 +77,6 @@ body.resizing-h { cursor: row-resize; user-select: none; }
 .theme-btn { display: grid; place-items: center; width: 24px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ek-text-muted); cursor: pointer; }
 .theme-btn:hover { color: var(--ek-text); }
 .theme-btn.on { background: var(--ek-surface); color: var(--ek-accent-text); box-shadow: 0 0 0 1px var(--ek-border); }
+.bottom-panel.max { flex: 1; height: auto; border-top: 0; }
+.right-split[hidden] { display: none; }
+.tablist { display: flex; align-items: stretch; gap: 2px; }

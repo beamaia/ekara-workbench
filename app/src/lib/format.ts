@@ -79,7 +79,8 @@ export function actorLabel(a: Actor | undefined): string {
 
 export function actorTitle(a: Actor | undefined): string {
   if (!a) return "unknown actor";
-  if (a.kind === "user") return "You";
+  if (a.kind === "user") return a.via ? `You (${a.via})` : "You";
   if (a.kind === "agent") return `Agent · ${[a.provider, a.model].filter(Boolean).join("/")}`;
+  if (a.kind === "reviewer") return `Reviewer · ${[a.provider, a.model].filter(Boolean).join("/")}`;
   return "External program (editor, git, other tools)";
 }

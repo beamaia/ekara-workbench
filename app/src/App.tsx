@@ -31,6 +31,7 @@ export function App() {
   const [bottom, setBottom] = usePersistedSize(`ekara.size.bottom.${key}`, 300);
   const leftOpen = useApp((s) => s.leftOpen);
   const rightOpen = useApp((s) => s.rightOpen);
+  const bottomMax = useApp((s) => s.bottomMax);
 
   useEffect(() => {
     const client = getClient();
@@ -92,11 +93,11 @@ export function App() {
         </main>
         {rightOpen && <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(420)} />}
         <div className={`col col-right${rightOpen ? "" : " collapsed"}`} style={{ width: right }}>
-          <div className="right-split">
+          <div className="right-split" hidden={bottomMax}>
             <ErrorBoundary label="The chat"><ChatPanel /></ErrorBoundary>
           </div>
-          {bottomOpen && <Splitter direction="h" size={bottom} onChange={setBottom} min={140} max={720} invert label="Resize bottom panel" onReset={() => setBottom(300)} />}
-          <div className={`bottom-panel${bottomOpen ? "" : " collapsed"}`} style={{ height: bottom }}>
+          {bottomOpen && !bottomMax && <Splitter direction="h" size={bottom} onChange={setBottom} min={140} max={720} invert label="Resize bottom panel" onReset={() => setBottom(300)} />}
+          <div className={`bottom-panel${bottomOpen ? "" : " collapsed"}${bottomMax ? " max" : ""}`} style={bottomMax ? undefined : { height: bottom }}>
             <ErrorBoundary label="The inspector"><BottomPanel /></ErrorBoundary>
           </div>
         </div>

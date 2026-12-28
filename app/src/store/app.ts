@@ -41,6 +41,8 @@ export interface AppState extends Data {
   bottomOpen: boolean;
   leftOpen: boolean;
   rightOpen: boolean;
+  bottomMax: boolean;
+  toggleBottomMax(): void;
   drawer: Drawer | null;
   paletteOpen: boolean;
   settingsOpen: boolean;
@@ -180,6 +182,10 @@ export const useApp = create<AppState>((set, get) => {
     bottomTab: "runlog",
     bottomOpen: readFlag("ekara.open.bottom"),
     leftOpen: readFlag("ekara.open.left"),
+    bottomMax: false,
+    toggleBottomMax() {
+      set((s) => ({ bottomMax: !s.bottomMax, bottomOpen: true }));
+    },
     rightOpen: readFlag("ekara.open.right"),
     drawer: null,
     paletteOpen: false,

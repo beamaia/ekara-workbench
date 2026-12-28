@@ -21,9 +21,11 @@ export type Output =
 export type MimeBundle = Record<string, unknown>;
 
 export interface Actor {
-  kind: "user" | "agent" | "external";
+  kind: "user" | "agent" | "external" | "reviewer";
   provider?: string;
   model?: string;
+  /** v0.2: "edited agent proposal" on a user-edited agent cell */
+  via?: string;
 }
 
 export interface RunSummary {
@@ -50,8 +52,8 @@ export const MIME_IMAGE_REF = "application/vnd.ekara.image-ref+json";
 export interface ImageRef {
   url: string;
   mime: string;
-  width?: number;
-  height?: number;
+  width?: number | null;
+  height?: number | null;
   bytes?: number;
 }
 
@@ -64,12 +66,17 @@ export interface SliceResult {
   total_rows: number;
   filtered_rows: number;
   source: "kernel" | "output_sample";
+  offset?: number;
+  reason?: string;
+  sample_rows?: number;
+  /** output_sample only: the stored output holds every row */
+  complete?: boolean;
 }
 
 export interface TableData {
   name?: string;
-  /** Required for cell outputs; files.preview tables may omit it. */
-  shape: [number, number];
+  /** Required for cell outputs; files.preview tables may omit it or send null rows (unknown). */
+  shape: [number | null, number];
   /** `index: true` marks a non-default DataFrame index sent as leading columns (v0.1). */
   columns: { name: string; dtype: string; index?: boolean }[];
   rows: unknown[][];
@@ -78,8 +85,11 @@ export interface TableData {
 
 export interface RowCountData {
   inputs: { name: string; rows: number }[];
-  outputs: { name: string; rows: number }[];
+  /** v0.2: `from` = the inputs it derives from ([] = a new frame); `change` = rows minus its primary input */
+  outputs: { name: string; rows: number; from?: string[]; change?: number }[];
   new_nulls: Record<string, number>;
+  /** v0.2: only joins/merges whose output grew past its left input */
+  fanout?: { output: string; left: string; factor: number; key?: string[]; duplicated_keys?: number; example?: unknown[] };
 }
 
 export interface NotebookView {
@@ -249,7 +259,7 @@ export interface Methods {
   "runs.list": [{ path?: string; cell_id?: string; limit?: number }, RunSummary[]];
   "run.get": [{ run_id: string }, { run: RunSummary; code: string; source?: string; outputs: Output[] }];
   "data.slice": [{ path: string; cell_id: string; name?: string; offset: number; limit: number; sort?: SliceSort[]; filter?: SliceFilter[] }, SliceResult];
-  "data.profile": [{ path: string; cell_id: string; column?: string; record?: boolean }, { columns: ColumnProfile[]; rows?: number; name?: string; run_id?: string; source?: "kernel" | "output_sample"; sample_rows?: number; total_rows?: number }];
+  "data.profile": [{ path: string; cell_id: string; column?: string; record?: boolean }, { columns: ColumnProfile[]; rows?: number; name?: string; run_id?: string; source?: "kernel" | "output" | "output_sample"; sample_rows?: number; total_rows?: number }];
   "settings.get": [Record<string, never> | undefined, Settings];
   "settings.update": [Partial<Settings>, Settings];
   "agent.set_key": [{ provider: string; key: string }, { configured: true }];

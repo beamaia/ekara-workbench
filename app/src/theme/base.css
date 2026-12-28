@@ -216,3 +216,7 @@ pre.code-block {
 .render-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px; padding: 8px 10px; border-radius: var(--ek-radius); background: var(--ek-error-soft); color: var(--ek-error); font-size: var(--ek-fs-sm); }
 .render-error.compact { margin: 0; }
 .render-error span { color: var(--ek-text); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

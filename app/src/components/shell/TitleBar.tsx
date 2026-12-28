@@ -94,7 +94,7 @@ export function TitleBar() {
         {settings?.local_only && (
           <span className="pill s-ok" title="Local-only: remote providers are removed, so no remote call is possible"><Icon name="lock" size={11} /> local-only</span>
         )}
-        <MenuButton items={modelItems} className="btn model-btn" title="Model for the agent" align="right" label="Model">
+        <MenuButton items={modelItems} className="btn model-btn" title="Model for the agent" align="right" label={`${settings?.model ?? "model"}: agent model`}>
           <Icon name="spark" size={13} />
           <span className="model-name" data-testid="model-name">{settings?.model ?? "…"}</span>
           <Icon name="chevronDown" size={12} />

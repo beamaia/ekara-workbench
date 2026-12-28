@@ -1,6 +1,6 @@
 /* Chat column */
 .chat { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.thread-select { max-width: 220px; }
+.thread-select { flex: 1; min-width: 0; max-width: none; }
 .chat-scroll { flex: 1; overflow: auto; padding: 12px 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; }
 .chat-empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 32px 12px; color: var(--ek-text-muted); }
 .chat-empty strong { color: var(--ek-text); font-size: var(--ek-fs-lg); }

@@ -121,7 +121,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const scroller = useRef<HTMLDivElement>(null);
   const cols = table.columns ?? [];
   const rows = table.rows ?? [];
-  const [rowsTotal, colsTotal] = Array.isArray(table.shape) ? table.shape : [rows.length, cols.length];
+  const totalKnown = (Array.isArray(table.shape) && table.shape[0] !== null && table.shape[0] !== undefined) || !table.truncated;
+  const rowsTotal = Array.isArray(table.shape) && typeof table.shape[0] === "number" ? table.shape[0] : rows.length;
+  const colsTotal = Array.isArray(table.shape) ? table.shape[1] : cols.length;
   const canServer = !!source && (table.truncated || rows.length < rowsTotal);
   const [mode, setMode] = useState<Mode>(canServer ? "server" : "client");
   const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, rows, i)), [cols, rows]);
@@ -158,7 +160,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const queryKey = JSON.stringify([sort, sliceFilters.out]);
   const pristine = !sort && sliceFilters.out.length === 0;
   const [pages, setPages] = useState<Record<number, unknown[][]>>({});
-  const [meta, setMeta] = useState<{ filtered: number; total: number; source: SliceResult["source"] } | null>(null);
+  const [meta, setMeta] = useState<{ filtered: number; total: number; source: SliceResult["source"]; reason?: string; complete?: boolean; sampleRows?: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const inflight = useRef(new Set<string>());
   useEffect(() => {
@@ -189,7 +191,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
     }).then((r) => {
       if (!inflight.current.has(k)) return; // stale answer for an older query
       setPages((cur) => ({ ...cur, [p]: r.rows }));
-      setMeta({ filtered: r.filtered_rows, total: r.total_rows, source: r.source });
+      setMeta({ filtered: r.filtered_rows, total: r.total_rows, source: r.source, reason: r.reason, complete: r.complete, sampleRows: r.sample_rows });
     }, (e) => {
       // A core without data.slice: fall back to the rows shown, and say so.
       if (e instanceof RpcError && (e.code === -32601 || /method not found|unknown method/i.test(e.message))) setMode("partial");
@@ -239,14 +241,14 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const filterH = filtersOpen ? 30 : 0;
   const active = !!sort || Object.values(filters).some((f) => f.trim());
   const n = (x: number) => x.toLocaleString("en-US");
-  const sampleOnly = meta?.source === "output_sample";
+  const sampleOnly = meta?.source === "output_sample" && !meta.complete;
 
   // The honesty badge (MLE-r1-01, DA-r1-04): what the sort/filter ran over.
   let badge: { text: string; cls: string; title: string } | null = null;
   if (active && mode === "server" && meta)
     badge = sampleOnly
-      ? { text: `sample only (kernel restarted): ${n(meta.filtered)} of ${n(meta.total)} stored rows`, cls: "s-stale", title: "The kernel no longer has this frame, so sort and filter ran over the stored sample of the output." }
-      : { text: `${sort ? "sorted" : "filtered"} over ${n(meta.total)} rows${sliceFilters.out.length ? ` · ${n(meta.filtered)} match` : ""}`, cls: "s-ok", title: "Sort and filter ran in the kernel over the full frame." };
+      ? { text: `sample only (${meta.reason ?? "kernel restarted"}): ${sliceFilters.out.length ? `${n(meta.filtered)} match in ` : ""}${n(meta.sampleRows ?? rows.length)} of ${n(meta.total)} rows`, cls: "s-stale", title: "The kernel can't give the full frame now, so sort and filter ran over the stored sample of the output. Re-run the cell to query every row." }
+      : { text: `${sort ? "sorted" : "filtered"} over ${meta.source === "output_sample" ? "all " : ""}${n(meta.total)} rows${sliceFilters.out.length ? ` · ${n(meta.filtered)} match` : ""}`, cls: "s-ok", title: meta.source === "kernel" ? "Sort and filter ran in the kernel over the full frame." : "The stored output holds every row, so sort and filter covered all of them." };
   else if (active && mode === "server") badge = { text: "querying the full frame…", cls: "s-running", title: "" };
   else if (active && mode === "partial") badge = { text: `only the ${n(rows.length)} rows shown, not all ${n(rowsTotal)}`, cls: "s-stale", title: "This core cannot sort or filter the full frame, so these results cover the rows sent with the output only." };
   else if (active && clientView && clientView.length !== rows.length) badge = { text: `${n(clientView.length)} of ${n(rows.length)} match`, cls: "s-running", title: "" };
@@ -265,7 +267,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
       <div className="grid-bar">
         <Icon name="table" size={13} />
         {table.name && <b className="mono">{table.name}</b>}
-        <span className="num">{n(rowsTotal)} rows × {colsTotal} cols</span>
+        <span className="num">{totalKnown ? n(rowsTotal) : `${n(rows.length)}+`} rows × {colsTotal} cols</span>
         {(table.truncated || rows.length < rowsTotal) && !active && <span className="hint" title="Only the first rows travel with the output; sorting or filtering asks the kernel for the full frame.">· first {n(rows.length)} sent{mode === "server" ? ", scroll for more" : ""}</span>}
         {badge && <span className={`pill ${badge.cls} num`} title={badge.title} data-testid="grid-badge">{badge.text}</span>}
         {loading && <Icon name="restart" size={12} className="spin" />}
@@ -275,9 +277,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
         {active && <button type="button" className="btn ghost sm" onClick={() => { setSort(null); setFilters({}); }}>Reset</button>}
       </div>
       <div className="grid-scroll" ref={scroller} style={{ maxHeight: maxHeight + headerH + filterH }}>
-        <div className="grid-inner" style={{ width: totalW, minWidth: "100%" }}>
-          <div className="grid-head" style={{ gridTemplateColumns: gridCols, height: headerH }} role="row">
-            {!ownIndex && <div className="gh idx" />}
+        <div className="grid-inner" style={{ width: totalW, minWidth: "100%" }} role="grid" aria-label={`${table.name ?? "Table"}: ${n(rowsTotal)} rows`} aria-rowcount={count + 1} aria-colcount={cols.length + (ownIndex ? 0 : 1)}>
+          <div className="grid-head" style={{ gridTemplateColumns: gridCols, height: headerH }} role="row" aria-rowindex={1}>
+            {!ownIndex && <div className="gh idx" role="columnheader" aria-label="row number" />}
             {cols.map((c, i) => {
               const p = profileOf(c.name);
               const num = isNumeric(c.dtype);
@@ -303,31 +305,31 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
             })}
           </div>
           {filtersOpen && (
-            <div className="grid-filter" style={{ gridTemplateColumns: gridCols }}>
-              {!ownIndex && <div />}
+            <div className="grid-filter" style={{ gridTemplateColumns: gridCols }} role="row">
+              {!ownIndex && <div role="gridcell" />}
               {cols.map((c, i) => {
                 const bad = mode === "server" && sliceFilters.invalid.includes(i);
                 return (
-                  <input key={i} className={`input sm${bad ? " invalid" : ""}`} aria-label={`Filter ${c.name}`} aria-invalid={bad || undefined}
+                  <div key={i} role="gridcell" className="gf-cell"><input className={`input sm${bad ? " invalid" : ""}`} aria-label={`Filter ${c.name}`} aria-invalid={bad || undefined}
                     title={bad ? "Use > or < (≥ and ≤ are not supported over the full frame)" : undefined}
-                    placeholder={isNumeric(c.dtype) ? ">0" : "contains"} value={filters[i] ?? ""} onChange={(e) => setFilters({ ...filters, [i]: e.target.value })} />
+                    placeholder={isNumeric(c.dtype) ? ">0" : "contains"} value={filters[i] ?? ""} onChange={(e) => setFilters({ ...filters, [i]: e.target.value })} /></div>
                 );
               })}
             </div>
           )}
-          <div className="grid-body" style={{ height: virt.getTotalSize(), minHeight: count ? undefined : 32 }}>
-            {count === 0 && !(mode === "server" && !pristine && !meta) && <div className="grid-none">No rows match the filters.</div>}
+          <div className="grid-body" style={{ height: virt.getTotalSize(), minHeight: count ? undefined : 32 }} role="rowgroup">
+            {count === 0 && !(mode === "server" && !pristine && !meta) && <div className="grid-none" role="row"><span role="gridcell">No rows match the filters.</span></div>}
             {items.map((vr) => {
               const { row, label } = rowAt(vr.index);
               return (
-                <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}${row ? "" : " loading"}`} role="row" style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
-                  {!ownIndex && <div className="gc idx num">{label}</div>}
+                <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}${row ? "" : " loading"}`} role="row" aria-rowindex={vr.index + 2} style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
+                  {!ownIndex && <div className="gc idx num" role="rowheader">{label}</div>}
                   {cols.map((c, i) => {
-                    if (!row) return <div key={i} className="gc skel" aria-hidden><span /></div>;
+                    if (!row) return <div key={i} className="gc skel" role="gridcell" aria-label="loading"><span /></div>;
                     const v = row[i];
                     const nul = v === null || v === undefined || (typeof v === "number" && Number.isNaN(v));
                     return (
-                      <div key={i} className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}${c.index ? " ixc" : ""}`} title={nul ? "null" : formatNumber(v)}>
+                      <div key={i} role="gridcell" className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}${c.index ? " ixc" : ""}`} title={nul ? "null" : formatNumber(v)}>
                         {nul ? "null" : formatNumber(v)}
                       </div>
                     );

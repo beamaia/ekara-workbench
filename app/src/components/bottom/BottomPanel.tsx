@@ -189,6 +189,7 @@ function UsagePanel() {
           <div className="kpi"><span className="kpi-v num">{formatTokens(tokens ? tokens.input + tokens.cache_read + tokens.output : 0)}</span><span className="kpi-l">tokens</span></div>
         </div>
         <span style={{ flex: 1 }} />
+        <button type="button" className="btn sm" data-testid="export-csv-top" onClick={() => void call("usage.export_csv").then((r) => toast(`Exported to ${r.path}`, "ok"), (e) => toast(`Export failed: ${errorText(e)}`, "error"))}><Icon name="download" size={12} /> CSV</button>
         <select className="select sm" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Range">
           <option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
         </select>
@@ -229,7 +230,7 @@ function UsagePanel() {
               setTimeout(() => URL.revokeObjectURL(url), 1000);
             }}>Download</button>
           </div>
-          <div className="records-scroll">
+          <div className="records-scroll" tabIndex={0} role="region" aria-label="Usage records">
             <table className="rec-table">
               <thead><tr><th>time</th><th>feature</th><th>model</th><th className="r">in</th><th className="r">cached</th><th className="r">out</th><th className="r">cost</th><th>source</th></tr></thead>
               <tbody>
@@ -260,6 +261,8 @@ export function BottomPanel() {
   const setTab = useApp((s) => s.setBottomTab);
   const open = useApp((s) => s.bottomOpen);
   const toggle = useApp((s) => s.toggleBottom);
+  const bottomMax = useApp((s) => s.bottomMax);
+  const toggleMax = useApp((s) => s.toggleBottomMax);
   const runs = useApp((s) => s.runs.filter((r) => r.kind !== "profile").length);
   const tabs: { id: BottomTab; label: string; count?: number }[] = [
     { id: "runlog", label: "Run log", count: runs || undefined },
@@ -268,13 +271,19 @@ export function BottomPanel() {
   ];
   return (
     <>
-      <div className="tabs" role="tablist" aria-label="Inspector">
+      <div className="tabs">
+        <div role="tablist" aria-label="Inspector" className="tablist">
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id && open} className="tab" data-testid={`tab-${t.id}`} onClick={() => (tab === t.id && open ? toggle() : setTab(t.id))}>
             {t.label}{t.count ? <span className="count">{t.count}</span> : null}
           </button>
         ))}
+        </div>
         <span style={{ flex: 1 }} />
+        <button type="button" className={`icon-btn sm${bottomMax ? " active" : ""}`} style={{ alignSelf: "center" }} onClick={toggleMax} aria-pressed={bottomMax}
+          title={bottomMax ? "Restore the chat above" : "Use the whole column for this panel"} aria-label={bottomMax ? "Restore panel size" : "Maximize panel"} data-testid="bottom-max">
+          <Icon name={bottomMax ? "chevronDown" : "arrowUp"} size={13} />
+        </button>
         <button type="button" className="icon-btn sm" style={{ alignSelf: "center" }} onClick={toggle} title={open ? "Collapse panel" : "Expand panel"} aria-label={open ? "Collapse panel" : "Expand panel"}>
           <Icon name={open ? "chevronDown" : "chevronUp"} size={13} />
         </button>

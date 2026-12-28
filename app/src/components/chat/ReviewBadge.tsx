@@ -19,7 +19,7 @@ export function ReviewBadge({ review }: { review?: ReviewSummary }) {
   if (review.status === "pending")
     return <div className="review r-pending" data-testid="review"><Icon name="restart" size={12} className="spin" /> <b>review pending</b><span className="hint">You can accept before it finishes.</span></div>;
   if (review.status === "unavailable")
-    return <div className="review r-none" data-testid="review"><Icon name="info" size={12} /> <b>no reviewer available</b><span className="hint">{review.reason ?? "Set a review model in Settings for a second opinion."}</span></div>;
+    return <div className="review r-none" data-testid="review"><Icon name="info" size={12} /> <b>no reviewer available</b><span className="hint">{(review.reason ?? "").replace(/^no reviewer available:?\s*/i, "") || "Set a review model in Settings for a second opinion."}</span></div>;
   if (review.status === "error")
     return <div className="review r-error" data-testid="review"><Icon name="alert" size={12} /> <b>review failed</b><span className="hint">{review.reason}</span></div>;
   const findings = review.findings ?? [];
