@@ -61,6 +61,8 @@ class RunRecord:
     error_name: str | None = None
     v: int = 1  # record format version
     notebook: str = ""  # notebook path relative to the project dir, POSIX form
+    # Who started the run: {"kind": "user"} or {"kind": "agent", "provider", "model"}.
+    actor: dict | None = None
 
 
 _RECORD_FIELDS = frozenset(f.name for f in fields(RunRecord))
@@ -69,6 +71,9 @@ _RECORD_FIELDS = frozenset(f.name for f in fields(RunRecord))
 class RunLog:
     def __init__(self, path: Path):
         self.path = Path(path)
+        # Parsed records keyed by the file's (size, mtime_ns): the log is append-only,
+        # so an unchanged stat means unchanged content.
+        self._cache: tuple[tuple[int, int], list[RunRecord]] | None = None
 
     def append(self, rec: RunRecord) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +93,22 @@ class RunLog:
         """All readable records, oldest first. A line that is not JSON or lacks a
         required field is skipped; unknown keys (from newer writers) are ignored."""
         try:
+            st = self.path.stat()
+        except OSError:
+            return []
+        key = (st.st_size, st.st_mtime_ns)
+        cached = self._cache
+        if cached is not None and cached[0] == key:
+            all_recs = cached[1]
+        else:
+            all_recs = self._parse()
+            self._cache = (key, all_recs)
+        if cell_id is None:
+            return list(all_recs)
+        return [r for r in all_recs if r.cell_id == cell_id]
+
+    def _parse(self) -> list[RunRecord]:
+        try:
             data = self.path.read_bytes()
         except OSError:
             return []
@@ -102,8 +123,7 @@ class RunLog:
                 rec = RunRecord(**{k: v for k, v in obj.items() if k in _RECORD_FIELDS})
             except (ValueError, TypeError):
                 continue
-            if cell_id is None or rec.cell_id == cell_id:
-                out.append(rec)
+            out.append(rec)
         return out
 
     def last_for(

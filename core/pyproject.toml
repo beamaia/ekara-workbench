@@ -16,6 +16,13 @@ dependencies = [
     "nbformat>=5.10",
     "duckdb>=1.1",
     "pandas>=2.2",
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
+    "websockets>=17.4",
+    "watchfiles>=1.3.0",
+    "anthropic>=2.25.0",
+    "openai>=3.76.1",
+    "keyring>=25.7.0",
 ]
 
 [project.scripts]
@@ -26,6 +33,7 @@ dev = [
     "pytest",
     "ruff",
     "pip-licenses",
+    "httpx>=0.29.0",
 ]
 
 [tool.hatch.build.targets.wheel]

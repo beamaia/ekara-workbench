@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
 import signal
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -66,7 +68,15 @@ class _Collector:
         # update_display_data is ignored: outputs are not tracked by display id here.
         if msg_type not in ("stream", "display_data", "execute_result", "error"):
             return
-        output = output_from_msg(msg)
+        try:
+            output = output_from_msg(msg)
+        except Exception:  # noqa: BLE001 - invalid display data from user code
+            output = {
+                "output_type": "stream",
+                "name": "stderr",
+                "text": f"[ekara] dropped an invalid {msg_type} output\n",
+            }
+            msg_type = "stream"
         if msg_type == "error":
             self.error = ErrorInfo(
                 output["ename"], output["evalue"], list(output["traceback"])
@@ -126,10 +136,15 @@ class KernelSession:
         kernel_name: str = "python3",
         cwd: Path | None = None,
         max_output_bytes: int = 1_000_000,
+        env: dict[str, str] | None = None,
     ) -> None:
         self.kernel_name = kernel_name
         self.cwd = cwd
         self.max_output_bytes = max_output_bytes
+        # Extra environment variables for the kernel process, on top of os.environ.
+        self.env = env
+        # Called with each output as it arrives, from the thread running `execute`.
+        self.on_output: Callable[[dict], None] | None = None
         self.session_id = ""
         self._km: KernelManager | None = None
         self._kc: Any = None
@@ -145,7 +160,10 @@ class KernelSession:
         if self._km is not None:
             self.shutdown()
         km = KernelManager(kernel_name=self.kernel_name)
-        km.start_kernel(cwd=str(self.cwd) if self.cwd else None)
+        kwargs: dict[str, Any] = {"cwd": str(self.cwd) if self.cwd else None}
+        if self.env:
+            kwargs["env"] = {**os.environ, **self.env}
+        km.start_kernel(**kwargs)
         kc = km.client()
         kc.start_channels()
         try:
@@ -190,13 +208,22 @@ class KernelSession:
         if km is not None:
             km.shutdown_kernel(now=True)
 
-    def execute(self, code: str, timeout: float | None = None) -> ExecResult:
+    def execute(
+        self,
+        code: str,
+        timeout: float | None = None,
+        *,
+        silent: bool = False,
+        store_history: bool = True,
+    ) -> ExecResult:
+        """Run `code`. `silent=True` runs it without results or history (used for
+        Ekara's own setup code); `store_history=False` keeps it out of `In`/`Out`."""
         started = time.monotonic()
         km, kc = self._km, self._kc
         if km is None or not km.is_alive():
             return ExecResult("died", [], 0.0)
         collector = _Collector(self.max_output_bytes)
-        msg_id = kc.execute(code)
+        msg_id = kc.execute(code, silent=silent, store_history=store_history and not silent)
         deadline = None if timeout is None else started + timeout
         interrupted = False
         status: Status = "ok"
@@ -214,6 +241,7 @@ class KernelSession:
                         break
                 else:
                     collector.add(msg)
+                    self._notify_output(msg)
             # Checked after every message, so continuous output cannot starve them.
             now = time.monotonic()
             if grace_end is not None and now >= grace_end:
@@ -236,6 +264,16 @@ class KernelSession:
             elif error:
                 status = "error"
         return ExecResult(status, collector.outputs, time.monotonic() - started, error)
+
+    def _notify_output(self, msg: dict[str, Any]) -> None:
+        hook = self.on_output
+        if hook is None or msg["header"]["msg_type"] not in (
+            "stream", "display_data", "execute_result", "error"
+        ):
+            return
+        # A listener must not break execution.
+        with contextlib.suppress(Exception):
+            hook(output_from_msg(msg))
 
     @staticmethod
     def _drain_shell(kc: Any, msg_id: str, status: Status) -> None:

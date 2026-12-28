@@ -1,0 +1,236 @@
+"""NotebookDocument: the in-memory notebook that the app and the agent edit.
+
+Every mutation validates its input, bumps `revision` and marks the document dirty.
+Saving is atomic and skipped when nothing changed. External edits are merged with a
+three-way rule against the last saved version (see `merge_external`).
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import threading
+from pathlib import Path
+
+from ekara_core.errors import EkaraError, InvalidParams, not_found
+from ekara_core.notebook.io import load_notebook, save_notebook
+from ekara_core.notebook.model import Cell, FormatError, Notebook, new_cell_id
+from ekara_core.notebook.percent import check_meta
+
+KINDS = ("python", "markdown", "sql")
+
+
+def cell_dict(cell: Cell) -> dict:
+    return {"id": cell.id, "kind": cell.kind, "source": cell.source, "meta": dict(cell.meta)}
+
+
+def _file_hash(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+class NotebookDocument:
+    def __init__(self, abs_path: Path, rel: str) -> None:
+        self.abs_path = abs_path
+        self.rel = rel
+        self.lock = threading.RLock()
+        self.revision = 0
+        self.dirty = False
+        self.notebook, self.base = self._read()
+        self.saved_hash = _file_hash(abs_path)
+
+    # ---- loading -------------------------------------------------------------------
+
+    def _read(self) -> tuple[Notebook, Notebook]:
+        try:
+            nb = load_notebook(self.abs_path)
+        except FormatError as e:
+            raise EkaraError("format_error", str(e), path=self.rel) from e
+        if self.abs_path.suffix == ".py" and nb.generated_ids:
+            # Same rule as the runner: persist generated ids right away.
+            nb.generated_ids.clear()
+            save_notebook(nb, self.abs_path)
+        return nb, copy.deepcopy(nb)
+
+    # ---- queries -------------------------------------------------------------------
+
+    @property
+    def cells(self) -> list[Cell]:
+        return self.notebook.cells
+
+    def cell(self, cell_id: str) -> Cell:
+        try:
+            return self.notebook.cell(cell_id)
+        except KeyError:
+            raise not_found("cell", cell_id) from None
+
+    def snapshot(self) -> Notebook:
+        with self.lock:
+            return copy.deepcopy(self.notebook)
+
+    def cell_dicts(self) -> list[dict]:
+        with self.lock:
+            return [cell_dict(c) for c in self.notebook.cells]
+
+    # ---- mutations -----------------------------------------------------------------
+
+    def _bump(self) -> int:
+        self.revision += 1
+        self.dirty = True
+        return self.revision
+
+    @staticmethod
+    def _check_kind(kind: object) -> str:
+        if kind not in KINDS:
+            raise InvalidParams(f"kind must be one of {', '.join(KINDS)}")
+        return kind  # type: ignore[return-value]
+
+    @staticmethod
+    def _check_source(source: object) -> str:
+        if not isinstance(source, str):
+            raise InvalidParams("source must be a string")
+        return source.replace("\r\n", "\n").replace("\r", "\n")
+
+    def insert_cell(
+        self,
+        after: str | None,
+        kind: str,
+        source: str,
+        meta: dict[str, str] | None = None,
+    ) -> Cell:
+        kind = self._check_kind(kind)
+        source = self._check_source(source)
+        meta = dict(meta or {})
+        try:
+            check_meta(meta, "new cell")
+        except FormatError as e:
+            raise InvalidParams(str(e)) from e
+        with self.lock:
+            ids = {c.id for c in self.notebook.cells}
+            index = 0 if after is None else self.notebook.cells.index(self.cell(after)) + 1
+            cell = Cell(id=new_cell_id(ids), kind=kind, source=source, meta=meta)  # type: ignore[arg-type]
+            self.notebook.cells.insert(index, cell)
+            self._bump()
+            return cell
+
+    def update_cell(
+        self, cell_id: str, source: str | None = None, kind: str | None = None
+    ) -> int:
+        with self.lock:
+            cell = self.cell(cell_id)
+            if source is not None:
+                cell.source = self._check_source(source)
+            if kind is not None:
+                cell.kind = self._check_kind(kind)  # type: ignore[assignment]
+            return self._bump()
+
+    def set_meta(self, cell_id: str, key: str, value: str | None) -> int:
+        with self.lock:
+            cell = self.cell(cell_id)
+            new = dict(cell.meta)
+            if value is None:
+                new.pop(key, None)
+            else:
+                new[key] = value
+            try:
+                check_meta(new, f"cell {cell_id!r}")
+            except FormatError as e:
+                raise InvalidParams(str(e)) from e
+            cell.meta = new
+            return self._bump()
+
+    def delete_cell(self, cell_id: str) -> int:
+        with self.lock:
+            self.notebook.cells.remove(self.cell(cell_id))
+            return self._bump()
+
+    def move_cell(self, cell_id: str, index: int) -> int:
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise InvalidParams("index must be an integer")
+        with self.lock:
+            cell = self.cell(cell_id)
+            cells = self.notebook.cells
+            if not 0 <= index < len(cells):
+                raise InvalidParams(f"index out of range 0..{len(cells) - 1}")
+            cells.remove(cell)
+            cells.insert(index, cell)
+            return self._bump()
+
+    # ---- saving --------------------------------------------------------------------
+
+    def save(self, force: bool = False) -> bool:
+        """Write the notebook atomically if it changed. Returns True if written."""
+        with self.lock:
+            if not self.dirty and not force:
+                return False
+            try:
+                save_notebook(self.notebook, self.abs_path)
+            except FormatError as e:
+                raise EkaraError("format_error", str(e), path=self.rel) from e
+            self.saved_hash = _file_hash(self.abs_path)
+            self.base = copy.deepcopy(self.notebook)
+            self.dirty = False
+            return True
+
+    def file_changed_externally(self) -> bool:
+        h = _file_hash(self.abs_path)
+        return h is not None and h != self.saved_hash
+
+    def merge_external(self) -> list[str] | None:
+        """Reload after an external edit. Returns the ids of cells changed on both
+        sides (the external version wins for those), or None if the file is
+        unchanged or unreadable.
+
+        Rule per cell: an unsaved local edit is kept when the external file did not
+        touch that cell; otherwise the external version is taken. Cells added locally
+        and not yet saved are kept, after their previous neighbour.
+        """
+        with self.lock:
+            if not self.file_changed_externally():
+                return None
+            try:
+                remote = load_notebook(self.abs_path)
+            except (FormatError, OSError):
+                return None
+            base = {c.id: c for c in self.base.cells}
+            local = {c.id: c for c in self.notebook.cells}
+            conflicts: list[str] = []
+            merged: list[Cell] = []
+            for rc in remote.cells:
+                bc, lc = base.get(rc.id), local.get(rc.id)
+                if bc is not None and lc is not None and _same(rc, bc) and not _same(lc, bc):
+                    merged.append(copy.deepcopy(lc))
+                    continue
+                if bc is not None and lc is not None and not _same(lc, bc) and not _same(rc, bc):
+                    conflicts.append(rc.id)
+                merged.append(rc)
+            remote_ids = {c.id for c in remote.cells}
+            if self.dirty:
+                order = [c.id for c in self.notebook.cells]
+                for i, cid in enumerate(order):
+                    if cid in base or cid in remote_ids:
+                        continue
+                    prev = next(
+                        (order[j] for j in range(i - 1, -1, -1)
+                         if order[j] in {c.id for c in merged}),
+                        None,
+                    )
+                    pos = 0 if prev is None else [c.id for c in merged].index(prev) + 1
+                    merged.insert(pos, copy.deepcopy(local[cid]))
+            had_local = self.dirty and any(
+                not (c.id in base and _same(c, base[c.id])) for c in self.notebook.cells
+            )
+            self.notebook = Notebook(cells=merged, preamble=remote.preamble)
+            self.base = copy.deepcopy(remote)
+            self.saved_hash = _file_hash(self.abs_path)
+            self.revision += 1
+            self.dirty = had_local and [cell_dict(c) for c in merged] != [
+                cell_dict(c) for c in remote.cells
+            ]
+            return conflicts
+
+
+def _same(a: Cell, b: Cell) -> bool:
+    return a.kind == b.kind and a.source == b.source and a.meta == b.meta

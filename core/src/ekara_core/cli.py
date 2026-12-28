@@ -1,4 +1,4 @@
-"""Command line interface: ``ekara run`` and ``ekara convert``."""
+"""Command line interface: ``ekara run``, ``ekara convert`` and ``ekara serve``."""
 
 from __future__ import annotations
 
@@ -99,6 +99,51 @@ def _convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _free_port(preferred: int) -> int:
+    import socket
+
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return s.getsockname()[1]
+    raise OSError("no free port")
+
+
+def _serve(args: argparse.Namespace) -> int:
+    import json
+    import logging
+    import secrets
+    import webbrowser
+
+    import uvicorn
+
+    from ekara_core.project.service import ProjectService
+    from ekara_core.server.app import create_app
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    project = Path(args.project).resolve()
+    if not project.is_dir():
+        raise OSError(f"project folder not found: {project}")
+    token = args.token or secrets.token_urlsafe(24)
+    port = _free_port(args.port)
+    service = ProjectService(project)
+    try:
+        app = create_app(service, token)
+        url = f"http://127.0.0.1:{port}/?token={token}"
+        print(json.dumps({"port": port, "token": token}), flush=True)
+        print(f"Ekara is serving {project}\n  {url}", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.Server(config).run()
+    finally:
+        service.close()
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ekara")
     sub = p.add_subparsers(dest="command", required=True)
@@ -111,6 +156,12 @@ def _parser() -> argparse.ArgumentParser:
     conv.add_argument("src")
     conv.add_argument("dst")
     conv.set_defaults(func=_convert)
+    serve = sub.add_parser("serve", help="serve the Ekara app for a project folder")
+    serve.add_argument("--project", default=".", metavar="DIR")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--no-browser", action="store_true")
+    serve.add_argument("--token", help="use this token instead of a random one")
+    serve.set_defaults(func=_serve)
     return p
 
 

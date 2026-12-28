@@ -1,0 +1,346 @@
+"""ProjectService: everything the app can do with one project folder.
+
+The server is a thin JSON-RPC layer over this class: each `rpc_*` method is one RPC
+method (`notebook.open` -> `rpc_notebook_open`). Anything the UI can do, a Python test
+can do by calling these methods.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import Any
+
+from ekara_core import __version__
+from ekara_core.errors import EkaraError, InvalidParams, not_found
+from ekara_core.events import EventBus
+from ekara_core.notebook.io import save_notebook
+from ekara_core.notebook.model import Cell, Notebook, new_cell_id
+from ekara_core.project.document import NotebookDocument, cell_dict
+from ekara_core.project.executor import USER, KernelExecutor
+from ekara_core.project.paths import resolve_in_root, to_rel
+from ekara_core.project.runs import RunIndex, summary
+from ekara_core.project.settings import SettingsStore
+from ekara_core.store import RunLog
+
+log = logging.getLogger(__name__)
+
+_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", ".ekara", "__pycache__", ".ipynb_checkpoints"}
+AUTOSAVE_DELAY_S = 0.5
+
+
+def _is_notebook_file(path: Path) -> bool:
+    if path.suffix == ".ipynb":
+        return True
+    if path.suffix != ".py":
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(65536)
+    except OSError:
+        return False
+    return any(line.startswith("# %%") for line in head.splitlines())
+
+
+class ProjectService:
+    def __init__(self, root: Path, *, start_watcher: bool = True) -> None:
+        self.root = Path(os.path.realpath(root))
+        if not self.root.is_dir():
+            raise EkaraError("not_found", f"project folder not found: {root}")
+        self.state_dir = self.root / ".ekara"
+        self.state_dir.mkdir(exist_ok=True)
+        gitignore = self.state_dir / ".gitignore"
+        if not gitignore.exists():
+            gitignore.write_text("*\n", encoding="utf-8")
+        # Import lazily-loaded modules now, on one thread: concurrent first imports
+        # from worker threads can trip importlib's deadlock detection.
+        from ekara_core.graph import _to_python
+
+        _to_python("x = 1")
+        try:
+            import ekara_core.kernel_ext  # noqa: F401
+        except ImportError:
+            pass
+        self.bus = EventBus()
+        self.runlog = RunLog(self.state_dir / "runlog.jsonl")
+        self.runs = RunIndex(self.state_dir)
+        self._lock = threading.RLock()
+        self._docs: dict[str, NotebookDocument] = {}
+        self._executors: dict[str, KernelExecutor] = {}
+        self._autosave_timers: dict[str, threading.Timer] = {}
+        self._closed = False
+        # Optional subsystems, attached below; each may be absent in a minimal setup.
+        from ekara_core.agent.keys import KeyStore
+
+        self.keys = KeyStore()
+        self.settings = SettingsStore(self.state_dir, configured=self.keys.configured)
+        self._init_subsystems(start_watcher)
+
+    def _init_subsystems(self, start_watcher: bool) -> None:
+        """Hook for later subsystems (usage, files, agent)."""
+        self.files = None
+        self.usage = None
+        self.agent = None
+
+    # ---- lifecycle -------------------------------------------------------------------
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            timers = list(self._autosave_timers.values())
+            executors = list(self._executors.values())
+            docs = list(self._docs.values())
+        for t in timers:
+            t.cancel()
+        for doc in docs:
+            try:
+                doc.save()
+            except Exception:
+                log.exception("final save failed for %s", doc.rel)
+        if self.agent is not None:
+            self.agent.close()
+        if self.files is not None:
+            self.files.close()
+        for ex in executors:
+            ex.shutdown()
+
+    # ---- hooks used by the executor ----------------------------------------------------
+
+    def kernel_env(self, scratch_session: str) -> dict[str, str]:
+        scratch = self.state_dir / "scratch" / scratch_session
+        scratch.mkdir(parents=True, exist_ok=True)
+        s = str(scratch)
+        return {"TMPDIR": s, "TEMP": s, "TMP": s, "EKARA_SCRATCH": s, "EKARA_PROJECT": str(self.root)}
+
+    def kernel_ext_loader(self) -> str | None:
+        try:
+            from ekara_core.kernel_ext import loader_code
+        except ImportError:
+            return None
+        return loader_code()
+
+    def run_started(
+        self, run_id: str, actor: dict, turn_id: str | None, notebook: str, cell_id: str
+    ) -> None:
+        if self.files is not None:
+            self.files.open_window(run_id, actor, turn_id)
+
+    def run_finished(self, run_id: str) -> None:
+        if self.files is not None:
+            self.files.close_window(run_id)
+
+    # ---- documents and executors -----------------------------------------------------
+
+    def _rel(self, path: str) -> tuple[str, Path]:
+        abs_path = resolve_in_root(self.root, path)
+        return to_rel(self.root, abs_path), abs_path
+
+    def document(self, path: str) -> NotebookDocument:
+        rel, abs_path = self._rel(path)
+        with self._lock:
+            doc = self._docs.get(rel)
+            if doc is None:
+                if abs_path.suffix not in (".py", ".ipynb"):
+                    raise InvalidParams("a notebook path must end in .py or .ipynb")
+                if not abs_path.is_file():
+                    raise not_found("notebook", rel)
+                doc = NotebookDocument(abs_path, rel)
+                self._docs[rel] = doc
+            return doc
+
+    def open_documents(self) -> list[NotebookDocument]:
+        with self._lock:
+            return list(self._docs.values())
+
+    def executor(self, path: str) -> KernelExecutor:
+        doc = self.document(path)
+        with self._lock:
+            if self._closed:
+                raise EkaraError("closed", "project is closing")
+            ex = self._executors.get(doc.rel)
+            if ex is None:
+                ex = KernelExecutor(self, doc.rel)
+                self._executors[doc.rel] = ex
+            return ex
+
+    def existing_executor(self, rel: str) -> KernelExecutor | None:
+        with self._lock:
+            return self._executors.get(rel)
+
+    def _changed(self, doc: NotebookDocument) -> None:
+        """After a mutation: schedule an autosave and publish new states."""
+        with self._lock:
+            old = self._autosave_timers.pop(doc.rel, None)
+            if old is not None:
+                old.cancel()
+            if not self._closed:
+                t = threading.Timer(AUTOSAVE_DELAY_S, self._autosave, args=(doc,))
+                t.daemon = True
+                self._autosave_timers[doc.rel] = t
+                t.start()
+        ex = self.existing_executor(doc.rel)
+        if ex is not None:
+            ex.emit_states()
+
+    def _autosave(self, doc: NotebookDocument) -> None:
+        with self._lock:
+            self._autosave_timers.pop(doc.rel, None)
+        try:
+            self.save_document(doc)
+        except Exception:
+            log.exception("autosave failed for %s", doc.rel)
+
+    def save_document(self, doc: NotebookDocument, force: bool = False) -> bool:
+        if self.files is not None:
+            self.files.expect_own_write(doc.abs_path)
+        return doc.save(force=force)
+
+    def notebook_view(self, doc: NotebookDocument) -> dict[str, Any]:
+        ex = self.executor(doc.rel)
+        last = self.runs.last_by_cell(doc.rel)
+        with doc.lock:
+            cells = [cell_dict(c) for c in doc.cells]
+            revision = doc.revision
+        ids = {c["id"] for c in cells}
+        outputs = {cid: self.runs.outputs(m["run_id"]) for cid, m in last.items() if cid in ids}
+        return {
+            "path": doc.rel,
+            "revision": revision,
+            "cells": cells,
+            "states": ex.states(),
+            "outputs": outputs,
+            "last_runs": {cid: summary(m) for cid, m in last.items() if cid in ids},
+            "kernel": ex.status,
+        }
+
+    # ---- RPC: server and project -------------------------------------------------------
+
+    def rpc_server_hello(self) -> dict[str, Any]:
+        return {
+            "version": __version__,
+            "project": {"root": str(self.root), "name": self.root.name},
+            "notebooks": self.rpc_project_notebooks(),
+            "settings": self.settings.get(),
+        }
+
+    def rpc_project_notebooks(self) -> list[str]:
+        found: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = sorted(
+                d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
+            )
+            for name in sorted(filenames):
+                p = Path(dirpath) / name
+                if _is_notebook_file(p):
+                    found.append(p.relative_to(self.root).as_posix())
+            if len(found) > 2000:
+                break
+        return found
+
+    # ---- RPC: notebooks and cells --------------------------------------------------------
+
+    def rpc_notebook_create(self, path: str) -> dict[str, Any]:
+        rel, abs_path = self._rel(path)
+        if abs_path.suffix not in (".py", ".ipynb"):
+            raise InvalidParams("a notebook path must end in .py or .ipynb")
+        if abs_path.exists():
+            raise EkaraError("exists", f"file already exists: {rel}", path=rel)
+        nb = Notebook(cells=[Cell(id=new_cell_id(set()), kind="python", source="")])
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.files is not None:
+            self.files.expect_own_write(abs_path)
+        save_notebook(nb, abs_path)
+        if self.files is not None:
+            self.files.record_user_event("create", abs_path)
+        return self.notebook_view(self.document(rel))
+
+    def rpc_notebook_open(self, path: str) -> dict[str, Any]:
+        return self.notebook_view(self.document(path))
+
+    def rpc_notebook_save(self, path: str) -> dict[str, Any]:
+        doc = self.document(path)
+        self.save_document(doc)
+        return {"revision": doc.revision}
+
+    def rpc_cell_insert(
+        self,
+        path: str,
+        kind: str,
+        source: str = "",
+        after: str | None = None,
+    ) -> dict[str, Any]:
+        doc = self.document(path)
+        cell = doc.insert_cell(after, kind, source)
+        self._changed(doc)
+        return {"cell": cell_dict(cell), "revision": doc.revision}
+
+    def rpc_cell_update(
+        self, path: str, id: str, source: str | None = None, kind: str | None = None
+    ) -> dict[str, Any]:
+        doc = self.document(path)
+        rev = doc.update_cell(id, source=source, kind=kind)
+        self._changed(doc)
+        return {"revision": rev}
+
+    def rpc_cell_delete(self, path: str, id: str) -> dict[str, Any]:
+        doc = self.document(path)
+        rev = doc.delete_cell(id)
+        self._changed(doc)
+        return {"revision": rev}
+
+    def rpc_cell_move(self, path: str, id: str, index: int) -> dict[str, Any]:
+        doc = self.document(path)
+        rev = doc.move_cell(id, index)
+        self._changed(doc)
+        return {"revision": rev}
+
+    # ---- RPC: execution ------------------------------------------------------------------
+
+    def rpc_cell_run(self, path: str, ids: list[str]) -> dict[str, Any]:
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise InvalidParams("ids must be a list of cell ids")
+        job = self.executor(path).submit_cells(ids, actor=dict(USER))
+        return {"job_id": job.job_id}
+
+    def rpc_notebook_run_all(self, path: str) -> dict[str, Any]:
+        job = self.executor(path).submit_cells(None, actor=dict(USER))
+        return {"job_id": job.job_id}
+
+    def rpc_kernel_interrupt(self, path: str) -> dict[str, Any]:
+        self.executor(path).interrupt()
+        return {}
+
+    def rpc_kernel_restart(self, path: str) -> dict[str, Any]:
+        job = self.executor(path).restart(wait=90)
+        if job.error is not None:
+            raise EkaraError("kernel", f"restart failed: {job.error}")
+        return {}
+
+    def rpc_runs_list(
+        self, path: str | None = None, cell_id: str | None = None, limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        rel = self._rel(path)[0] if path else None
+        if limit is not None and (not isinstance(limit, int) or limit < 0):
+            raise InvalidParams("limit must be a non-negative integer")
+        return [summary(m) for m in self.runs.list(rel, cell_id, limit)]
+
+    def rpc_run_get(self, run_id: str) -> dict[str, Any]:
+        got = self.runs.get(run_id)
+        if got is None:
+            raise not_found("run", run_id)
+        meta, code, outputs = got
+        run = summary(meta)
+        run["notebook"] = meta.get("notebook", "")
+        return {"run": run, "code": code, "outputs": outputs, "source": meta.get("source", code)}
+
+    # ---- RPC: settings ---------------------------------------------------------------------
+
+    def rpc_settings_get(self) -> dict[str, Any]:
+        return self.settings.get()
+
+    def rpc_settings_update(self, **patch: Any) -> dict[str, Any]:
+        return self.settings.update(patch)
