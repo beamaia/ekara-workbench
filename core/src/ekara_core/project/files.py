@@ -98,7 +98,7 @@ class FileActivity:
         self._own: dict[str, float] = {}  # abs path -> expiry (monotonic)
         self._shadow: collections.OrderedDict[str, tuple[str, str]] = collections.OrderedDict()
         self._sha: dict[str, str] = {}  # rel -> last known sha (for move detection)
-        self._events: list[dict[str, Any]] = read_jsonl(self.log_path)
+        self._events: list[dict[str, Any]] = _dedupe(read_jsonl(self.log_path))
         self._stop = threading.Event()
         self.ready = threading.Event()
         self._thread: threading.Thread | None = None
@@ -131,17 +131,26 @@ class FileActivity:
                 del self._windows[rid]
 
     def _attribute(self, t: float) -> tuple[dict, str | None, str | None, list[str]]:
+        """Credit time `t` (a file's mtime) to the run that was executing then.
+
+        Runs are serialized per kernel, so normally one window contains `t`. Only when
+        none does is the grace period after a run's end used (writes flushed late),
+        and then the run that ended most recently before `t` wins (MLE-r1-02).
+        """
         with self._lock:
-            hits = [
-                w for w in self._windows.values()
-                if w["start"] - 0.05 <= t and (w["end"] is None or t <= w["end"] + WINDOW_GRACE_S)
-            ]
-        if not hits:
-            return dict(EXTERNAL), None, None, []
-        hits.sort(key=lambda w: w["start"])
-        w = hits[-1]
-        overlap = [h["run_id"] for h in hits] if len(hits) > 1 else []
-        return w["actor"], w["run_id"], w["turn_id"], overlap
+            windows = list(self._windows.values())
+        inside = [w for w in windows if w["start"] <= t and (w["end"] is None or t <= w["end"])]
+        if inside:
+            inside.sort(key=lambda w: w["start"])
+            w = inside[-1]
+            overlap = [h["run_id"] for h in inside] if len(inside) > 1 else []
+            return w["actor"], w["run_id"], w["turn_id"], overlap
+        grace = [w for w in windows
+                 if w["end"] is not None and w["end"] < t <= w["end"] + WINDOW_GRACE_S]
+        if grace:
+            w = max(grace, key=lambda w: w["end"])
+            return w["actor"], w["run_id"], w["turn_id"], []
+        return dict(EXTERNAL), None, None, []
 
     # ---- own writes ----------------------------------------------------------------------
 
@@ -162,7 +171,34 @@ class FileActivity:
 
     # ---- the event log ---------------------------------------------------------------------
 
+    def _merge_repeat(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        """A modification of a path the same run already created or modified becomes
+        that event again, with `count` + 1 (CV-r1-04). The updated event is appended
+        with the same id; readers keep the last line per id."""
+        run_id = event.get("run_id")
+        if event.get("op") != "modify" or not run_id:
+            return None
+        with self._lock:
+            for i in range(len(self._events) - 1, max(-1, len(self._events) - 500), -1):
+                prev = self._events[i]
+                if prev.get("run_id") != run_id:
+                    continue
+                if prev.get("path") == event["path"] and prev.get("op") in ("create", "modify"):
+                    merged = {**prev, **{k: v for k, v in event.items()
+                                         if k in ("size", "sha256", "diff", "abs_path")},
+                              "count": int(prev.get("count", 1)) + 1, "ts": _now_iso(),
+                              "first_ts": prev.get("first_ts", prev.get("ts"))}
+                    self._events[i] = merged
+                    append_jsonl(self.log_path, merged)
+                    return merged
+        return None
+
     def _record(self, event: dict[str, Any]) -> dict[str, Any]:
+        event = {k: v for k, v in event.items() if v is not None and v != []}
+        merged = self._merge_repeat(event)
+        if merged is not None:
+            self.service.bus.emit("file.changed", {"event": merged})
+            return merged
         event = {"v": 1, "file_event_id": ulid(), "ts": _now_iso(), **event}
         event = {k: v for k, v in event.items() if v is not None and v != []}
         with self._lock:
@@ -185,10 +221,24 @@ class FileActivity:
         return self._record({"op": op, **self._event_fields(abs_path), "size": size,
                              "actor": actor, "turn_id": turn_id, **extra})
 
-    def events(self, limit: int | None = None) -> list[dict[str, Any]]:
+    def events(self, limit: int | None = None, collapse: bool = False) -> list[dict[str, Any]]:
         with self._lock:
             evs = list(self._events)
+        evs.sort(key=lambda e: str(e.get("ts", "")))
         evs.reverse()
+        if collapse:
+            by_path: dict[str, dict[str, Any]] = {}
+            for e in evs:  # newest first
+                p = e.get("path", "")
+                n = int(e.get("count", 1))
+                first = e.get("first_ts", e.get("ts"))
+                if p not in by_path:
+                    by_path[p] = {**e, "count": n, "first_ts": first}
+                else:
+                    agg = by_path[p]
+                    agg["count"] += n
+                    agg["first_ts"] = min(str(agg["first_ts"]), str(first))
+            evs = list(by_path.values())
         return evs[:limit] if limit is not None else evs
 
     def event(self, file_event_id: str) -> dict[str, Any] | None:
@@ -209,7 +259,10 @@ class FileActivity:
         if not parts:
             return True
         if parts[0] == ".ekara":
-            return len(parts) < 3 or parts[1] != "scratch"
+            if len(parts) < 3 or parts[1] != "scratch":
+                return True
+            # ipykernel's own per-cell code files in TMPDIR are noise (UI ask 7).
+            return len(parts) > 3 and parts[3].startswith("ipykernel_")
         if any(p in _IGNORED_DIRS for p in parts):
             return True
         name = parts[-1]
@@ -480,6 +533,32 @@ class FileActivity:
         return out
 
 
+def _dedupe(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the last line per file_event_id, at the position of its first line."""
+    index: dict[str, int] = {}
+    out: list[dict[str, Any]] = []
+    for e in events:
+        fid = e.get("file_event_id")
+        if fid in index:
+            out[index[fid]] = e
+        else:
+            if fid:
+                index[fid] = len(out)
+            out.append(e)
+    return out
+
+
+def _count_rows(path: Path) -> int | None:
+    try:
+        import duckdb
+
+        lit = "'" + str(path).replace("'", "''") + "'"
+        fn = "read_parquet" if path.suffix.lower() == ".parquet" else "read_csv_auto"
+        return int(duckdb.sql(f"SELECT count(*) FROM {fn}({lit})").fetchall()[0][0])
+    except Exception:  # noqa: BLE001 - shape is a bonus
+        return None
+
+
 def _table_preview(path: Path, limit: int = 100) -> dict[str, Any] | None:
     try:
         import pandas as pd
@@ -493,10 +572,12 @@ def _table_preview(path: Path, limit: int = 100) -> dict[str, Any] | None:
         return None
     head = df.head(limit)
     rows = json.loads(head.to_json(orient="values", date_format="iso", default_handler=str))
+    total = len(df) if len(df) <= limit else _count_rows(path)
     return {
         "columns": [{"name": str(c), "dtype": str(t)} for c, t in head.dtypes.items()],
         "rows": rows,
         "truncated": len(df) > limit,
+        "shape": [total, int(df.shape[1])],
     }
 
 

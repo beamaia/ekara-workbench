@@ -119,6 +119,18 @@ class ProjectService:
 
     # ---- hooks used by the executor ----------------------------------------------------
 
+    def cleanup_scratch(self, scratch_session: str) -> None:
+        """Remove a finished kernel's scratch folder if it is empty (only empty
+        folders: files are never deleted silently, FS-06)."""
+        if not scratch_session:
+            return
+        root = self.state_dir / "scratch" / scratch_session
+        if not root.is_dir():
+            return
+        for dirpath, _dirs, _files in sorted(os.walk(root), key=lambda x: -len(x[0])):
+            with contextlib.suppress(OSError):
+                os.rmdir(dirpath)
+
     def kernel_env(self, scratch_session: str) -> dict[str, str]:
         scratch = self.state_dir / "scratch" / scratch_session
         scratch.mkdir(parents=True, exist_ok=True)
@@ -427,10 +439,12 @@ class ProjectService:
 
     # ---- RPC: files ----------------------------------------------------------------------
 
-    def rpc_files_list(self, limit: int | None = 500) -> list[dict[str, Any]]:
+    def rpc_files_list(self, limit: int | None = 500, collapse: bool = False) -> list[dict[str, Any]]:
         from ekara_core.project.files import check_limit
 
-        return self.files.events(check_limit(limit))
+        if not isinstance(collapse, bool):
+            raise InvalidParams("collapse must be a boolean")
+        return self.files.events(check_limit(limit), collapse=collapse)
 
     def rpc_files_preview(self, path: str) -> dict[str, Any]:
         return self.files.preview(path)
@@ -559,7 +573,10 @@ class ProjectService:
         return self.usage.summary(days)
 
     def rpc_usage_export_csv(self) -> dict[str, Any]:
-        return {"path": self.usage.export_csv()}
+        path = self.usage.export_csv()
+        if self.files is not None:  # DA-r1-12: every file Ekara writes is visible
+            self.files.record_user_event("create", self.root / path)
+        return {"path": path}
 
     def rpc_review_get(self, review_id: str) -> dict[str, Any]:
         review = self.reviewer.get(review_id)

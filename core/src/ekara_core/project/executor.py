@@ -315,11 +315,13 @@ class KernelExecutor:
     def _restart_kernel(self) -> None:
         self._set_status("starting")
         self.kernel.shutdown()
+        self.service.cleanup_scratch(self.scratch_session)
         self._start_kernel()
 
     def _shutdown_kernel(self) -> None:
         try:
             self.kernel.shutdown()
+            self.service.cleanup_scratch(self.scratch_session)
         finally:
             self._set_status("dead")
 
