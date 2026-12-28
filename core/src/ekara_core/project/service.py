@@ -410,3 +410,79 @@ class ProjectService:
 
     def rpc_files_scratch(self) -> list[dict[str, Any]]:
         return self.files.scratch()
+
+    # ---- RPC: data -------------------------------------------------------------------------
+
+    def profile_cell(
+        self, path: str, cell_id: str, column: str | None = None, actor: dict | None = None,
+        turn_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Profile the DataFrame a cell produced (DV-02), in the kernel when the variable
+        exists, otherwise from the stored output sample. Stored as a `profile` run, so
+        the agent can cite it."""
+        import json
+        import uuid
+        from datetime import UTC, datetime
+
+        from ekara_core.graph import defined_names
+        from ekara_core.kernel_ext import PROFILE_MIME, TABLE_MIME
+        from ekara_core.kernel_ext import ext as kext
+
+        if column is not None and not isinstance(column, str):
+            raise InvalidParams("column must be a string")
+        doc = self.document(path)
+        with doc.lock:
+            cell = doc.cell(cell_id)
+            names = sorted(defined_names(cell))
+        last = self.runs.last_by_cell(doc.rel).get(cell_id)
+        table = None
+        if last is not None:
+            for out in self.runs.outputs(last["run_id"]):
+                data = out.get("data", {})
+                if TABLE_MIME in data:
+                    table = data[TABLE_MIME]
+        candidates = ([table["name"]] if table and table.get("name") else []) + names
+        result: dict[str, Any] | None = None
+        code = f"__import__('ekara_kernel_ext').profile({candidates!r}, {column!r})"
+        started = datetime.now(UTC).isoformat(timespec="microseconds")
+        if candidates:
+            ex = self.executor(doc.rel)
+            r = ex.call(lambda k: k.execute(code, timeout=120, store_history=False))
+            for out in r.outputs:
+                payload = out.get("data", {}).get(PROFILE_MIME)
+                if isinstance(payload, dict) and "columns" in payload:
+                    result = {**payload, "source": "kernel"}
+                elif out.get("output_type") == "error" and out.get("ename") == "KeyError":
+                    raise EkaraError("not_found", f"column not found: {column}")
+        if result is None and table is not None:
+            import pandas as pd
+
+            cols = [c["name"] for c in table["columns"] if not c.get("index")]
+            n_index = sum(1 for c in table["columns"] if c.get("index"))
+            frame = pd.DataFrame([row[n_index:] for row in table["rows"]], columns=cols)
+            try:
+                result = kext.profile_frame(frame, column)
+            except KeyError as e:
+                raise EkaraError("not_found", f"column not found: {column}") from e
+            result.update(source="output_sample", sample_rows=len(frame),
+                          total_rows=table["shape"][0])
+            if table.get("name"):
+                result["name"] = table["name"]
+            code = f"# profile of the stored output sample of cell {cell_id}"
+        if result is None:
+            raise EkaraError("no_dataframe", f"cell {cell_id} has no DataFrame to profile; run it first")
+        run_id = uuid.uuid4().hex
+        output = {"output_type": "display_data", "metadata": {},
+                  "data": {PROFILE_MIME: result, "text/plain": json.dumps(result)[:2000]}}
+        meta = {"run_id": run_id, "cell_id": cell_id, "notebook": doc.rel, "kind": "profile",
+                "status": "ok", "started_at": started, "duration_s": 0.0,
+                "actor": actor or {"kind": "user"}}
+        if turn_id:
+            meta["turn_id"] = turn_id
+        self.runs.record(meta, code, [output])
+        return {**result, "run_id": run_id}
+
+    def rpc_data_profile(
+        self, path: str, cell_id: str, column: str | None = None
+    ) -> dict[str, Any]:
+        return self.profile_cell(path, cell_id, column)
