@@ -115,3 +115,20 @@ def test_prices_and_user_override(tmp_path, monkeypatch):
     monkeypatch.setenv("EKARA_CONFIG_DIR", str(cfg))
     rows, date = load_prices()
     assert rows["openai/gpt-x"]["output"] == 2.0 and date.endswith("+user")
+
+
+def test_review_families_and_parsing():
+    from ekara_core.agent.review import family, mock_review, parse_review
+
+    assert family("anthropic/claude-opus-5-5") == "anthropic"
+    assert family("openrouter/google/gemini-4-neon") == "google"
+    assert family("ollama/qwen3-coder:14b") == "qwen"
+    assert family("openai/gpt-6") == "openai"
+    assert family("lab/custom") == "lab"
+    r = parse_review('Sure: {"verdict": "concerns", "findings": [{"severity": "high", '
+                     '"line": 3, "kind": "leakage", "text": "fits on test"}]}')
+    assert r["verdict"] == "concerns" and r["findings"][0]["severity"] == "high"
+    with pytest.raises(ValueError):
+        parse_review('{"verdict": "maybe"}')
+    m = mock_review([{"kind": "python", "source": "df = df.dropna()\ns = df.sample(5)"}])
+    assert m["verdict"] == "concerns" and {f["kind"] for f in m["findings"]} == {"silent_change", "seed"}

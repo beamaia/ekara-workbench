@@ -76,7 +76,7 @@ def test_interrupt_and_restart(project):
         t0 = time.monotonic()
         rpc.call("kernel.interrupt", {"path": "nb.py"})
         fin = rpc.wait_for("cell.finished", lambda p: p["id"] == ins["id"])
-        assert fin["run"]["status"] == "interrupted"
+        assert fin["run"]["status"] == "interrupted", fin
         assert time.monotonic() - t0 < 10
         # the queued job was dropped, not run
         time.sleep(0.3)

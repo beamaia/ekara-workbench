@@ -59,6 +59,7 @@ Extra output MIME types, produced by the kernel extension:
 | `files.delete` | `{path}` | `{event: FileEvent}` (to `.ekara/trash`) |
 | `files.restore` | `{file_event_id}` | `{event: FileEvent}` |
 | `files.scratch` | – | `[{session, path, abs_path, size, mtime}]` (FS-06: files in `.ekara/scratch/`) |
+| `review.get` | `{review_id}` | `Review` (full record, incl. `request_payload` and `usage`) |
 | `usage.summary` | `{days?: number}` | `{total_usd, by_day: [...], by_model: [...], by_feature: [...], records: UsageRecord[]}` |
 | `usage.export_csv` | – | `{path}` (written to `.ekara/exports/`) |
 
@@ -94,6 +95,7 @@ interface UsageRecord { ts; feature; turn_id?; provider; model;
 | `agent.proposal` | `{turn_id, proposal_id, path, cells: [{kind, source, after?}], rationale}` |
 | `proposal.updated` | `{proposal_id, status: "accepted"\|"rejected", cell_ids?}` |
 | `agent.turn_finished` | `{turn_id, thread_id, answer, citations: [{marker, run_id, figure, valid, reason?}], uncited: string[], usage: UsageRecord[], status: "ok"\|"error"\|"interrupted"\|"refused", error?}` |
+| `review.finished` | `{proposal_id, review: ReviewSummary}` |
 | `file.changed` | `{event: FileEvent}` |
 | `usage.recorded` | `{record: UsageRecord}` |
 
@@ -106,12 +108,24 @@ The mock provider is `model = "mock/ekara-mock"`. It follows the agent loop's to
 
 It never makes network calls.
 
+## Cross-model review (stretch, TR-10–12)
+
+Every proposal gets a review. With `review_model` set, that model reviews the proposed cells in the background; otherwise the review is `unavailable` ("no reviewer available"). The proposal objects in `agent.threads` carry the latest `review` summary.
+
+```ts
+interface ReviewSummary { review_id: string; status: "pending"|"done"|"error"|"unavailable"; reason?: string;
+  verdict?: "ok"|"concerns"|"reject"; findings?: [{severity: "high"|"medium"|"low", line?: number, kind: string, text: string}];
+  reviewer_model?: string; reviewer_family?: string; author_family: string; independent: boolean }
+```
+
+`independent` is true only when the reviewer's model family differs from the author's (TR-12): show "independent review · <model>" or "same-family review · not independent". Review calls are usage records with `feature: "review"`. The mock reviewer (`review_model = "mock/ekara-mock"`) flags drops, unseeded samples and filters deterministically.
+
 ## Changes in v0.1 (backend round 1)
 
 All changes are additive; nothing in v0 was removed or renamed.
 
-- **New method** `files.scratch` (above).
-- **New events** `agent.turn_started` (a continuation turn starts on its own after accepted cells run, so the client needs to learn its id) and `proposal.updated`.
+- **New methods** `files.scratch` and `review.get` (above).
+- **New events** `review.finished`, `agent.turn_started` (a continuation turn starts on its own after accepted cells run, so the client needs to learn its id) and `proposal.updated`.
 - `notebook.changed` carries `conflicts`: ids of cells changed both locally (unsaved) and in the file; the file's version wins for those.
 - `NotebookView` has `kernel: "starting"|"idle"|"busy"|"dead"`.
 - `RunSummary` may carry `kind: "profile"` (a `data.profile` run, citable like a cell run) and `notebook`.

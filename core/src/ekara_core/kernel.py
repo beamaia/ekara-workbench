@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import signal
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -145,6 +146,9 @@ class KernelSession:
         self.env = env
         # Called with each output as it arrives, from the thread running `execute`.
         self.on_output: Callable[[dict], None] | None = None
+        self._int_lock = threading.Lock()
+        self._interrupt_requested = False
+        self._exec_state: str | None = None  # None | "sent" | "busy"
         self.session_id = ""
         self._km: KernelManager | None = None
         self._kc: Any = None
@@ -181,10 +185,25 @@ class KernelSession:
     def interrupt(self) -> None:
         """Interrupt the running cell. Safe to call from any thread.
 
-        On POSIX this signals the kernel process directly: KernelManager's own
-        helpers run through jupyter_core's run_sync, which leaks an event loop
-        each time it is called from a foreign thread.
+        An idle kernel ignores SIGINT, so a request that arrives before the kernel
+        reports busy is remembered: the signal goes out once it does, and an
+        `execute` that has not been sent yet returns "interrupted" without running.
+        The request is consumed by the next non-silent execution.
         """
+        with self._int_lock:
+            self._interrupt_requested = True
+            busy = self._exec_state == "busy"
+        if busy:
+            self._signal()
+
+    def clear_interrupt(self) -> None:
+        with self._int_lock:
+            self._interrupt_requested = False
+
+    def _signal(self) -> None:
+        """Send the interrupt now. On POSIX this signals the kernel process directly:
+        KernelManager's own helpers run through jupyter_core's run_sync, which leaks an
+        event loop each time it is called from a foreign thread."""
         km = self._km
         if km is None:
             return
@@ -222,6 +241,24 @@ class KernelSession:
         km, kc = self._km, self._kc
         if km is None or not km.is_alive():
             return ExecResult("died", [], 0.0)
+        if not silent:
+            with self._int_lock:
+                if self._interrupt_requested:
+                    self._interrupt_requested = False
+                    return ExecResult("interrupted", [], 0.0)
+                self._exec_state = "sent"
+        try:
+            return self._execute(kc, km, code, timeout, started, silent, store_history)
+        finally:
+            if not silent:
+                with self._int_lock:
+                    self._exec_state = None
+                    self._interrupt_requested = False
+
+    def _execute(
+        self, kc: Any, km: Any, code: str, timeout: float | None, started: float,
+        silent: bool, store_history: bool,
+    ) -> ExecResult:
         collector = _Collector(self.max_output_bytes)
         msg_id = kc.execute(code, silent=silent, store_history=store_history and not silent)
         deadline = None if timeout is None else started + timeout
@@ -237,8 +274,16 @@ class KernelSession:
                 msg = None
             if msg is not None and msg["parent_header"].get("msg_id") == msg_id:
                 if msg["header"]["msg_type"] == "status":
-                    if msg["content"]["execution_state"] == "idle":
+                    state = msg["content"]["execution_state"]
+                    if state == "idle":
                         break
+                    if state == "busy" and not silent:
+                        with self._int_lock:
+                            self._exec_state = "busy"
+                            pending = self._interrupt_requested
+                        if pending:
+                            time.sleep(0.05)  # let ipykernel install its SIGINT handler
+                            self._signal()
                 else:
                     collector.add(msg)
                     self._notify_output(msg)
@@ -249,7 +294,7 @@ class KernelSession:
             if deadline is not None and not interrupted and now >= deadline:
                 interrupted = True
                 grace_end = now + _INTERRUPT_GRACE_S
-                self.interrupt()
+                self._signal()
             if now - last_check >= _POLL_S:
                 last_check = now
                 if not km.is_alive():

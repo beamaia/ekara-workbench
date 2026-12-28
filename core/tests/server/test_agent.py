@@ -163,3 +163,33 @@ def test_daily_budget_blocks(project):
     with Connected(project) as rpc, pytest.raises(RpcError) as e:
         rpc.call("agent.send", {"path": "nb.py", "message": "x"})
     assert e.value.kind == "budget"
+
+
+def test_cross_model_review(project):
+    with Connected(project) as rpc:
+        rpc.call("notebook.open", {"path": "empty.py"})
+        sent = rpc.call("agent.send", {"path": "empty.py", "message": "hi"})
+        prop = rpc.wait_for("agent.proposal", lambda p: p["turn_id"] == sent["turn_id"])
+        rev = rpc.wait_for("review.finished", lambda p: p["proposal_id"] == prop["proposal_id"])
+        assert rev["review"]["status"] == "unavailable"
+        assert rev["review"]["reason"].startswith("no reviewer available")
+        assert rev["review"]["independent"] is False
+
+        rpc.call("settings.update", {"review_model": "mock/ekara-mock"})
+        sent = rpc.call("agent.send", {"path": "empty.py", "message": "again",
+                                       "thread_id": sent["thread_id"]})
+        prop = rpc.wait_for("agent.proposal", lambda p: p["turn_id"] == sent["turn_id"])
+        rev = rpc.wait_for("review.finished", lambda p: p["proposal_id"] == prop["proposal_id"])
+        r = rev["review"]
+        assert r["status"] == "done" and r["verdict"] == "ok"
+        assert r["reviewer_family"] == "mock" and r["author_family"] == "mock"
+        assert r["independent"] is False  # same family: labelled, not hidden
+        full = rpc.call("review.get", {"review_id": r["review_id"]})
+        assert full["usage"]["feature"] == "review"
+        _finished(rpc, sent["turn_id"])
+        threads = rpc.call("agent.threads", {"path": "empty.py"})
+        props = threads[0]["turns"][-1]["proposals"]
+        assert props[0]["review"]["review_id"] == r["review_id"]
+        with pytest.raises(RpcError) as e:
+            rpc.call("review.get", {"review_id": "r-nope"})
+        assert e.value.kind == "not_found"

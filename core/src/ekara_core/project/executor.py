@@ -223,6 +223,7 @@ class KernelExecutor:
                 job = self._jobs.popleft()
                 self._current = job
                 self._stop_current = False
+            self.kernel.clear_interrupt()
             if job.kind == "stop":
                 self._shutdown_kernel()
                 with self._cond:
@@ -324,6 +325,10 @@ class KernelExecutor:
                     timeout=10,
                     silent=True,
                 )
+            # An interrupt from here on stops this cell, even before the kernel starts it.
+            self.kernel.clear_interrupt()
+            if self._stop_current:
+                self.kernel.interrupt()
             with self._cond:
                 self.transient[cell_id] = "running"
             self.service.run_started(run_id, job.actor, job.turn_id, self.rel, cell_id)

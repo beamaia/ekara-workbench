@@ -88,6 +88,9 @@ class ProjectService:
         self.files = FileActivity(self, start=start_watcher)
         self.usage = UsageLedger(self)
         self.agent = AgentManager(self)
+        from ekara_core.agent.review import Reviewer
+
+        self.reviewer = Reviewer(self)
 
     # ---- lifecycle -------------------------------------------------------------------
 
@@ -108,6 +111,7 @@ class ProjectService:
                 log.exception("final save failed for %s", doc.rel)
         if self.agent is not None:
             self.agent.close()
+            self.reviewer.join(10)
         if self.files is not None:
             self.files.close()
         for ex in executors:
@@ -174,7 +178,8 @@ class ProjectService:
         self._changed(doc)
 
     def on_proposal(self, proposal: dict[str, Any]) -> None:
-        """Hook: a proposal was created (cross-model review attaches here)."""
+        """A proposal was created: start its cross-model review (TR-10)."""
+        self.reviewer.start(proposal)
 
     def forget_document(self, rel: str) -> None:
         """The notebook file is being moved or deleted: stop its kernel, drop it."""
@@ -542,3 +547,9 @@ class ProjectService:
 
     def rpc_usage_export_csv(self) -> dict[str, Any]:
         return {"path": self.usage.export_csv()}
+
+    def rpc_review_get(self, review_id: str) -> dict[str, Any]:
+        review = self.reviewer.get(review_id)
+        if review is None:
+            raise not_found("review", review_id)
+        return review

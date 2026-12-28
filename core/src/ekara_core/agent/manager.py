@@ -724,6 +724,14 @@ class AgentManager:
             raise not_found("proposal", proposal_id)
         return p
 
+    def attach_review(self, proposal_id: str, review: dict[str, Any]) -> None:
+        with self._lock:
+            p = self._proposals.get(proposal_id)
+            if p is None:
+                return
+            p["review"] = review
+            self._save_proposal(p)
+
     def accept(self, proposal_id: str, run: bool | None = None) -> dict[str, Any]:
         if run is not None and not isinstance(run, bool):
             raise InvalidParams("run must be a boolean")
@@ -768,7 +776,7 @@ class AgentManager:
         if run and code_ids:
             ex = self.service.executor(doc.rel)
             job = ex.submit_cells(code_ids, actor=actor, turn_id=p["turn_id"],
-                                  on_done=lambda j: self._continue_after(p, j))
+                                  on_done=lambda j: self._continue_soon(p, j))
             out["job_id"] = job.job_id
         return out
 
@@ -781,6 +789,11 @@ class AgentManager:
             self._save_proposal(p)
         self._emit("proposal.updated", {"proposal_id": proposal_id, "status": "rejected"})
         return {}
+
+    def _continue_soon(self, p: dict[str, Any], job: Any) -> None:
+        # Called on the kernel's executor thread: never block it.
+        threading.Thread(target=self._continue_after, args=(p, job),
+                         name="ekara-continue", daemon=True).start()
 
     def _continue_after(self, p: dict[str, Any], job: Any) -> None:
         """After accepted cells ran: continue the agent's turn in the same thread."""
