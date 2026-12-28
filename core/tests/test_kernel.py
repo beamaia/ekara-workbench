@@ -51,8 +51,9 @@ def test_output_is_capped():
     with KernelSession(max_output_bytes=1000) as s:
         r = s.execute("for _ in range(100): print('x' * 100)")
     text = "".join(o["text"] for o in r.outputs if o["output_type"] == "stream")
-    assert len(text.encode()) <= 1000 + 60
-    assert r.outputs[-1]["text"] == "[ekara] output truncated after 1000 bytes\n"
+    assert len(text.encode()) <= 1000 + 120
+    assert r.outputs[-1]["text"].startswith("[ekara] output truncated after 1000 bytes:")
+    assert "were not kept" in r.outputs[-1]["text"] and r.truncated
 
 
 def test_cwd_sets_kernel_working_directory(tmp_path):
@@ -78,10 +79,9 @@ def test_rich_outputs_are_capped():
             "from IPython.display import HTML, display\n"
             "for i in range(500): display(HTML('<b>x</b>'))"
         )
-    marker = {"output_type": "stream", "name": "stdout",
-              "text": "[ekara] output truncated after 2000 bytes\n"}
-    assert r.outputs[-1] == marker
-    assert sum(o == marker for o in r.outputs) == 1
+    marker = r.outputs[-1]
+    assert marker["text"].startswith("[ekara] output truncated after 2000 bytes")
+    assert sum(o.get("text", "").startswith("[ekara] output truncated") for o in r.outputs) == 1
     total = sum(len(json.dumps(o).encode()) for o in r.outputs)
     assert total <= 2000 + len(json.dumps(marker).encode())
 

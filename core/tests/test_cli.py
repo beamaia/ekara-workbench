@@ -137,7 +137,7 @@ def test_dead_kernel_is_reported(tmp_path, capsys):
     assert main(["run", str(nb), "--timeout", "20"]) == 1
     out, err = capsys.readouterr()
     assert out.split()[:2] == ["died", "a"]
-    assert "  kernel died" in err
+    assert "  KernelDied: The kernel stopped" in err
 
 
 def test_markdown_only_notebook_is_an_error(tmp_path, capsys):

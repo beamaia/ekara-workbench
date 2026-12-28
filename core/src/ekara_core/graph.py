@@ -148,3 +148,60 @@ def input_hashes(nb: Notebook, graph: CellGraph) -> dict[str, str]:
         ups = "".join(h[u] for u in sorted(graph.upstream_direct[cell.id]))
         h[cell.id] = hashlib.sha256((code_hash(cell) + ups).encode()).hexdigest()
     return h
+
+
+def _stmt_loads(node: ast.AST) -> set[str]:
+    loads = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Load, ast.Del))}
+    loads |= {
+        n.target.id for n in ast.walk(node) if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)
+    }
+    return loads
+
+
+def reads_before_writes(cell: Cell, known: set[str]) -> set[str]:
+    """Names in `known` that the cell reads before (or without) assigning them itself:
+    its real inputs. `df = df.dropna()` reads `df`; `x = load(); show(x)` does not read
+    `x`. Statement-level order; a SQL cell reads the frames its query names."""
+    if cell.kind == "sql":
+        try:
+            own = {sql_result_name(cell)}
+        except FormatError:
+            own = set()
+        return used_names(cell, known) - own
+    if cell.kind != "python":
+        return set()
+    tree = _parse(cell)
+    if tree is None:
+        return set()
+    assigned: set[str] = set()
+    reads: set[str] = set()
+    for stmt in tree.body:
+        reads |= (_stmt_loads(stmt) & known) - assigned
+        assigned |= defined_names(Cell(id="_", kind="python", source=ast.unparse(stmt)))
+    return reads
+
+
+def forward_uses(nb: Notebook) -> dict[str, list[tuple[str, str, int]]]:
+    """Cells that read a name no earlier cell defines but a later one does:
+    `{cell_id: [(name, defining_cell_id, defining_index)]}` (DA-r1-03)."""
+    defs = [defined_names(c) for c in nb.cells]
+    known = set().union(*defs) if defs else set()
+    out: dict[str, list[tuple[str, str, int]]] = {}
+    for i, cell in enumerate(nb.cells):
+        if cell.kind == "markdown":
+            continue
+        earlier = set().union(*defs[:i]) if i else set()
+        for name in sorted(reads_before_writes(cell, known) - earlier):
+            for j in range(i + 1, len(nb.cells)):
+                if name in defs[j]:
+                    out.setdefault(cell.id, []).append((name, nb.cells[j].id, j))
+                    break
+    return out
+
+
+def cell_warnings(nb: Notebook) -> dict[str, list[str]]:
+    return {
+        cid: [f"uses '{name}', which is defined below in cell {dcid} (cell {j + 1})"
+              for name, dcid, j in uses]
+        for cid, uses in forward_uses(nb).items()
+    }

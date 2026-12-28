@@ -23,6 +23,7 @@ dependencies = [
     "anthropic>=2.25.0",
     "openai>=3.76.1",
     "keyring>=25.7.0",
+    "pillow>=10",
 ]
 
 [project.scripts]

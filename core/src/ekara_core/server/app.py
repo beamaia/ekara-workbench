@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import secrets
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,13 @@ from urllib.parse import urlparse
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+)
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -23,6 +30,8 @@ from ekara_core.server.rpc import Dispatcher
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+_RUN_ID = re.compile(r"[0-9a-f]{8,64}")
+_MEDIA_NAME = re.compile(r"[0-9]{1,6}\.(png|jpg|gif|webp|svg)")
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 PLACEHOLDER = """<!doctype html>
@@ -94,6 +103,24 @@ def create_app(service: Any, token: str, web_dir: Path | None = None) -> Starlet
             with contextlib.suppress(BaseException):
                 await send_task
 
+    async def media(request: Request) -> Response:
+        given = request.query_params.get("token", "")
+        if not secrets.compare_digest(given.encode(), token.encode()):
+            return PlainTextResponse("forbidden", status_code=403)
+        run_id = request.path_params["run_id"]
+        name = request.path_params["name"]
+        if not _RUN_ID.fullmatch(run_id) or not _MEDIA_NAME.fullmatch(name):
+            return PlainTextResponse("not found", status_code=404)
+        path = service.runs.dir / run_id / "media" / name
+        if not path.is_file():
+            return PlainTextResponse("not found", status_code=404)
+        # Images (an SVG can carry script) never run code in the app's origin.
+        return FileResponse(path, headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        })
+
     async def placeholder(request: Request) -> HTMLResponse:
         return HTMLResponse(PLACEHOLDER % {"project": service.root})
 
@@ -103,6 +130,7 @@ def create_app(service: Any, token: str, web_dir: Path | None = None) -> Starlet
     routes: list = [
         WebSocketRoute("/rpc", rpc_ws),
         Route("/healthz", health),
+        Route("/media/{run_id}/{name}", media),
     ]
     if (web / "index.html").is_file():
         routes.append(Mount("/", StaticFiles(directory=web, html=True), name="web"))

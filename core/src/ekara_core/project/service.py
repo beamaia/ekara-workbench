@@ -291,6 +291,7 @@ class ProjectService:
             "revision": revision,
             "cells": cells,
             "states": ex.states(),
+            "warnings": ex.warnings(),
             "outputs": outputs,
             "last_runs": {cid: summary(m) for cid, m in last.items() if cid in ids},
             "kernel": ex.status,

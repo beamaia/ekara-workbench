@@ -24,6 +24,8 @@ def summary(meta: dict[str, Any]) -> dict[str, Any]:
     out = {k: meta.get(k) for k in SUMMARY_KEYS}
     if out.get("error_name") is None:
         out.pop("error_name")
+    if meta.get("truncated"):
+        out["truncated"] = True
     if meta.get("kind", "cell") != "cell":
         out["kind"] = meta["kind"]
     if meta.get("notebook"):

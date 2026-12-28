@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -24,6 +25,12 @@ _START_TIMEOUT_S = 60.0
 
 Status = Literal["ok", "error", "interrupted", "died"]
 
+KERNEL_DIED_MESSAGE = (
+    "The kernel stopped (exit or crash). All variables are lost; "
+    "the next run starts a fresh kernel."
+)
+INTERRUPTED_MESSAGE = "Interrupted by the user. Variables keep the values they had when it stopped."
+
 
 @dataclass
 class ErrorInfo:
@@ -38,6 +45,15 @@ class ExecResult:
     outputs: list[dict]
     duration_s: float
     error: ErrorInfo | None = None
+    truncated: bool = False  # the output budget dropped something (see the marker)
+
+
+IMAGE_REF_MIME = "application/vnd.ekara.image-ref+json"
+MEDIA_THRESHOLD = 1_000_000  # bytes of image data kept inline at most
+_IMAGE_MIMES = ("image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml")
+
+# media_sink(mime, data, metadata) -> image-ref payload (url, mime, width, height, bytes)
+MediaSink = Callable[[str, bytes, dict], dict]
 
 
 class _Collector:
@@ -45,30 +61,45 @@ class _Collector:
 
     Every output counts against `max_bytes`: stream text by its UTF-8 size, any other
     output by the size of its JSON. Once the budget is exhausted a single marker is
-    appended and every later output is dropped. `clear_output` empties the collected
-    outputs and resets the budget, right away or, with `wait=True`, just before the
-    next output arrives.
+    appended and every later output is dropped, but counted: `finish()` rewrites the
+    marker to say how much was dropped, so nothing disappears silently. Error outputs
+    are always kept (after the marker). `clear_output` empties the collected outputs
+    and resets the budget, right away or, with `wait=True`, just before the next
+    output arrives.
+
+    With a `media_sink`, an image larger than MEDIA_THRESHOLD is handed to the sink
+    and replaced by an `application/vnd.ekara.image-ref+json` reference, so the
+    budget counts the reference, not the image.
     """
 
-    def __init__(self, max_bytes: int) -> None:
+    def __init__(self, max_bytes: int, media_sink: MediaSink | None = None) -> None:
         self.max_bytes = max_bytes
+        self.media_sink = media_sink
         self.outputs: list[dict] = []
         self.error: ErrorInfo | None = None
+        self.dropped_outputs = 0
+        self.dropped_bytes = 0
         self._used = 0
         self._truncated = False
         self._clear_pending = False
+        self._marker: dict | None = None
 
-    def add(self, msg: dict[str, Any]) -> None:
+    @property
+    def truncated(self) -> bool:
+        return self._truncated
+
+    def add(self, msg: dict[str, Any]) -> list[dict]:
+        """Collect one iopub message; return the outputs to stream to listeners."""
         msg_type = msg["header"]["msg_type"]
         if msg_type == "clear_output":
             if msg["content"].get("wait"):
                 self._clear_pending = True
             else:
                 self._clear()
-            return
+            return []
         # update_display_data is ignored: outputs are not tracked by display id here.
         if msg_type not in ("stream", "display_data", "execute_result", "error"):
-            return
+            return []
         try:
             output = output_from_msg(msg)
         except Exception:  # noqa: BLE001 - invalid display data from user code
@@ -78,46 +109,101 @@ class _Collector:
                 "text": f"[ekara] dropped an invalid {msg_type} output\n",
             }
             msg_type = "stream"
+        if self._clear_pending:
+            self._clear()
         if msg_type == "error":
             self.error = ErrorInfo(
                 output["ename"], output["evalue"], list(output["traceback"])
             )
-        if self._clear_pending:
-            self._clear()
+            self.outputs.append(output)
+            return [output]
         if msg_type == "stream":
-            self._add_stream(output["name"], output["text"])
-        else:
-            self._add_rich(output)
+            return self._add_stream(output["name"], output["text"])
+        return self._add_rich(self._externalize(output))
+
+    def finish(self) -> None:
+        if self._marker is not None and (self.dropped_outputs or self.dropped_bytes):
+            more = f" in {self.dropped_outputs} more output(s)" if self.dropped_outputs else ""
+            self._marker["text"] = (
+                f"[ekara] output truncated after {self.max_bytes} bytes: "
+                f"{self.dropped_bytes:,} more bytes{more} were not kept\n"
+            )
+
+    def _externalize(self, output: dict) -> dict:
+        data = output.get("data") or {}
+        if self.media_sink is None:
+            return output
+        big = []
+        for mime in _IMAGE_MIMES:
+            value = data.get(mime)
+            if isinstance(value, str) and len(value) > MEDIA_THRESHOLD:
+                big.append(mime)
+        if not big:
+            return output
+        mime = big[0]
+        value = data[mime]
+        try:
+            raw = value.encode() if mime == "image/svg+xml" else base64.b64decode(value)
+            meta = output.get("metadata", {}).get(mime, {})
+            ref = self.media_sink(mime, raw, meta if isinstance(meta, dict) else {})
+        except Exception:  # noqa: BLE001 - keep the output inline if storing fails
+            return output
+        kept = {IMAGE_REF_MIME: ref}
+        size_mb = ref.get("bytes", len(raw)) / 1e6
+        kept["text/plain"] = (
+            f"<image {ref.get('width')}x{ref.get('height')}, {size_mb:.1f} MB, "
+            f"stored at {ref.get('url')}>"
+        )
+        out = {k: v for k, v in output.items() if k not in ("data", "metadata")}
+        out["data"] = kept
+        out["metadata"] = {}
+        return out
 
     def _clear(self) -> None:
         self.outputs = []
         self._used = 0
         self._truncated = False
         self._clear_pending = False
+        self._marker = None
+        self.dropped_outputs = 0
+        self.dropped_bytes = 0
 
-    def _truncate(self) -> None:
+    def _truncate(self) -> dict:
         self._truncated = True
         marker = f"[ekara] output truncated after {self.max_bytes} bytes\n"
-        self.outputs.append({"output_type": "stream", "name": "stdout", "text": marker})
+        self._marker = {"output_type": "stream", "name": "stdout", "text": marker}
+        self.outputs.append(self._marker)
+        return self._marker
 
-    def _add_rich(self, output: dict) -> None:
-        if self._truncated:
-            return
+    def _drop(self, size: int) -> None:
+        self.dropped_outputs += 1
+        self.dropped_bytes += size
+
+    def _add_rich(self, output: dict) -> list[dict]:
         size = len(json.dumps(output, default=str).encode())
+        if self._truncated:
+            self._drop(size)
+            return []
         if size > self.max_bytes - self._used:
-            self._truncate()
-            return
+            marker = self._truncate()
+            self._drop(size)
+            return [marker]
         self._used += size
         self.outputs.append(output)
+        return [output]
 
-    def _add_stream(self, name: str, text: str) -> None:
-        if self._truncated:
-            return
+    def _add_stream(self, name: str, text: str) -> list[dict]:
         data = text.encode()
+        if self._truncated:
+            self._drop(len(data))
+            return []
         room = self.max_bytes - self._used
         truncate = len(data) > room
+        streamed: list[dict] = []
         if truncate:
-            text = data[: max(room, 0)].decode(errors="ignore")
+            kept = data[: max(room, 0)].decode(errors="ignore")
+            self.dropped_bytes += len(data) - len(kept.encode())
+            text = kept
         self._used += len(text.encode())
         if text:
             last = self.outputs[-1] if self.outputs else None
@@ -127,8 +213,10 @@ class _Collector:
                 self.outputs.append(
                     {"output_type": "stream", "name": name, "text": text}
                 )
+            streamed.append({"output_type": "stream", "name": name, "text": text})
         if truncate:
-            self._truncate()
+            streamed.append(self._truncate())
+        return streamed
 
 
 class KernelSession:
@@ -146,6 +234,8 @@ class KernelSession:
         self.env = env
         # Called with each output as it arrives, from the thread running `execute`.
         self.on_output: Callable[[dict], None] | None = None
+        # Stores large images and returns their reference (see _Collector).
+        self.media_sink: MediaSink | None = None
         self._int_lock = threading.Lock()
         self._interrupt_requested = False
         self._exec_state: str | None = None  # None | "sent" | "busy"
@@ -259,7 +349,7 @@ class KernelSession:
         self, kc: Any, km: Any, code: str, timeout: float | None, started: float,
         silent: bool, store_history: bool,
     ) -> ExecResult:
-        collector = _Collector(self.max_output_bytes)
+        collector = _Collector(self.max_output_bytes, None if silent else self.media_sink)
         msg_id = kc.execute(code, silent=silent, store_history=store_history and not silent)
         deadline = None if timeout is None else started + timeout
         interrupted = False
@@ -285,8 +375,7 @@ class KernelSession:
                             time.sleep(0.05)  # let ipykernel install its SIGINT handler
                             self._signal()
                 else:
-                    collector.add(msg)
-                    self._notify_output(msg)
+                    self._notify(collector.add(msg))
             # Checked after every message, so continuous output cannot starve them.
             now = time.monotonic()
             if grace_end is not None and now >= grace_end:
@@ -299,6 +388,8 @@ class KernelSession:
                 last_check = now
                 if not km.is_alive():
                     status = "died"
+                    # Keep what the kernel printed before it died.
+                    self._drain_iopub(kc, msg_id, collector)
                     break
 
         self._drain_shell(kc, msg_id, status)
@@ -308,17 +399,51 @@ class KernelSession:
                 status = "interrupted"
             elif error:
                 status = "error"
-        return ExecResult(status, collector.outputs, time.monotonic() - started, error)
+        if not silent and status in ("died", "interrupted"):
+            error = self._final_error(collector, status, timed_out=interrupted)
+        collector.finish()
+        return ExecResult(status, collector.outputs, time.monotonic() - started, error,
+                          truncated=collector.truncated)
 
-    def _notify_output(self, msg: dict[str, Any]) -> None:
+    def _final_error(self, collector: _Collector, status: str, timed_out: bool) -> ErrorInfo:
+        """A died or interrupted run always ends with a legible error output."""
+        if status == "died":
+            ename, evalue = "KernelDied", KERNEL_DIED_MESSAGE
+        elif timed_out:
+            ename, evalue = "Interrupted", "Stopped after the time limit."
+        else:
+            ename, evalue = "Interrupted", INTERRUPTED_MESSAGE
+        traceback: list[str] = []
+        for out in reversed(collector.outputs):
+            if out.get("output_type") == "error" and out.get("ename") == "KeyboardInterrupt":
+                traceback = list(out.get("traceback", []))
+                collector.outputs.remove(out)
+                break
+        final = {"output_type": "error", "ename": ename, "evalue": evalue, "traceback": traceback}
+        collector.outputs.append(final)
+        self._notify([final])
+        info = ErrorInfo(ename, evalue, traceback)
+        collector.error = info
+        return info
+
+    def _drain_iopub(self, kc: Any, msg_id: str, collector: _Collector) -> None:
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            try:
+                msg = kc.get_iopub_msg(timeout=0.1)
+            except (queue.Empty, Exception):  # noqa: BLE001 - channels may be closing
+                return
+            if msg["parent_header"].get("msg_id") == msg_id and msg["header"]["msg_type"] != "status":
+                self._notify(collector.add(msg))
+
+    def _notify(self, outputs: list[dict]) -> None:
         hook = self.on_output
-        if hook is None or msg["header"]["msg_type"] not in (
-            "stream", "display_data", "execute_result", "error"
-        ):
+        if hook is None:
             return
-        # A listener must not break execution.
-        with contextlib.suppress(Exception):
-            hook(output_from_msg(msg))
+        for out in outputs:
+            # A listener must not break execution.
+            with contextlib.suppress(Exception):
+                hook(out)
 
     @staticmethod
     def _drain_shell(kc: Any, msg_id: str, status: Status) -> None:

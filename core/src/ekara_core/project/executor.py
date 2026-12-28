@@ -7,7 +7,9 @@ Run and the agent's `run_cells` tool share the same queue, so they never race.
 
 from __future__ import annotations
 
+import io
 import logging
+import os
 import threading
 import time
 import uuid
@@ -16,7 +18,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ekara_core.graph import build_graph, defined_names, used_names
+from ekara_core.graph import (
+    build_graph,
+    cell_warnings,
+    defined_names,
+    reads_before_writes,
+)
 from ekara_core.kernel import ExecResult, KernelSession
 from ekara_core.notebook.model import FormatError
 from ekara_core.project.runs import summary
@@ -29,6 +36,23 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 USER = {"kind": "user"}
+MEDIA_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif",
+             "image/webp": "webp", "image/svg+xml": "svg"}
+
+
+def image_size(mime: str, data: bytes, meta: dict) -> tuple[int | None, int | None]:
+    w, h = meta.get("width"), meta.get("height")
+    if isinstance(w, int) and isinstance(h, int):
+        return w, h
+    if mime == "image/svg+xml":
+        return None, None
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as im:
+            return int(im.width), int(im.height)
+    except Exception:  # noqa: BLE001 - size is optional
+        return None, None
 
 
 @dataclass
@@ -45,6 +69,7 @@ class Job:
     value: Any = None
     error: BaseException | None = None
     on_done: list[Callable[[Job], None]] = field(default_factory=list)
+    cell_actors: dict[str, dict] = field(default_factory=dict)  # per-cell actor overrides
 
     def wait(self, timeout: float | None = None) -> bool:
         return self.done.wait(timeout)
@@ -59,6 +84,9 @@ class KernelExecutor:
         self.runner: NotebookRunner | None = None
         self.status = "starting"
         self.transient: dict[str, str] = {}  # cell id -> "queued" | "running"
+        # Cells whose last run killed the kernel; shown as "dead" until they run again
+        # or the user restarts the kernel.
+        self.dead_cells: set[str] = set()
         self.scratch_session = ""
         self._jobs: deque[Job] = deque()
         self._cond = threading.Condition()
@@ -79,6 +107,7 @@ class KernelExecutor:
         actor: dict | None = None,
         turn_id: str | None = None,
         on_done: Callable[[Job], None] | None = None,
+        cell_actors: dict[str, dict] | None = None,
     ) -> Job:
         """Queue cells (None = every code cell, i.e. run all) in notebook order.
         `on_done(job)` is called once the job finished or was cancelled."""
@@ -94,6 +123,7 @@ class KernelExecutor:
         job = Job(kind="cells", cell_ids=ids, actor=actor or dict(USER), turn_id=turn_id)
         if on_done is not None:
             job.on_done.append(on_done)
+        job.cell_actors = dict(cell_actors or {})
         with self._cond:
             for cid in ids:
                 self.transient[cid] = "queued"
@@ -131,6 +161,8 @@ class KernelExecutor:
 
     def restart(self, wait: float | None = 90.0) -> Job:
         self._cancel_pending()
+        with self._cond:
+            self.dead_cells.clear()
         job = Job(kind="restart")
         with self._cond:
             if self._current is not None and self._current.kind == "cells":
@@ -167,18 +199,25 @@ class KernelExecutor:
             compute_cell_states(nb, log_, self.kernel.session_id, self.rel)
         )
         with self._cond:
+            for cid in self.dead_cells:
+                if states.get(cid) == "never_run":
+                    states[cid] = "dead"
             for cid, st in self.transient.items():
                 if cid in states:
                     states[cid] = st
         return states
 
+    def warnings(self) -> dict[str, list[str]]:
+        return cell_warnings(self.doc.snapshot())
+
     def emit_states(self) -> None:
         try:
             states = self.states()
+            warnings = self.warnings()
         except Exception:
             log.exception("computing cell states failed")
             return
-        self._emit("cell.states", {"path": self.rel, "states": states})
+        self._emit("cell.states", {"path": self.rel, "states": states, "warnings": warnings})
 
     # ---- internals -------------------------------------------------------------------
 
@@ -299,6 +338,25 @@ class KernelExecutor:
 
     # running cells --------------------------------------------------------------------
 
+    def _media_sink(self, run_id: str) -> Callable[[str, bytes, dict], dict]:
+        """Store large images of one run under `.ekara/runs/<run_id>/media/`."""
+        counter = [0]
+
+        def sink(mime: str, data: bytes, meta: dict) -> dict:
+            counter[0] += 1
+            ext = MEDIA_EXT.get(mime, "bin")
+            name = f"{counter[0]}.{ext}"
+            path = self.service.runs.dir / run_id / "media" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{name}.tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+            width, height = image_size(mime, data, meta)
+            return {"url": f"/media/{run_id}/{name}", "mime": mime, "width": width,
+                    "height": height, "bytes": len(data)}
+
+        return sink
+
     def _run_job(self, job: Job) -> None:
         self._ensure_alive()
         assert self.runner is not None
@@ -314,24 +372,29 @@ class KernelExecutor:
         current: dict[str, Any] = {}
         self._set_status("busy")
 
+        def actor_of(cell_id: str) -> dict:
+            return job.cell_actors.get(cell_id, job.actor)
+
         def on_start(cell_id: str, run_id: str) -> None:
             cell = cells[cell_id]
             current.update(run_id=run_id, t0=time.time())
             if getattr(self, "ext_loaded", False):
-                used = sorted(used_names(cell, graph_known))
+                inputs = sorted(reads_before_writes(cell, graph_known))
                 defined = sorted(defined_names(cell))
+                is_sql = cell.kind == "sql"
                 self.kernel.execute(
-                    f"__import__('ekara_kernel_ext').expect({used!r}, {defined!r})",
+                    f"__import__('ekara_kernel_ext').expect({inputs!r}, {defined!r}, {is_sql!r})",
                     timeout=10,
                     silent=True,
                 )
+            self.kernel.media_sink = self._media_sink(run_id)
             # An interrupt from here on stops this cell, even before the kernel starts it.
             self.kernel.clear_interrupt()
             if self._stop_current:
                 self.kernel.interrupt()
             with self._cond:
                 self.transient[cell_id] = "running"
-            self.service.run_started(run_id, job.actor, job.turn_id, self.rel, cell_id)
+            self.service.run_started(run_id, actor_of(cell_id), job.turn_id, self.rel, cell_id)
             self._emit("cell.started", {"path": self.rel, "id": cell_id, "run_id": run_id})
             self.emit_states()
 
@@ -342,6 +405,7 @@ class KernelExecutor:
 
         def on_result(cell_id: str, result: ExecResult) -> None:
             self.kernel.on_output = None
+            self.kernel.media_sink = None
             cell = cells[cell_id]
             rec = runner.last_record
             run_id = current["run_id"]
@@ -357,8 +421,9 @@ class KernelExecutor:
                 "status": result.status,
                 "started_at": rec.started_at if rec else "",
                 "duration_s": round(result.duration_s, 4),
-                "actor": job.actor,
+                "actor": actor_of(cell_id),
                 "error_name": result.error.ename if result.error else None,
+                "truncated": result.truncated or None,
                 "session_id": self.kernel.session_id,
                 "cell_kind": cell.kind,
                 "source": cell.source,
@@ -369,6 +434,10 @@ class KernelExecutor:
             job.runs.append(meta)
             with self._cond:
                 self.transient.pop(cell_id, None)
+                if result.status == "died":
+                    self.dead_cells.add(cell_id)
+                else:
+                    self.dead_cells.discard(cell_id)
             self.service.run_finished(run_id)
             self._emit(
                 "cell.finished",
@@ -387,7 +456,7 @@ class KernelExecutor:
                 stop_on_error=True,
                 on_result=on_result,
                 on_start=on_start,
-                actor=job.actor,
+                actor=actor_of,
                 should_stop=should_stop,
             )
         finally:

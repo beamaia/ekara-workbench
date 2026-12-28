@@ -118,14 +118,18 @@ def _no_html(obj):
 def _pre_run_cell(info):
     try:
         ip = _state["ip"]
-        _state["last_name"] = _last_expr_name(ip, info.raw_cell or "")
+        raw = info.raw_cell or ""
+        _state["last_name"] = _last_expr_name(ip, raw)
+        _state["raw"] = raw
         exp = _state["expect"]
         _state["before"] = {}
+        _state["before_frames"] = {}
         if exp is not None:
-            for name in exp["used"]:
+            for name in exp["inputs"]:
                 obj = ip.user_ns.get(name)
                 if _is_frame(obj):
                     _state["before"][name] = _shape_nulls(obj)
+                    _state["before_frames"][name] = obj
     except Exception:  # noqa: BLE001
         _state["before"] = {}
 
@@ -140,49 +144,197 @@ def _shape_nulls(df):
     return {"rows": int(df.shape[0]), "nulls": nulls}
 
 
+def _loads_in_order(node):
+    seen = []
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in seen:
+            seen.append(n.id)
+    return seen
+
+
+def _targets(stmt):
+    if isinstance(stmt, ast.Assign):
+        nodes = stmt.targets
+    elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+        nodes = [stmt.target]
+    else:
+        return []
+    names = []
+    for t in nodes:
+        for n in ast.walk(t):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                names.append(n.id)
+    return names
+
+
+def _literal(node):
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, SyntaxError, TypeError):
+        return None
+
+
+def _merge_info(value):
+    """(left, right, keys) for `a.merge(b, on=...)`, `a.join(b)` or `pd.merge(a, b, ...)`."""
+    for call in ast.walk(value):
+        if not isinstance(call, ast.Call):
+            continue
+        f = call.func
+        left = right = None
+        if isinstance(f, ast.Attribute) and f.attr in ("merge", "join"):
+            if isinstance(f.value, ast.Name) and f.value.id not in ("pd", "pandas"):
+                left = f.value.id
+                right = call.args[0].id if call.args and isinstance(call.args[0], ast.Name) else None
+            elif len(call.args) >= 2:  # pd.merge(a, b)
+                left = call.args[0].id if isinstance(call.args[0], ast.Name) else None
+                right = call.args[1].id if isinstance(call.args[1], ast.Name) else None
+        elif isinstance(f, ast.Name) and f.id == "merge" and len(call.args) >= 2:
+            left = call.args[0].id if isinstance(call.args[0], ast.Name) else None
+            right = call.args[1].id if isinstance(call.args[1], ast.Name) else None
+        if left is None:
+            continue
+        keys = None
+        for kw in call.keywords:
+            if kw.arg in ("on", "left_on"):
+                v = _literal(kw.value)
+                if isinstance(v, str):
+                    keys = [v]
+                elif isinstance(v, (list, tuple)):
+                    keys = [k for k in v if isinstance(k, str)]
+        return left, right, keys
+    return None
+
+
+def _lineage(raw, inputs, defined):
+    """For each assigned name: the input frames it derives from (in order of first use),
+    and merge details when it is made by a join or merge."""
+    ip = _state["ip"]
+    try:
+        tree = ast.parse(ip.transform_cell(raw))
+    except Exception:  # noqa: BLE001
+        return {}, {}
+    deps = {}
+    merges = {}
+    for stmt in tree.body:
+        targets = _targets(stmt)
+        if not targets:
+            continue
+        value = getattr(stmt, "value", None)
+        loads = _loads_in_order(value) if value is not None else []
+        if isinstance(stmt, ast.AugAssign):
+            loads = [t for t in targets if t not in loads] + loads
+        resolved = []
+        for n in loads:
+            src = deps.get(n, [n] if n in inputs else [])
+            for x in src:
+                if x not in resolved:
+                    resolved.append(x)
+        info = _merge_info(value) if value is not None else None
+        for t in targets:
+            deps[t] = list(resolved)
+            if info is not None:
+                left, right, keys = info
+                left_src = deps.get(left, [left]) if left not in inputs else [left]
+                merges[t] = {"left": left_src[0] if left_src else left, "left_var": left,
+                             "right": right, "keys": keys}
+    return deps, merges
+
+
+def _fanout(out_name, out_rows, merge, before, before_frames):
+    left = merge["left"]
+    if left not in before or out_rows <= before[left]["rows"]:
+        return None
+    left_rows = before[left]["rows"]
+    info = {"output": out_name, "left": left, "factor": round(out_rows / left_rows, 4) if left_rows else None}
+    ip = _state["ip"]
+    right = ip.user_ns.get(merge["right"]) if merge.get("right") else None
+    keys = merge.get("keys")
+    left_df = before_frames.get(left)
+    if keys is None and _is_frame(right) and _is_frame(left_df):
+        common = [c for c in left_df.columns if c in right.columns]
+        keys = common or None
+    if keys:
+        info["key"] = [_flat(k) for k in keys]
+        if _is_frame(right) and all(k in right.columns for k in keys):
+            dup = right[right.duplicated(subset=keys, keep=False)]
+            n = int(right.duplicated(subset=keys).sum())
+            if n:
+                info["duplicated_keys"] = n
+                first = [v.item() if hasattr(v, "item") else v for v in dup.iloc[0][keys].tolist()]
+                info["example"] = json.loads(json.dumps(first, default=str))
+    return info
+
+
 def _post_run_cell(result):
     exp, before = _state["expect"], _state["before"]
+    before_frames = _state.get("before_frames", {})
     _state["expect"] = None
     _state["before"] = {}
+    _state["before_frames"] = {}
     try:
         if exp is None or not before or not getattr(result, "success", False):
             return
         ip = _state["ip"]
-        after = {}
+        inputs = [n for n in exp["inputs"] if n in before]
+        if exp.get("sql"):
+            deps = {name: list(inputs) for name in exp["defined"]}
+            merges = {}
+        else:
+            deps, merges = _lineage(_state.get("raw", ""), set(inputs), exp["defined"])
+        outputs = []
+        new_nulls = {}
+        fanout = None
         for name in exp["defined"]:
             obj = ip.user_ns.get(name)
-            if _is_frame(obj):
-                after[name] = _shape_nulls(obj)
-        if not after:
-            return
-        new_nulls = {}
-        for name, info in after.items():
-            ref = before.get(name)
-            for col, n in info["nulls"].items():
-                if ref is not None and col in ref["nulls"]:
-                    base = ref["nulls"][col]
-                else:
-                    base = next((b["nulls"][col] for b in before.values() if col in b["nulls"]), 0)
-                if n > base:
-                    new_nulls[col] = new_nulls.get(col, 0) + (n - base)
+            if not _is_frame(obj):
+                continue
+            info = _shape_nulls(obj)
+            src = [n for n in deps.get(name, []) if n in before]
+            entry = {"name": name, "rows": info["rows"], "from": src}
+            merge = merges.get(name)
+            primary = merge["left"] if merge and merge["left"] in before else (src[0] if src else None)
+            if primary is not None:
+                change = info["rows"] - before[primary]["rows"]
+                entry["change"] = change
+                ref = before[primary]["nulls"]
+                for col, n in info["nulls"].items():
+                    base = ref.get(col, 0)
+                    if n > base:
+                        new_nulls[col] = new_nulls.get(col, 0) + (n - base)
+                if merge and fanout is None:
+                    fanout = _fanout(name, info["rows"], merge, before, before_frames)
+            outputs.append(entry)
+        if not any(o["from"] for o in outputs):
+            return  # not a frame -> frame transformation
         payload = {
-            "inputs": [{"name": k, "rows": v["rows"]} for k, v in before.items()],
-            "outputs": [{"name": k, "rows": v["rows"]} for k, v in after.items()],
+            "inputs": [{"name": k, "rows": before[k]["rows"]} for k in inputs],
+            "outputs": outputs,
             "new_nulls": new_nulls,
         }
+        if fanout:
+            payload["fanout"] = fanout
         from IPython.display import display
 
-        text = ", ".join(f"{i['name']} {i['rows']:,}" for i in payload["inputs"]) + " → " + ", ".join(
-            f"{o['name']} {o['rows']:,}" for o in payload["outputs"]
-        )
-        display({ROWCOUNT_MIME: payload, "text/plain": f"rows: {text}"}, raw=True)
+        parts = []
+        for o in outputs:
+            if o["from"]:
+                ch = o.get("change")
+                sign = f" ({ch:+,})" if ch is not None else ""
+                parts.append(f"{', '.join(o['from'])} → {o['name']} {o['rows']:,}{sign}")
+        text = "rows: " + "; ".join(parts)
+        if fanout:
+            text += f"; fan-out {fanout['factor']}x"
+            if fanout.get("key"):
+                text += f" on {', '.join(fanout['key'])}"
+        display({ROWCOUNT_MIME: payload, "text/plain": text}, raw=True)
     except Exception as e:  # noqa: BLE001 - never break the user's cell
         _state["last_error"] = repr(e)
 
 
-def expect(used, defined):
-    """Called by the core (silently) before a cell runs."""
-    _state["expect"] = {"used": list(used), "defined": list(defined)}
+def expect(inputs, defined, sql=False):
+    """Called by the core (silently) before a cell runs: the cell's real inputs (names
+    read before written), the names it defines, and whether it is a SQL cell."""
+    _state["expect"] = {"inputs": list(inputs), "defined": list(defined), "sql": bool(sql)}
 
 
 # ---- charts ----------------------------------------------------------------------------
@@ -214,10 +366,12 @@ class Chart:
         return self.spec
 
 
-def chart(df, mark="bar", x=None, y=None, color=None, title=None, **encoding):
+def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None, **encoding):
     """Build a Vega-Lite chart from a DataFrame.
 
     `x`, `y` and `color` name columns; append `:Q`, `:N`, `:O` or `:T` to force a type.
+    `text=True` adds a layer that writes each value on the mark (the `color` field,
+    e.g. counts on a `mark="rect"` heatmap); `text="col"` writes that column instead.
     Extra keyword arguments are added to the encoding as Vega-Lite channel objects.
     """
     import pandas as pd
@@ -241,7 +395,8 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, **encoding):
             continue
         name, _, t = str(field).partition(":")
         if name not in data.columns:
-            raise KeyError(f"column {name!r} not in the DataFrame")
+            cols = ", ".join(repr(c) for c in data.columns)
+            raise KeyError(f"column {name!r} not in the DataFrame; columns are: {cols}")
         enc[channel] = {"field": name, "type": types_.get(t.upper(), None) or _vl_type(data[name])}
     for channel, value in encoding.items():
         enc[channel] = value
@@ -249,13 +404,42 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, **encoding):
     values = json.loads(
         data.head(CHART_MAX_ROWS).to_json(orient="records", date_format="iso", double_precision=15, default_handler=str)
     )
+    base_mark = mark if isinstance(mark, dict) else {"type": mark, "tooltip": True}
     spec = {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "data": {"values": values},
-        "mark": mark if isinstance(mark, dict) else {"type": mark, "tooltip": True},
-        "encoding": enc,
         "usermeta": {"ekara": {"rows": len(data), "truncated": bool(truncated)}},
     }
+    if text:
+        if text is True:
+            if "color" not in enc or "field" not in enc["color"]:
+                raise ValueError("text=True writes the color field's values; pass color= or text='col'")
+            text_field = enc["color"]["field"]
+        else:
+            text_field = str(text)
+            if text_field not in data.columns:
+                cols = ", ".join(repr(c) for c in data.columns)
+                raise KeyError(f"column {text_field!r} not in the DataFrame; columns are: {cols}")
+        text_enc = {"field": text_field, "type": _vl_type(data[text_field])}
+        if text_enc["type"] == "quantitative" and not pd.api.types.is_integer_dtype(data[text_field]):
+            text_enc["format"] = ".3~g"
+        text_layer_enc = {"text": text_enc}
+        color_field = enc.get("color", {}).get("field")
+        if color_field and pd.api.types.is_numeric_dtype(data[color_field]):
+            # Light text on the dark end of the colour scale, dark text elsewhere.
+            mid = (float(data[color_field].min()) + float(data[color_field].max())) / 2
+            text_layer_enc["color"] = {
+                "condition": {"test": f"datum[{json.dumps(color_field)}] > {mid}", "value": "white"},
+                "value": "black",
+            }
+        spec["encoding"] = {k: v for k, v in enc.items() if k in ("x", "y")}
+        spec["layer"] = [
+            {"mark": base_mark, "encoding": {k: v for k, v in enc.items() if k not in ("x", "y")}},
+            {"mark": {"type": "text", "baseline": "middle"}, "encoding": text_layer_enc},
+        ]
+    else:
+        spec["mark"] = base_mark
+        spec["encoding"] = enc
     if title:
         spec["title"] = title
     return Chart(spec)

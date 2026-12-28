@@ -39,9 +39,13 @@ def test_outputs_after_budget_are_dropped_but_error_is_kept():
     c.add(display("z" * 200))
     c.add(stream("more"))
     c.add(msg("error", ename="E", evalue="v", traceback=["tb"]))
-    assert [o["output_type"] for o in c.outputs] == ["stream"]
+    # Errors are always kept, after the marker; the dropped outputs are counted.
+    assert [o["output_type"] for o in c.outputs] == ["stream", "error"]
     assert c.outputs[0]["text"] == "[ekara] output truncated after 100 bytes\n"
     assert c.error is not None and c.error.ename == "E"
+    assert c.truncated and c.dropped_outputs == 2
+    c.finish()
+    assert "in 2 more output(s) were not kept" in c.outputs[0]["text"]
 
 
 def test_update_display_data_is_ignored():

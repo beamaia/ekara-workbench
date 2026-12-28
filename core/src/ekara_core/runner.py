@@ -9,14 +9,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from ekara_core.graph import build_graph, code_hash, input_hashes
+from ekara_core.graph import build_graph, code_hash, forward_uses, input_hashes
 from ekara_core.kernel import ErrorInfo, ExecResult, KernelSession
 from ekara_core.notebook.io import load_notebook, save_notebook
 from ekara_core.notebook.model import Cell, FormatError, Notebook
 from ekara_core.sql import sql_to_python
 from ekara_core.store import OutputStore, RunLog, RunRecord
 
-CellState = Literal["never_run", "ok", "error", "stale"]
+CellState = Literal["never_run", "ok", "error", "stale", "interrupted", "dead"]
 OnResult = Callable[[str, ExecResult], None]
 # Called with (cell_id, run_id) right before a cell starts executing.
 OnStart = Callable[[str, str], None]
@@ -120,7 +120,7 @@ class NotebookRunner:
         timeout: float | None = None,
         on_result: OnResult | None = None,
         on_start: OnStart | None = None,
-        actor: dict | None = None,
+        actor: dict | Callable[[str], dict] | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> list[tuple[str, ExecResult]]:
         results: list[tuple[str, ExecResult]] = []
@@ -132,7 +132,8 @@ class NotebookRunner:
             run_id = uuid.uuid4().hex
             if on_start is not None:
                 on_start(cell.id, run_id)
-            result = self.run_cell(cell.id, timeout=timeout, run_id=run_id, actor=actor)
+            cell_actor = actor(cell.id) if callable(actor) else actor
+            result = self.run_cell(cell.id, timeout=timeout, run_id=run_id, actor=cell_actor)
             results.append((cell.id, result))
             if on_result is not None:
                 on_result(cell.id, result)
@@ -213,6 +214,7 @@ def compute_cell_states(
     """State of every code cell of `nb` from the run log of one kernel session."""
     graph = build_graph(nb)
     hashes = input_hashes(nb, graph)
+    forward = forward_uses(nb)
     sid = session_id
     code_ids = {c.id for c in nb.cells if c.kind != "markdown"}
     states: dict[str, CellState] = {}
@@ -224,9 +226,14 @@ def compute_cell_states(
             states[cell.id] = "never_run"
             continue
         if rec.status != "ok":
-            states[cell.id] = "error"
+            states[cell.id] = {"interrupted": "interrupted", "died": "dead"}.get(rec.status, "error")
             continue
         stale = rec.input_hash != hashes[cell.id]
+        # A name defined further down: stale once its defining cell ran after this one.
+        for _name, def_id, _j in forward.get(cell.id, ()):
+            def_rec = log.last_for(def_id, sid, notebook_key)
+            if def_rec is not None and def_rec.started_at > rec.started_at:
+                stale = True
         if not stale:
             for up in graph.upstream_direct[cell.id] & code_ids:
                 up_rec = log.last_for(up, sid, notebook_key)
