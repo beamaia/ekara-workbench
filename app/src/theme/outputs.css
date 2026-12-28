@@ -51,7 +51,7 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .grid-scroll { overflow: auto; position: relative; }
 .grid-inner { position: relative; }
 .grid-head { display: grid; position: sticky; top: 0; z-index: 2; background: var(--ek-surface); border-bottom: 1px solid var(--ek-border-strong); }
-.gh { display: grid; align-content: center; gap: 1px; padding: 3px 8px; border-right: 1px solid var(--ek-border); min-width: 0; }
+.gh { display: grid; align-content: center; gap: 1px; padding: 3px 8px; border-right: 1px solid var(--ek-border); min-width: 0; overflow: hidden; }
 .gh.idx { background: var(--ek-surface); position: sticky; left: 0; z-index: 3; }
 .gh-name { display: flex; align-items: center; gap: 4px; border: 0; background: transparent; padding: 0; font-weight: 650; font-size: var(--ek-fs-sm); color: var(--ek-text); cursor: pointer; min-width: 0; text-align: left; }
 .gh-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -79,6 +79,8 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .gh.ixc { background: var(--ek-surface-2); }
 .gc.ixc { font-weight: 600; color: var(--ek-text-muted); background: color-mix(in srgb, var(--ek-surface-2) 70%, transparent); }
 .gc.nul { color: var(--ek-text-faint); font-style: italic; }
+.grid-row.loading .gc.skel span { display: block; height: 8px; margin-top: 8px; width: 60%; border-radius: 3px; background: var(--ek-surface-3); }
+.grid-filter input.invalid { border-color: var(--ek-error); }
 .grid-none { padding: 8px 12px; color: var(--ek-text-faint); font-size: var(--ek-fs-sm); }
 
 /* Vega */

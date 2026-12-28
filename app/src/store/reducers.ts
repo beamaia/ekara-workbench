@@ -9,6 +9,7 @@ export interface NotebookData {
   revision: number;
   cells: Cell[];
   states: Record<string, CellState>;
+  warnings: Record<string, string[]>;
   outputs: Record<string, Output[]>;
   lastRuns: Record<string, RunSummary>;
   kernel: KernelStatus;
@@ -62,8 +63,13 @@ export interface Data {
 
 export const emptyData = (): Data => ({ notebooks: {}, turns: {}, turnOrder: [], proposals: {}, files: [], usageLive: [], runs: [] });
 
+/** Cell state after a run finishes (v0.2 distinguishes interrupted and dead). */
+export function runState(status: RunSummary["status"]): CellState {
+  return status === "ok" ? "ok" : status === "interrupted" ? "interrupted" : status === "died" ? "dead" : "error";
+}
+
 export function notebookFromView(v: NotebookView, kernel: KernelStatus = "idle"): NotebookData {
-  return { path: v.path, revision: v.revision, cells: v.cells, states: v.states, outputs: v.outputs, lastRuns: v.last_runs, kernel: v.kernel ?? kernel, currentRun: {}, startedAt: {} };
+  return { path: v.path, revision: v.revision, cells: v.cells, states: v.states, warnings: v.warnings ?? {}, outputs: v.outputs, lastRuns: v.last_runs, kernel: v.kernel ?? kernel, currentRun: {}, startedAt: {} };
 }
 
 /** Rebuilds a finished turn from agent.threads history (tool calls, proposals, answer). */
@@ -157,7 +163,7 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
           ...nb,
           outputs: { ...nb.outputs, [e.id]: e.outputs },
           lastRuns: { ...nb.lastRuns, [e.id]: e.run },
-          states: { ...nb.states, [e.id]: e.run.status === "ok" ? "ok" : "error" },
+          states: { ...nb.states, [e.id]: runState(e.run.status) },
           currentRun,
           startedAt,
         };
@@ -166,7 +172,7 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
     }
     case "cell.states": {
       const e = p as Events["cell.states"];
-      return patchNb(d, e.path, (nb) => ({ ...nb, states: { ...nb.states, ...e.states } }));
+      return patchNb(d, e.path, (nb) => ({ ...nb, states: { ...nb.states, ...e.states }, warnings: e.warnings ?? nb.warnings }));
     }
     case "notebook.changed": {
       const e = p as Events["notebook.changed"];

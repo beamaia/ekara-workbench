@@ -9,7 +9,7 @@ import type {
   Actor, Cell, CellKind, CellState, Events, FileEvent, Methods, MethodName, Output,
   ProposedCell, RunSummary, Settings, TableData, UsageRecord, ContextBlock, TurnSummary,
 } from "./types";
-import { MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE } from "./types";
+import { MIME_IMAGE_REF, MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE } from "./types";
 import { profileTable } from "../lib/profile";
 export { profileTable };
 
@@ -73,23 +73,29 @@ const newRunId = () => "r" + hex(11);
 
 const months = Array.from({ length: 36 }, (_, i) => `${2024 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
 
-function ordersTable(name = "orders"): TableData {
+const FULL_ROWS = 5000;
+/** The full frame behind a table output (the kernel side in the real core); outputs carry the first 500 rows. */
+function ordersFull(): unknown[][] {
   const rnd = mulberry32(42);
   const statuses = ["completed", "completed", "completed", "completed", "refunded", "cancelled"];
   const regions = ["EMEA", "NA", "APAC", "LATAM"];
   const rows: unknown[][] = [];
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < FULL_ROWS; i++) {
     const amt = Math.round((8 + rnd() * 70 + (rnd() < 0.05 ? 300 : 0)) * 100) / 100;
     rows.push([100000 + i, `C${String(Math.floor(rnd() * 9000) + 1000)}`, months[Math.floor(rnd() * 36)], amt, statuses[Math.floor(rnd() * statuses.length)], rnd() < 0.03 ? null : regions[Math.floor(rnd() * 4)]]);
   }
+  return rows;
+}
+
+function ordersTable(name = "orders"): TableData {
   return {
     name,
-    shape: [120431, 6],
+    shape: [FULL_ROWS, 6],
     columns: [
       { name: "order_id", dtype: "int64" }, { name: "customer_id", dtype: "object" }, { name: "month", dtype: "object" },
       { name: "amount", dtype: "float64" }, { name: "status", dtype: "object" }, { name: "region", dtype: "object" },
     ],
-    rows,
+    rows: ordersFull().slice(0, 500),
     truncated: true,
   };
 }
@@ -113,7 +119,7 @@ function describeTable(src: TableData): TableData {
     const mean = v.reduce((a, b) => a + b, 0) / v.length;
     const std = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1));
     const q = (p: number) => v[Math.floor(p * (v.length - 1))];
-    const val = { count: src.shape[0], mean, std, min: v[0], "25%": q(0.25), "50%": q(0.5), "75%": q(0.75), max: v[v.length - 1] }[s]!;
+    const val = { count: v.length, mean, std, min: v[0], "25%": q(0.25), "50%": q(0.5), "75%": q(0.75), max: v[v.length - 1] }[s]!;
     return Math.round(val * 100) / 100;
   })]);
   return { shape: [8, numIdx.length], columns: [{ name: "", dtype: "object" }, ...numIdx.map((i) => src.columns[i])], rows, truncated: false };
@@ -294,7 +300,28 @@ export class FakeBackend {
   }
 
   private view(nb: NB) {
-    return { path: nb.path, revision: nb.revision, cells: structuredClone(nb.cells), states: { ...nb.states }, outputs: structuredClone(nb.outputs), last_runs: structuredClone(nb.lastRuns) };
+    return { path: nb.path, revision: nb.revision, cells: structuredClone(nb.cells), states: { ...nb.states }, warnings: this.warnings(nb), outputs: structuredClone(nb.outputs), last_runs: structuredClone(nb.lastRuns), kernel: this.kernel.get(nb.path) ?? "idle" };
+  }
+
+  /** v0.2 uses-before-definition: a cell reading a name that only a later cell assigns. */
+  warnings(nb: NB): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    const defined = (c: Cell) => [...c.source.matchAll(/^(\w+)\s*=(?!=)/gm)].map((m) => m[1]).concat(c.kind === "sql" && c.meta.as ? [c.meta.as] : []);
+    nb.cells.forEach((c, i) => {
+      if (c.kind === "markdown") return;
+      nb.cells.slice(i + 1).forEach((later, j) => {
+        for (const name of defined(later)) {
+          const usedBefore = nb.cells.slice(0, i).some((x) => defined(x).includes(name));
+          if (!usedBefore && !defined(c).includes(name) && new RegExp(`\\b${name}\\b`).test(c.source))
+            (out[c.id] ??= []).push(`uses '${name}', which is defined below in cell ${later.id} (cell ${i + j + 2})`);
+        }
+      });
+    });
+    return out;
+  }
+
+  private statesEvent(nb: NB) {
+    this.emit("cell.states", { path: nb.path, states: { ...nb.states }, warnings: this.warnings(nb) });
   }
 
   private bump(nb: NB) {
@@ -325,7 +352,7 @@ export class FakeBackend {
     return undefined;
   }
 
-  simulate(nb: NB, cell: Cell): { status: RunSummary["status"]; outputs: Output[] } {
+  simulate(nb: NB, cell: Cell): { status: RunSummary["status"]; outputs: Output[]; truncated?: boolean } {
     const src = cell.source;
     const outs: Output[] = [];
     if (cell.kind === "markdown") return { status: "ok", outputs: [] };
@@ -333,9 +360,28 @@ export class FakeBackend {
       if (!/select/i.test(src)) return { status: "error", outputs: [{ output_type: "error", ename: "ParserException", evalue: "Parser Error: syntax error at or near \"" + src.split(/\s+/)[0] + "\"", traceback: ["\x1b[31mParserException\x1b[0m: Parser Error: syntax error"] }] };
       const t = monthlyTable();
       t.name = cell.meta.name || "result";
-      outs.push({ output_type: "display_data", data: { [MIME_ROWCOUNT]: { inputs: [{ name: "orders", rows: 120431 }], outputs: [{ name: t.name, rows: t.shape[0] }], new_nulls: {} }, "text/plain": "orders 120,431 → monthly 36 rows" } });
+      outs.push({ output_type: "display_data", data: { [MIME_ROWCOUNT]: { inputs: [{ name: "orders", rows: FULL_ROWS }], outputs: [{ name: t.name, rows: t.shape[0] }], new_nulls: {} }, "text/plain": "orders 5,000 → monthly 36 rows" } });
       outs.push({ output_type: "execute_result", execution_count: null, data: { [MIME_TABLE]: t, "text/plain": `<${t.shape[0]} rows × ${t.shape[1]} columns>` } });
       return { status: "ok", outputs: outs };
+    }
+    if (/os\._exit|kill_kernel/.test(src)) {
+      const pre = [...src.matchAll(/print\((["'])(.*?)\1\)/g)].map((m): Output => ({ output_type: "stream", name: "stdout", text: m[2] + "\n" }));
+      return { status: "died", outputs: [...pre, { output_type: "error", ename: "KernelDied", evalue: "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel.", traceback: [] }] };
+    }
+    const gallery = /for .* in .*:\s*\n\s*display\(/.exec(src);
+    if (gallery) {
+      const n = Number(/range\((\d+)\)/.exec(src)?.[1] ?? 24);
+      return { status: "ok", outputs: Array.from({ length: n }, (_, i): Output => ({ output_type: "display_data", data: { "image/svg+xml": tileSvg(i), "text/plain": `<Image ${i}>` } })) };
+    }
+    if (/Image\.fromarray|big_image/.test(src)) {
+      return { status: "ok", outputs: [
+        { output_type: "display_data", data: { [MIME_IMAGE_REF]: { url: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(bigSvg()), mime: "image/png", width: 1024, height: 1024, bytes: 3_150_000 }, "text/plain": "<PIL.Image.Image image mode=RGB size=1024x1024>" } },
+        { output_type: "stream", name: "stdout", text: "noise 640x480\n" },
+      ] };
+    }
+    if (/truncate_me/.test(src)) {
+      const text = Array.from({ length: 3000 }, (_, i) => `step ${i} loss ${(1 / (i + 1)).toFixed(6)}`).join("\n");
+      return { status: "ok", outputs: [{ output_type: "stream", name: "stdout", text: text + "\n[ekara] output truncated after 1000000 bytes (50000 lines written)\n" }], truncated: true } as never;
     }
     if (/raise |1\s*\/\s*0|undefined_name/.test(src)) {
       const isZero = /1\s*\/\s*0/.test(src);
@@ -379,7 +425,7 @@ export class FakeBackend {
         const v = m[2] === "+" ? a + b : m[2] === "-" ? a - b : a * b;
         outs.push({ output_type: "execute_result", execution_count: 1, data: { "text/plain": String(v) } });
       } else if (/^\s*len\((\w+)\)\s*$/.test(last)) {
-        outs.push({ output_type: "execute_result", execution_count: 1, data: { "text/plain": "120431" } });
+        outs.push({ output_type: "execute_result", execution_count: 1, data: { "text/plain": "5000" } });
       }
     }
     return { status: "ok", outputs: outs };
@@ -418,7 +464,8 @@ export class FakeBackend {
     nb.outputs[cell.id] = [];
     this.emit("cell.started", { path: job.path, id: cell.id, run_id: job.run_id });
     this.emit("cell.states", { path: job.path, states: { ...nb.states } });
-    const { status, outputs } = this.simulate(nb, cell);
+    const sim = this.simulate(nb, cell);
+    const { status, outputs } = sim;
     const started = Date.now();
     const timers: ReturnType<typeof setTimeout>[] = [];
     const streamed: Output[] = [];
@@ -433,15 +480,27 @@ export class FakeBackend {
       timers.forEach(clearTimeout);
       this.running = null;
       let outs = st === "ok" || st === "error" ? outputs : streamed;
-      if (st === "interrupted") outs = [...streamed, { output_type: "error", ename: "KeyboardInterrupt", evalue: "", traceback: ["\x1b[0;31mKeyboardInterrupt\x1b[0m: "] }];
+      if (st === "interrupted") outs = [...streamed, { output_type: "error", ename: "Interrupted", evalue: "Stopped by you. Variables assigned before the interrupt are kept.", traceback: [] }];
       const run = this.recordRun(nb, cell, st, job.actor, outs, (Date.now() - started) / 1000 || 0.05 + outputs.length * 0.11, undefined, job.run_id);
-      nb.states[cell.id] = st === "ok" ? "ok" : "error";
+      nb.states[cell.id] = st === "ok" ? "ok" : st === "interrupted" ? "interrupted" : st === "died" ? "dead" : "error";
+      if ((sim as { truncated?: boolean }).truncated) run.truncated = true;
       // Downstream cells that read names this cell defines become stale (very rough).
       this.emit("cell.finished", { path: job.path, id: cell.id, run, outputs: outs });
-      this.emit("cell.states", { path: job.path, states: { ...nb.states } });
+      this.statesEvent(nb);
+      const ck = /save_checkpoints\((\d+)\)/.exec(cell.source);
+      if (st === "ok" && ck) for (let e = 0; e < Number(ck[1]); e++) {
+        this.fileEvent({ op: "create", path: `checkpoints/epoch_${String(e).padStart(3, "0")}.pt`, size: 4_200_000, actor: job.actor, run_id: run.run_id });
+        this.fileEvent({ op: e ? "modify" : "create", path: "checkpoints/metrics.json", size: 300 + e * 40, actor: job.actor, run_id: run.run_id });
+      }
       const fileMatch = /to_(?:csv|parquet)\(["']([^"']+)["']/.exec(cell.source);
       if (st === "ok" && fileMatch) this.fileEvent({ op: "create", path: fileMatch[1], size: 1840, actor: job.actor, run_id: run.run_id });
-      if (!this.queue.length) this.setKernel(job.path, "idle");
+      if (st === "died") {
+        // v0.2: dead, then starting when it restarts on its own; every cell loses its kernel state.
+        this.setKernel(job.path, "dead");
+        for (const c of nb.cells) if (c.id !== cell.id && c.kind !== "markdown") nb.states[c.id] = "never_run";
+        this.statesEvent(nb);
+        this.later(400, () => { this.setKernel(job.path, "starting"); this.later(300, () => this.setKernel(job.path, "idle")); });
+      } else if (!this.queue.length) this.setKernel(job.path, "idle");
       this.afterRun(job.path, run);
       this.pump();
     };
@@ -593,7 +652,7 @@ export class FakeBackend {
       nb.states[cell.id] = kind === "markdown" ? "ok" : "never_run";
       return { cell: structuredClone(cell), revision: this.bump(nb) };
     },
-    "cell.update": ({ path, id, source, kind }) => {
+    "cell.update": ({ path, id, source, kind, meta }) => {
       const nb = this.nb(path);
       const c = nb.cells.find((x) => x.id === id);
       if (!c) throw Object.assign(new Error(`no such cell: ${id}`), { kind: "not_found" });
@@ -605,6 +664,14 @@ export class FakeBackend {
       if (kind) {
         c.kind = kind;
         if (kind === "markdown") nb.states[id] = "ok";
+      }
+      if (meta) {
+        for (const [k, v] of Object.entries(meta)) {
+          if (v !== null && !/^[A-Za-z_][\w]*$/.test(v) && k === "as") throw Object.assign(new Error(`invalid name for as=: ${v}`), { code: -32602, kind: "invalid_params" });
+          if (v === null) delete c.meta[k];
+          else c.meta[k] = v;
+        }
+        this.statesEvent(nb);
       }
       return { revision: this.bump(nb) };
     },
@@ -695,15 +762,16 @@ export class FakeBackend {
       title: t.title,
       turns: t.turnIds.map((id) => this.turns.get(id)!).map((x): TurnSummary => ({ turn_id: x.turn_id, message: x.message, answer: x.answer, status: x.status, ts: x.ts, citations: x.citations, uncited: x.uncited, usage: x.usage })),
     })),
-    "proposal.accept": ({ proposal_id, run }) => {
+    "proposal.accept": ({ proposal_id, run, edits }) => {
       const p = this.proposals.get(proposal_id);
       if (!p) throw Object.assign(new Error(`no such proposal: ${proposal_id}`), { kind: "not_found" });
       if (p.status !== "pending") throw Object.assign(new Error(`proposal already ${p.status}`), { kind: "conflict" });
       const nb = this.nb(p.path);
       const cells: Cell[] = [];
       let after: string | null | undefined;
-      for (const pc of p.cells) {
-        const cell: Cell = { id: newCellId(), kind: pc.kind, source: pc.source, meta: { actor: `agent:${this.settings.model}` } };
+      for (const [i, pc] of p.cells.entries()) {
+        const edit = edits?.find((e) => e.index === i);
+        const cell: Cell = { id: newCellId(), kind: pc.kind, source: edit ? edit.source : pc.source, meta: { actor: edit ? "user (edited agent proposal)" : `agent:${this.settings.model}` } };
         const anchor = after ?? pc.after;
         const idx = anchor ? nb.cells.findIndex((c) => c.id === anchor) + 1 : nb.cells.length;
         nb.cells.splice(idx <= 0 ? nb.cells.length : idx, 0, cell);
@@ -743,7 +811,52 @@ export class FakeBackend {
         usage: structuredClone(t.usage),
       };
     },
-    "files.list": ({ limit }) => structuredClone(this.files.slice(0, limit ?? 500)),
+    "files.list": ({ limit, collapse }) => {
+      if (!collapse) return structuredClone(this.files.slice(0, limit ?? 500));
+      const seen = new Map<string, FileEvent>();
+      for (const e of this.files) {
+        const cur = seen.get(e.path);
+        if (!cur) seen.set(e.path, { ...e, count: 1, first_ts: e.ts });
+        else { cur.count = (cur.count ?? 1) + 1; cur.first_ts = e.ts; }
+      }
+      return structuredClone([...seen.values()].slice(0, limit ?? 500));
+    },
+    "data.slice": ({ path, cell_id, offset, limit, sort, filter }) => {
+      const nb = this.nb(path);
+      const out = (nb.outputs[cell_id] ?? []).find((o) => "data" in o && o.data[MIME_TABLE]) as { data: Record<string, unknown> } | undefined;
+      if (!out) throw Object.assign(new Error("cell has no table output"), { kind: "no_dataframe" });
+      const t = out.data[MIME_TABLE] as TableData;
+      const live = this.kernel.get(path) !== "dead" && nb.states[cell_id] !== "never_run";
+      let rows = t.truncated && live && t.shape[0] === FULL_ROWS ? ordersFull() : t.rows;
+      const idx = (c: string) => t.columns.findIndex((x) => x.name === c);
+      for (const f of filter ?? []) {
+        const i = idx(f.col);
+        rows = rows.filter((r) => {
+          const v = r[i];
+          switch (f.op) {
+            case "isnull": return v === null || v === undefined;
+            case "notnull": return v !== null && v !== undefined;
+            case "contains": return v !== null && String(v).toLowerCase().includes(String(f.value).toLowerCase());
+            case "eq": return String(v).toLowerCase() === String(f.value).toLowerCase() || Number(v) === Number(f.value);
+            case "ne": return !(String(v).toLowerCase() === String(f.value).toLowerCase() || Number(v) === Number(f.value));
+            case "gt": return v !== null && Number(v) > Number(f.value);
+            case "lt": return v !== null && Number(v) < Number(f.value);
+          }
+          return true;
+        });
+      }
+      for (const so of [...(sort ?? [])].reverse()) {
+        const i = idx(so.col);
+        rows = [...rows].sort((a, b) => {
+          const x = a[i], y = b[i];
+          if (x === null || x === undefined) return 1;
+          if (y === null || y === undefined) return -1;
+          const d = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+          return so.desc ? -d : d;
+        });
+      }
+      return { columns: t.columns, rows: rows.slice(offset, offset + limit), total_rows: live ? t.shape[0] : t.rows.length, filtered_rows: rows.length, source: live ? "kernel" as const : "output_sample" as const };
+    },
     "files.preview": ({ path }) => {
       if (/\.png$|\.svg$/.test(path)) return { kind: "image", data_url: "data:image/svg+xml;base64," + btoa(demoSvg()), size: 88412 };
       if (/\.csv$|\.parquet$/.test(path)) return { kind: "table", table: monthlyTable(), size: 1204 };
@@ -800,6 +913,16 @@ export class FakeBackend {
       return { path };
     },
   };
+}
+
+function tileSvg(i: number) {
+  const hue = (i * 47) % 360;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue},45%,55%)"/><circle cx="${30 + (i % 5) * 9}" cy="${34 + (i % 3) * 12}" r="${12 + (i % 4) * 4}" fill="hsl(${(hue + 180) % 360},60%,85%)"/><text x="6" y="90" font-family="monospace" font-size="11" fill="#fff">#${i}</text></svg>`;
+}
+
+function bigSvg() {
+  const cells = Array.from({ length: 64 }, (_, k) => `<rect x="${(k % 8) * 128}" y="${Math.floor(k / 8) * 128}" width="128" height="128" fill="hsl(${(k * 37) % 360},40%,${35 + (k % 5) * 8}%)"/>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${cells}<text x="20" y="1000" font-family="monospace" font-size="28" fill="#fff">1024 x 1024 (3.15 MB as PNG)</text></svg>`;
 }
 
 function demoSvg() {

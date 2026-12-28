@@ -1,7 +1,8 @@
 // Types copied from docs/v1/rpc.md (contract v0). Keep in sync with that file.
 
 export type CellKind = "python" | "markdown" | "sql";
-export type CellState = "ok" | "stale" | "error" | "never_run" | "running" | "queued";
+/** v0.2 adds "interrupted" and "dead" (the last run of that cell). */
+export type CellState = "ok" | "stale" | "error" | "never_run" | "running" | "queued" | "interrupted" | "dead";
 
 export interface Cell {
   id: string;
@@ -26,6 +27,8 @@ export interface Actor {
 }
 
 export interface RunSummary {
+  /** v0.2: the output budget cut this run's outputs; a marker output stays last */
+  truncated?: boolean;
   /** Not in contract v0; the server marks profile runs with kind "profile". */
   kind?: string;
   notebook?: string;
@@ -41,6 +44,27 @@ export interface RunSummary {
 export const MIME_TABLE = "application/vnd.ekara.table+json";
 export const MIME_VEGALITE = "application/vnd.vegalite.v5+json";
 export const MIME_ROWCOUNT = "application/vnd.ekara.rowcount+json";
+/** v0.2: an image over 1 MB is stored under .ekara/runs/<run>/media and referenced. */
+export const MIME_IMAGE_REF = "application/vnd.ekara.image-ref+json";
+
+export interface ImageRef {
+  url: string;
+  mime: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+}
+
+export interface SliceSort { col: string; desc: boolean }
+export type SliceOp = "contains" | "eq" | "ne" | "gt" | "lt" | "isnull" | "notnull";
+export interface SliceFilter { col: string; op: SliceOp; value?: unknown }
+export interface SliceResult {
+  columns: { name: string; dtype: string; index?: boolean }[];
+  rows: unknown[][];
+  total_rows: number;
+  filtered_rows: number;
+  source: "kernel" | "output_sample";
+}
 
 export interface TableData {
   name?: string;
@@ -64,6 +88,8 @@ export interface NotebookView {
   revision: number;
   cells: Cell[];
   states: Record<string, CellState>;
+  /** v0.2: e.g. "uses 'customers', which is defined below in cell c7a8b9c (cell 5)" */
+  warnings?: Record<string, string[]>;
   outputs: Record<string, Output[]>;
   last_runs: Record<string, RunSummary>;
 }
@@ -109,6 +135,9 @@ export interface FileEvent {
   sha256?: string;
   overlap?: string[];
   restored_from?: string;
+  /** v0.2 collapse: number of events for this path and the first one's time */
+  count?: number;
+  first_ts?: string;
 }
 
 export interface ScratchFile {
@@ -207,7 +236,7 @@ export interface Methods {
   "notebook.create": [{ path: string }, NotebookView];
   "notebook.open": [{ path: string }, NotebookView];
   "cell.insert": [{ path: string; after: string | null; kind: CellKind; source: string }, { cell: Cell; revision: number }];
-  "cell.update": [{ path: string; id: string; source?: string; kind?: CellKind }, { revision: number }];
+  "cell.update": [{ path: string; id: string; source?: string; kind?: CellKind; meta?: Record<string, string | null> }, { revision: number }];
   "cell.delete": [{ path: string; id: string }, { revision: number }];
   "cell.move": [{ path: string; id: string; index: number }, { revision: number }];
   "notebook.save": [{ path: string }, { revision: number }];
@@ -217,17 +246,18 @@ export interface Methods {
   "kernel.restart": [{ path: string }, Record<string, never>];
   "runs.list": [{ path?: string; cell_id?: string; limit?: number }, RunSummary[]];
   "run.get": [{ run_id: string }, { run: RunSummary; code: string; source?: string; outputs: Output[] }];
-  "data.profile": [{ path: string; cell_id: string; column?: string }, { columns: ColumnProfile[]; rows?: number; name?: string; run_id?: string; source?: "kernel" | "output_sample"; sample_rows?: number; total_rows?: number }];
+  "data.slice": [{ path: string; cell_id: string; name?: string; offset: number; limit: number; sort?: SliceSort[]; filter?: SliceFilter[] }, SliceResult];
+  "data.profile": [{ path: string; cell_id: string; column?: string; record?: boolean }, { columns: ColumnProfile[]; rows?: number; name?: string; run_id?: string; source?: "kernel" | "output_sample"; sample_rows?: number; total_rows?: number }];
   "settings.get": [Record<string, never> | undefined, Settings];
   "settings.update": [Partial<Settings>, Settings];
   "agent.set_key": [{ provider: string; key: string }, { configured: true }];
   "agent.send": [{ path: string; message: string; pins?: string[]; thread_id?: string }, { turn_id: string; thread_id: string }];
   "agent.interrupt": [{ turn_id: string }, Record<string, never>];
   "agent.threads": [{ path: string }, { thread_id: string; title: string; turns: TurnSummary[] }[]];
-  "proposal.accept": [{ proposal_id: string; run?: boolean }, { cells: Cell[]; revision: number; job_id?: string }];
+  "proposal.accept": [{ proposal_id: string; run?: boolean; edits?: { index: number; source: string }[] }, { cells: Cell[]; revision: number; job_id?: string }];
   "proposal.reject": [{ proposal_id: string }, Record<string, never>];
   "turn.get": [{ turn_id: string }, { turn: TurnSummary & Record<string, unknown>; context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[] }];
-  "files.list": [{ limit?: number }, FileEvent[]];
+  "files.list": [{ limit?: number; collapse?: boolean }, FileEvent[]];
   "files.preview": [{ path: string }, { kind: "text" | "image" | "table" | "binary"; text?: string; data_url?: string; table?: TableData; size: number }];
   "files.move": [{ src: string; dst: string }, { event: FileEvent }];
   "files.delete": [{ path: string }, { event: FileEvent }];
@@ -301,7 +331,7 @@ export interface Events {
   "cell.started": { path: string; id: string; run_id?: string };
   "cell.output": { path: string; id: string; output: Output };
   "cell.finished": { path: string; id: string; run: RunSummary; outputs: Output[] };
-  "cell.states": { path: string; states: Record<string, CellState> };
+  "cell.states": { path: string; states: Record<string, CellState>; warnings?: Record<string, string[]> };
   "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent"; conflicts?: string[] };
   "review.finished": { proposal_id: string; review: ReviewSummary };
   "proposal.updated": { proposal_id: string; status: "accepted" | "rejected"; cell_ids?: string[] };

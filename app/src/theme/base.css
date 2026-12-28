@@ -92,6 +92,9 @@ label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--
 .pill.s-running { background: var(--ek-running-soft); color: var(--ek-running); }
 .pill.s-queued { background: var(--ek-queued-soft); color: var(--ek-queued); }
 .pill.s-never_run { background: var(--ek-never-soft); color: var(--ek-never); }
+.pill.s-interrupted { background: var(--ek-stale-soft); color: var(--ek-stale); }
+.pill.s-interrupted .dot { border-radius: 1px; }
+.pill.s-dead { background: var(--ek-error); color: var(--ek-surface); }
 .pill.s-running .dot { animation: ek-pulse 1s ease-in-out infinite; }
 @keyframes ek-pulse { 50% { opacity: 0.25; } }
 @keyframes ek-spin { to { transform: rotate(360deg); } }

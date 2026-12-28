@@ -13,7 +13,7 @@ export function Avatar({ actor, size }: { actor?: Actor; size?: "lg" }) {
   );
 }
 
-const STATE_LABEL: Record<CellState, string> = { ok: "ok", stale: "stale", error: "error", never_run: "never run", running: "running", queued: "queued" };
+const STATE_LABEL: Record<CellState, string> = { ok: "ok", stale: "stale", error: "error", never_run: "never run", running: "running", queued: "queued", interrupted: "interrupted", dead: "kernel died" };
 const STATE_TITLE: Record<CellState, string> = {
   ok: "Output is current for this code and its inputs",
   stale: "Code or an upstream cell changed since this output was produced",
@@ -21,6 +21,8 @@ const STATE_TITLE: Record<CellState, string> = {
   never_run: "This cell has not run in the current kernel",
   running: "Running now",
   queued: "Waiting in the kernel queue",
+  interrupted: "You stopped the last run; its output is partial",
+  dead: "The kernel stopped during the last run; all variables were lost",
 };
 
 export function StateBadge({ state, extra }: { state: CellState; extra?: ReactNode }) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { ColumnProfile, TableData } from "../../rpc/types";
+import type { ColumnProfile, SliceFilter, SliceResult, TableData } from "../../rpc/types";
+import { RpcError } from "../../rpc/client";
 import { formatNumber } from "../../lib/format";
 import { profileTable } from "../../lib/profile";
 import { Icon } from "../common/Icon";
@@ -10,7 +11,6 @@ const ROW_H = 24;
 export const fmtPct = (v: number) => `${v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1)}%`;
 const isNumeric = (dtype: string) => /int|float|double|decimal|number|uint/i.test(dtype);
 
-type Sort = { col: number; dir: 1 | -1 } | null;
 
 /** Parses a column filter: `>5`, `<= 3`, `=x`, `!=x`, `null`, `!null`, or a case-insensitive substring. */
 export function makeFilter(expr: string, numeric: boolean): ((v: unknown) => boolean) | null {
@@ -42,8 +42,24 @@ export function makeFilter(expr: string, numeric: boolean): ((v: unknown) => boo
   return (v) => v !== null && v !== undefined && formatNumber(v).toLowerCase().includes(q);
 }
 
+/** Translates a filter expression into a data.slice filter; null when the core can't express it. */
+export function toSliceFilter(col: string, expr: string): SliceFilter | null | "invalid" {
+  const e = expr.trim();
+  if (!e) return null;
+  if (e === "null") return { col, op: "isnull" };
+  if (e === "!null") return { col, op: "notnull" };
+  const m = /^(>=|<=|!=|>|<|=)\s*(.+)$/.exec(e);
+  if (!m) return { col, op: "contains", value: e };
+  const [, op, raw] = m;
+  if (op === ">=" || op === "<=") return "invalid";
+  const n = Number(raw);
+  const value = raw.trim() !== "" && !Number.isNaN(n) ? n : raw;
+  return { col, op: op === ">" ? "gt" : op === "<" ? "lt" : op === "=" ? "eq" : "ne", value };
+}
+
 function colWidth(name: string, dtype: string, rows: unknown[][], i: number) {
-  let w = Math.max(name.length, dtype.length * 0.85) * 7.4 + 30;
+  // Room for the name plus a sort arrow, and for dtype + sparkline + null badge on the second line.
+  let w = Math.max(name.length * 7.4 + 44, dtype.length * 6.6 + 96);
   for (let r = 0; r < Math.min(rows.length, 60); r++) w = Math.max(w, formatNumber(rows[r][i]).length * 7.3 + 20);
   return Math.round(Math.max(72, Math.min(w, 300)));
 }
@@ -80,8 +96,8 @@ export function Sparkline({ p, width = 80, height = 18 }: { p?: ColumnProfile; w
   return <span className="spark-empty" style={{ width, height }} />;
 }
 
-/** Profiles per (notebook, cell, run): data.profile records a run in the core, so ask once per cell run. */
-const profileCache = new Map<string, Promise<{ cols: ColumnProfile[]; from: "core" | "sample"; sampleRows?: number }>>();
+/** Profiles per (notebook, cell, run): asked once per cell run (and v0.2 profiles don't record runs by default). */
+const profileCache = new Map<string, Promise<{ cols: ColumnProfile[]; from: "core" | "sample"; sampleRows?: number; totalRows?: number }>>();
 
 export interface TableGridProps {
   table: TableData;
@@ -91,28 +107,35 @@ export interface TableGridProps {
   compact?: boolean;
 }
 
+const PAGE = 200;
+type Sort = { col: number; dir: 1 | -1 } | null;
+type Mode = "client" | "server" | "partial"; // partial: the core has no data.slice; sorting the rows shown only
+
 export function TableGrid({ table, source, maxHeight = 340, compact = false }: TableGridProps) {
   const [sort, setSort] = useState<Sort>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState<Record<number, string>>({});
-  const [profiles, setProfiles] = useState<{ cols: ColumnProfile[]; from: "core" | "rows" | "sample"; sampleRows?: number } | null>(null);
+  const [profiles, setProfiles] = useState<{ cols: ColumnProfile[]; from: "core" | "rows" | "sample"; sampleRows?: number; totalRows?: number } | null>(null);
   const call = useApp((s) => s.call);
   const openDrawer = useApp((s) => s.openDrawer);
   const scroller = useRef<HTMLDivElement>(null);
   const cols = table.columns ?? [];
   const rows = table.rows ?? [];
+  const [rowsTotal, colsTotal] = Array.isArray(table.shape) ? table.shape : [rows.length, cols.length];
+  const canServer = !!source && (table.truncated || rows.length < rowsTotal);
+  const [mode, setMode] = useState<Mode>(canServer ? "server" : "client");
   const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, rows, i)), [cols, rows]);
   const ownIndex = cols.some((c) => c.index);
-  const idxW = ownIndex ? 0 : Math.max(40, String(rows.length).length * 8 + 18);
 
+  // ----- profiles
   useEffect(() => {
     let live = true;
-    const local = () => live && setProfiles({ cols: profileTable(table), from: "rows" });
+    const local = () => live && setProfiles({ cols: profileTable({ ...table, rows }), from: "rows" });
     if (!source) { local(); return; }
-    const key = `${source.path}|${source.cell_id}|${source.run_id ?? ""}|${table.shape?.join("x") ?? ""}`;
+    const key = `${source.path}|${source.cell_id}|${source.run_id ?? ""}|${rowsTotal}`;
     let p = profileCache.get(key);
     if (!p) {
-      p = call("data.profile", { path: source.path, cell_id: source.cell_id }).then((r) => ({ cols: r.columns, from: r.source === "output_sample" ? ("sample" as const) : ("core" as const), sampleRows: r.sample_rows }));
+      p = call("data.profile", { path: source.path, cell_id: source.cell_id }).then((r) => ({ cols: r.columns, from: r.source === "output_sample" ? ("sample" as const) : ("core" as const), sampleRows: r.sample_rows, totalRows: r.total_rows }));
       profileCache.set(key, p);
       p.catch(() => profileCache.delete(key));
       if (profileCache.size > 300) profileCache.delete(profileCache.keys().next().value!);
@@ -121,7 +144,61 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
     return () => { live = false; };
   }, [source?.path, source?.cell_id, source?.run_id, table, call]);
 
-  const view = useMemo(() => {
+  // ----- server mode (data.slice): pages of rows for the current sort + filter
+  const sliceFilters = useMemo(() => {
+    const out: SliceFilter[] = [];
+    const invalid: number[] = [];
+    for (const [k, e] of Object.entries(filters)) {
+      const f = toSliceFilter(cols[Number(k)]?.name ?? "", e);
+      if (f === "invalid") invalid.push(Number(k));
+      else if (f) out.push(f);
+    }
+    return { out, invalid };
+  }, [filters, cols]);
+  const queryKey = JSON.stringify([sort, sliceFilters.out]);
+  const pristine = !sort && sliceFilters.out.length === 0;
+  const [pages, setPages] = useState<Record<number, unknown[][]>>({});
+  const [meta, setMeta] = useState<{ filtered: number; total: number; source: SliceResult["source"] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const inflight = useRef(new Set<string>());
+  useEffect(() => {
+    inflight.current.clear();
+    if (mode !== "server") return;
+    if (pristine) {
+      const pre: Record<number, unknown[][]> = {};
+      for (let p = 0; p * PAGE < rows.length; p++) pre[p] = rows.slice(p * PAGE, (p + 1) * PAGE);
+      setPages(pre);
+      setMeta(null);
+    } else {
+      setPages({});
+      setMeta(null);
+    }
+    if (scroller.current) scroller.current.scrollTop = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey, mode]);
+  const fetchPage = (p: number) => {
+    if (!source || mode !== "server") return;
+    const k = `${queryKey}|${p}`;
+    if (inflight.current.has(k) || pages[p]) return;
+    inflight.current.add(k);
+    setLoading(true);
+    call("data.slice", {
+      path: source.path, cell_id: source.cell_id, name: table.name, offset: p * PAGE, limit: PAGE,
+      sort: sort ? [{ col: cols[sort.col].name, desc: sort.dir === -1 }] : undefined,
+      filter: sliceFilters.out.length ? sliceFilters.out : undefined,
+    }).then((r) => {
+      if (!inflight.current.has(k)) return; // stale answer for an older query
+      setPages((cur) => ({ ...cur, [p]: r.rows }));
+      setMeta({ filtered: r.filtered_rows, total: r.total_rows, source: r.source });
+    }, (e) => {
+      // A core without data.slice: fall back to the rows shown, and say so.
+      if (e instanceof RpcError && (e.code === -32601 || /method not found|unknown method/i.test(e.message))) setMode("partial");
+    }).finally(() => { inflight.current.delete(k); setLoading(inflight.current.size > 0); });
+  };
+
+  // ----- client / partial mode: sort + filter in the browser over the rows at hand
+  const clientView = useMemo(() => {
+    if (mode === "server") return null;
     let idx = rows.map((_, i) => i);
     const fs = Object.entries(filters).map(([c, e]) => [Number(c), makeFilter(e, isNumeric(cols[Number(c)]?.dtype ?? ""))] as const).filter(([, f]) => f);
     if (fs.length) idx = idx.filter((r) => fs.every(([c, f]) => f!(rows[r][c])));
@@ -136,33 +213,66 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
       });
     }
     return idx;
-  }, [rows, filters, sort, cols]);
+  }, [rows, filters, sort, cols, mode]);
 
-  const virt = useVirtualizer({ count: view.length, getScrollElement: () => scroller.current, estimateSize: () => ROW_H, overscan: 12 });
+  const count = mode === "server" ? (pristine ? rowsTotal : meta?.filtered ?? 0) : clientView!.length;
+  const virt = useVirtualizer({ count, getScrollElement: () => scroller.current, estimateSize: () => ROW_H, overscan: 16 });
+  const items = virt.getVirtualItems();
+  const first = items[0]?.index ?? 0;
+  const last = items[items.length - 1]?.index ?? 0;
+  useEffect(() => {
+    if (mode !== "server") return;
+    if (!pristine && !meta) { fetchPage(0); return; }
+    for (let p = Math.floor(first / PAGE); p <= Math.floor(last / PAGE); p++) if (p * PAGE < count) fetchPage(p);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first, last, queryKey, mode, count, meta, pristine]);
+  const rowAt = (i: number): { row: unknown[] | undefined; label: number } => {
+    if (mode !== "server") { const r = clientView![i]; return { row: rows[r], label: r }; }
+    return { row: pages[Math.floor(i / PAGE)]?.[i % PAGE], label: i };
+  };
+
+  const idxW = ownIndex ? 0 : Math.max(40, String(Math.max(rowsTotal, 1)).length * 8 + 18);
   const totalW = idxW + widths.reduce((a, b) => a + b, 0);
   const gridCols = `${idxW ? `${idxW}px ` : ""}${widths.map((w) => `${w}px`).join(" ")}`;
   const profileOf = (name: string) => profiles?.cols.find((p) => p.name === name);
   const headerH = compact ? 30 : 52;
   const filterH = filtersOpen ? 30 : 0;
-  const shownRows = rows.length;
-  // files.preview tables may omit shape; fall back to what was sent.
-  const [rowsTotal, colsTotal] = Array.isArray(table.shape) ? table.shape : [rows.length, cols.length];
+  const active = !!sort || Object.values(filters).some((f) => f.trim());
+  const n = (x: number) => x.toLocaleString("en-US");
+  const sampleOnly = meta?.source === "output_sample";
+
+  // The honesty badge (MLE-r1-01, DA-r1-04): what the sort/filter ran over.
+  let badge: { text: string; cls: string; title: string } | null = null;
+  if (active && mode === "server" && meta)
+    badge = sampleOnly
+      ? { text: `sample only (kernel restarted): ${n(meta.filtered)} of ${n(meta.total)} stored rows`, cls: "s-stale", title: "The kernel no longer has this frame, so sort and filter ran over the stored sample of the output." }
+      : { text: `${sort ? "sorted" : "filtered"} over ${n(meta.total)} rows${sliceFilters.out.length ? ` · ${n(meta.filtered)} match` : ""}`, cls: "s-ok", title: "Sort and filter ran in the kernel over the full frame." };
+  else if (active && mode === "server") badge = { text: "querying the full frame…", cls: "s-running", title: "" };
+  else if (active && mode === "partial") badge = { text: `only the ${n(rows.length)} rows shown, not all ${n(rowsTotal)}`, cls: "s-stale", title: "This core cannot sort or filter the full frame, so these results cover the rows sent with the output only." };
+  else if (active && clientView && clientView.length !== rows.length) badge = { text: `${n(clientView.length)} of ${n(rows.length)} match`, cls: "s-running", title: "" };
+
+  const profileLabel = (() => {
+    if (!profiles || compact) return null;
+    if (profiles.from === "sample" && profiles.sampleRows && profiles.totalRows && profiles.sampleRows < profiles.totalRows)
+      return { t: `profile: stored sample (${n(profiles.sampleRows)} of ${n(profiles.totalRows)} rows)`, title: "The kernel no longer has this frame, so the stored output sample was profiled. Null % and stats describe the sample, not the full frame." };
+    if (profiles.from === "rows" && (table.truncated || rows.length < rowsTotal))
+      return { t: `profile: ${n(rows.length)} rows shown`, title: "Profiles computed in the browser from the rows sent, because the core profile was unavailable." };
+    return null;
+  })();
 
   return (
-    <div className="grid-out" data-testid="table-grid">
+    <div className="grid-out" data-testid="table-grid" data-mode={mode}>
       <div className="grid-bar">
         <Icon name="table" size={13} />
         {table.name && <b className="mono">{table.name}</b>}
-        <span className="num">{rowsTotal.toLocaleString("en-US")} rows × {colsTotal} cols</span>
-        {table.truncated && <span className="hint" title="Only the first rows travel with the output; the full frame stays in the kernel.">· first {shownRows.toLocaleString("en-US")} shown</span>}
-        {view.length !== shownRows && <span className="pill s-running num">{view.length.toLocaleString("en-US")} match</span>}
+        <span className="num">{n(rowsTotal)} rows × {colsTotal} cols</span>
+        {(table.truncated || rows.length < rowsTotal) && !active && <span className="hint" title="Only the first rows travel with the output; sorting or filtering asks the kernel for the full frame.">· first {n(rows.length)} sent{mode === "server" ? ", scroll for more" : ""}</span>}
+        {badge && <span className={`pill ${badge.cls} num`} title={badge.title} data-testid="grid-badge">{badge.text}</span>}
+        {loading && <Icon name="restart" size={12} className="spin" />}
         <span style={{ flex: 1 }} />
-        {profiles?.from === "rows" && !compact && <span className="hint" title="Profiles computed in the browser from the rows shown, because the core profile was unavailable">profile: rows shown</span>}
-        {profiles?.from === "sample" && !compact && <span className="hint" title="The kernel no longer has this frame (e.g. after a restart), so the stored output sample was profiled">profile: stored sample{profiles.sampleRows ? ` (${profiles.sampleRows} rows)` : ""}</span>}
-        <button type="button" className={`icon-btn sm${filtersOpen ? " active" : ""}`} title="Filter rows (e.g. >100, =EMEA, null)" aria-label="Filter rows" aria-pressed={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}><Icon name="filter" size={13} /></button>
-        {(sort || Object.values(filters).some(Boolean)) && (
-          <button type="button" className="btn ghost sm" onClick={() => { setSort(null); setFilters({}); }}>Reset</button>
-        )}
+        {profileLabel && <span className="hint" title={profileLabel.title}>{profileLabel.t}</span>}
+        <button type="button" className={`icon-btn sm${filtersOpen ? " active" : ""}`} title="Filter rows (e.g. >100, =EMEA, null, !null, or text)" aria-label="Filter rows" aria-pressed={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}><Icon name="filter" size={13} /></button>
+        {active && <button type="button" className="btn ghost sm" onClick={() => { setSort(null); setFilters({}); }}>Reset</button>}
       </div>
       <div className="grid-scroll" ref={scroller} style={{ maxHeight: maxHeight + headerH + filterH }}>
         <div className="grid-inner" style={{ width: totalW, minWidth: "100%" }}>
@@ -171,20 +281,20 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
             {cols.map((c, i) => {
               const p = profileOf(c.name);
               const num = isNumeric(c.dtype);
-              const s = sort?.col === i ? sort.dir : 0;
+              const sd = sort?.col === i ? sort.dir : 0;
               return (
-                <div key={i} className={`gh${num ? " numc" : ""}${c.index ? " ixc" : ""}`} role="columnheader" title={c.index ? "DataFrame index" : undefined} aria-sort={s === 1 ? "ascending" : s === -1 ? "descending" : "none"}>
-                  <button type="button" className="gh-name" title={`Sort by ${c.name}`}
-                    onClick={() => setSort(s === 0 ? { col: i, dir: 1 } : s === 1 ? { col: i, dir: -1 } : null)}>
+                <div key={i} className={`gh${num ? " numc" : ""}${c.index ? " ixc" : ""}`} role="columnheader" aria-sort={sd === 1 ? "ascending" : sd === -1 ? "descending" : "none"} title={c.index ? "DataFrame index" : undefined}>
+                  <button type="button" className="gh-name" title={`Sort by ${c.name}${mode === "server" ? " (over the full frame)" : ""}`}
+                    onClick={() => setSort(sd === 0 ? { col: i, dir: 1 } : sd === 1 ? { col: i, dir: -1 } : null)}>
                     <span className="gh-label">{c.name || "\u00a0"}</span>
-                    {s !== 0 && <Icon name={s === 1 ? "arrowUp" : "arrowDown"} size={11} />}
+                    {sd !== 0 && <Icon name={sd === 1 ? "arrowUp" : "arrowDown"} size={11} />}
                   </button>
                   {!compact && (
                     <button type="button" className="gh-meta" disabled={!p}
                       title={p ? `${c.dtype} · ${fmtPct(p.null_pct)} null · ${p.distinct.toLocaleString()} distinct. Click for the full profile.` : c.dtype}
                       onClick={() => p && openDrawer({ kind: "profile", source, column: c.name, profile: p, tableName: table.name })}>
                       <span className="gh-dtype">{c.dtype}</span>
-                      <Sparkline p={p} width={Math.max(28, widths[i] - 70)} height={14} />
+                      <Sparkline p={p} width={Math.max(24, widths[i] - (p && p.nulls > 0 ? 112 : 76))} height={14} />
                       {p && p.nulls > 0 && <span className="gh-null" title={`${p.nulls} nulls`}>{fmtPct(p.null_pct)}∅</span>}
                     </button>
                   )}
@@ -195,21 +305,25 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
           {filtersOpen && (
             <div className="grid-filter" style={{ gridTemplateColumns: gridCols }}>
               {!ownIndex && <div />}
-              {cols.map((c, i) => (
-                <input key={i} className="input sm" aria-label={`Filter ${c.name}`} placeholder={isNumeric(c.dtype) ? ">0" : "contains"}
-                  value={filters[i] ?? ""} onChange={(e) => setFilters({ ...filters, [i]: e.target.value })} />
-              ))}
+              {cols.map((c, i) => {
+                const bad = mode === "server" && sliceFilters.invalid.includes(i);
+                return (
+                  <input key={i} className={`input sm${bad ? " invalid" : ""}`} aria-label={`Filter ${c.name}`} aria-invalid={bad || undefined}
+                    title={bad ? "Use > or < (≥ and ≤ are not supported over the full frame)" : undefined}
+                    placeholder={isNumeric(c.dtype) ? ">0" : "contains"} value={filters[i] ?? ""} onChange={(e) => setFilters({ ...filters, [i]: e.target.value })} />
+                );
+              })}
             </div>
           )}
-          <div className="grid-body" style={{ height: virt.getTotalSize(), minHeight: view.length ? undefined : 32 }}>
-            {view.length === 0 && <div className="grid-none">No rows match the filters.</div>}
-            {virt.getVirtualItems().map((vr) => {
-              const r = view[vr.index];
-              const row = rows[r];
+          <div className="grid-body" style={{ height: virt.getTotalSize(), minHeight: count ? undefined : 32 }}>
+            {count === 0 && !(mode === "server" && !pristine && !meta) && <div className="grid-none">No rows match the filters.</div>}
+            {items.map((vr) => {
+              const { row, label } = rowAt(vr.index);
               return (
-                <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}`} role="row" style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
-                  {!ownIndex && <div className="gc idx num">{r}</div>}
+                <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}${row ? "" : " loading"}`} role="row" style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
+                  {!ownIndex && <div className="gc idx num">{label}</div>}
                   {cols.map((c, i) => {
+                    if (!row) return <div key={i} className="gc skel" aria-hidden><span /></div>;
                     const v = row[i];
                     const nul = v === null || v === undefined || (typeof v === "number" && Number.isNaN(v));
                     return (
