@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Cell as CellT, CellKind, CellState, Output, RunSummary } from "../../rpc/types";
 import { useApp } from "../../store/app";
 import { CellEditor } from "./CellEditor";
@@ -22,9 +22,59 @@ export interface CellProps {
   startedAt?: number;
   selected: boolean;
   editing: boolean;
+  warnings?: string[];
 }
 
-export const Cell = memo(function Cell({ cell, index, count, path, state, outputs, lastRun, startedAt, selected, editing }: CellProps) {
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** SQL result name (as=) in the cell header (DA-r1-06). */
+function SqlName({ cellId, value }: { cellId: string; value?: string }) {
+  const setCellMeta = useApp((s) => s.setCellMeta);
+  const [draft, setDraft] = useState(value ?? "");
+  const [err, setErr] = useState(false);
+  useEffect(() => setDraft(value ?? ""), [value]);
+  const commit = async () => {
+    const v = draft.trim();
+    if (v === (value ?? "")) return;
+    if (v && !IDENT.test(v)) { setErr(true); return; }
+    setErr(false);
+    if (!(await setCellMeta(cellId, { as: v || null }))) setDraft(value ?? "");
+  };
+  return (
+    <label className={`sql-name${err ? " invalid" : ""}`} title="Name of the result DataFrame, usable in later cells (as=)">
+      <span>as</span>
+      <input className="mono" value={draft} placeholder={`df_${cellId}`} spellCheck={false} aria-label="SQL result name" aria-invalid={err || undefined} data-testid="sql-name"
+        onChange={(e) => { setDraft(e.target.value); setErr(!!e.target.value.trim() && !IDENT.test(e.target.value.trim())); }}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === "Escape") { setDraft(value ?? ""); setErr(false); (e.target as HTMLInputElement).blur(); } e.stopPropagation(); }} />
+    </label>
+  );
+}
+
+/** "uses 'x', which is defined below in cell c7a8b9c (cell 5)" with the cell id as a link (DA-r1-03). */
+function CellWarnings({ warnings }: { warnings: string[] }) {
+  const select = useApp((s) => s.select);
+  const go = (id: string) => {
+    select(id);
+    const el = document.querySelector<HTMLElement>(`[data-cell-id="${id}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    el?.focus({ preventScroll: true });
+  };
+  return (
+    <div className="cell-warn" role="note" data-testid="cell-warning">
+      <Icon name="alert" size={12} />
+      <div>
+        {warnings.map((w, i) => {
+          const parts = w.split(/(\bc[0-9a-z]{6,}\b)/);
+          return <div key={i}>{parts.map((p, k) => (/^c[0-9a-z]{6,}$/.test(p) ? <button key={k} type="button" className="link-btn mono" onClick={() => go(p)}>{p}</button> : p))}</div>;
+        })}
+        <div className="hint">Run all goes top to bottom, so this cell sees the old value. Move the defining cell above, or run it first.</div>
+      </div>
+    </div>
+  );
+}
+
+export const Cell = memo(function Cell({ cell, index, count, path, state, outputs, lastRun, startedAt, selected, editing, warnings }: CellProps) {
   const select = useApp((s) => s.select);
   const editSource = useApp((s) => s.editSource);
   const runCells = useApp((s) => s.runCells);
@@ -113,7 +163,10 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
               <Avatar actor={lastRun.actor} />
             </span>
           )}
+          {cell.kind === "sql" && <SqlName cellId={cell.id} value={cell.meta.as} />}
+          {warnings && warnings.length > 0 && <span className="pill s-stale" title={warnings.join("\n")}><Icon name="alert" size={10} /> defined below</span>}
           {cell.meta.actor?.startsWith("agent") && <span className="hint" title={`Written by ${cell.meta.actor}`}>agent-written</span>}
+          {cell.meta.actor?.startsWith("user (edited") && <span className="hint" title="You edited the agent's proposal before accepting it">edited proposal</span>}
           <span style={{ flex: 1 }} />
           <div className="cell-tools">
             {lastRun && (
@@ -128,6 +181,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
             <MenuButton items={menu} className="icon-btn sm" title="More" align="right" label="Cell actions"><Icon name="more" size={14} /></MenuButton>
           </div>
         </div>
+        {warnings && warnings.length > 0 && <CellWarnings warnings={warnings} />}
         {showEditor ? (
           <div className="cell-src">
             <CellEditor
@@ -154,8 +208,16 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
         ) : (
           <div className="cell-md prose" onDoubleClick={() => select(cell.id, true)} title="Double-click to edit" dangerouslySetInnerHTML={{ __html: mdHtml }} />
         )}
+        {!isMd && outputs.length > 0 && (state === "stale" || state === "never_run") && (
+          <div className="stale-ribbon" data-testid="stale-ribbon">
+            <Icon name="clock" size={12} />
+            {state === "stale"
+              ? <>Output is out of date: this cell or an input changed since it ran{lastRun ? ` (${relativeTime(lastRun.started_at)})` : ""}.</>
+              : <>Output is from an earlier kernel session{lastRun ? ` (${relativeTime(lastRun.started_at)})` : ""}; it hasn't run in this one.</>}
+          </div>
+        )}
         {!isMd && (
-          <OutputArea outputs={outputs} ctx={{ path, cellId: cell.id, runId: lastRun?.run_id, onAskAgent: () => setComposerDraft(`@${cell.id}.output Fix this error. `) }} />
+          <OutputArea outputs={outputs} ctx={{ path, cellId: cell.id, runId: lastRun?.run_id, truncated: lastRun?.truncated, onAskAgent: () => setComposerDraft(`@${cell.id}.output Fix this error. `) }} />
         )}
       </div>
     </div>

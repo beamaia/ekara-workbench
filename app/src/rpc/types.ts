@@ -164,6 +164,8 @@ export interface UsageRecord {
   model: string;
   tokens: UsageTokens;
   cost: { usd: number | null; source: "reported" | "computed" | "unpriced" | "local" };
+  /** doc 09: context used by this call and the model's window, when the provider reports it */
+  context?: { used: number; window: number };
 }
 
 /** The server sends token totals per group as an object; older fakes sent a number. */

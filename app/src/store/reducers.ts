@@ -51,7 +51,15 @@ export interface TurnData {
   error?: string;
 }
 
+/** One entry per path: the latest event, how many events, and where it went if moved (CV-r1-04, MLE-r1-07). */
+export interface FileEntry extends FileEvent {
+  count: number;
+  first_ts: string;
+  movedTo?: string;
+}
+
 export interface Data {
+  fileIndex: Record<string, FileEntry>;
   notebooks: Record<string, NotebookData>;
   turns: Record<string, TurnData>;
   turnOrder: string[];
@@ -61,7 +69,7 @@ export interface Data {
   runs: RunSummary[];
 }
 
-export const emptyData = (): Data => ({ notebooks: {}, turns: {}, turnOrder: [], proposals: {}, files: [], usageLive: [], runs: [] });
+export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, files: [], usageLive: [], runs: [] });
 
 /** Cell state after a run finishes (v0.2 distinguishes interrupted and dead). */
 export function runState(status: RunSummary["status"]): CellState {
@@ -247,7 +255,7 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
     case "file.changed": {
       const e = p as Events["file.changed"];
       if (d.files.some((f) => f.file_event_id === e.event.file_event_id)) return d;
-      return { ...d, files: [e.event, ...d.files].slice(0, MAX_FILES) };
+      return { ...d, files: [e.event, ...d.files].slice(0, MAX_FILES), fileIndex: foldFile({ ...d.fileIndex }, e.event) };
     }
     case "usage.recorded": {
       const e = p as Events["usage.recorded"];
@@ -286,4 +294,20 @@ export function ghostAnchors(d: Data, path: string, cells: Cell[]): Record<strin
     }
   }
   return out;
+}
+
+/** Folds one event (oldest first) into the per-path index. Server-collapsed entries carry their own count. */
+export function foldFile(index: Record<string, FileEntry>, e: FileEvent): Record<string, FileEntry> {
+  const prev = index[e.path];
+  const n = e.count ?? 1;
+  index[e.path] = { ...e, count: (prev?.count ?? 0) + n, first_ts: prev?.first_ts ?? e.first_ts ?? e.ts, movedTo: undefined };
+  if (e.op === "move" && e.src && index[e.src]) index[e.src] = { ...index[e.src], movedTo: e.path };
+  return index;
+}
+
+/** Builds the index from a files.list result (newest first), collapsed by the server or not. */
+export function buildFileIndex(events: FileEvent[]): Record<string, FileEntry> {
+  const index: Record<string, FileEntry> = {};
+  for (let i = events.length - 1; i >= 0; i--) foldFile(index, events[i]);
+  return index;
 }

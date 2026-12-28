@@ -46,7 +46,14 @@ export function NotebookPane() {
       </div>
     );
   }
-  const counts = Object.values(nb.states).reduce<Record<string, number>>((a, s) => ((a[s] = (a[s] ?? 0) + 1), a), {});
+  // Empty cells (like the one added after running the last cell) don't count as "never run" (CV-r1-11).
+  const counts = nb.cells.reduce<Record<string, number>>((a, c) => {
+    const st = nb.states[c.id] ?? "never_run";
+    if (c.kind === "markdown" || (st === "never_run" && !c.source.trim())) return a;
+    a[st] = (a[st] ?? 0) + 1;
+    return a;
+  }, {});
+  const nWarn = Object.values(nb.warnings ?? {}).filter((w) => w.length).length;
   const busy = nb.kernel === "busy" || (counts.running ?? 0) > 0 || (counts.queued ?? 0) > 0;
   return (
     <div className="nb">
@@ -55,7 +62,8 @@ export function NotebookPane() {
         <span className="nb-path" data-testid="notebook-path">{path}</span>
         <span className="nb-saved hint" data-testid="save-state">{pending ? "saving…" : "saved"}</span>
         <span className="nb-counts">
-          {(["stale", "error", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k.replace("_", " ")}</span> : null)}
+          {(["dead", "error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k === "dead" ? "kernel died" : k.replace("_", " ")}</span> : null)}
+          {nWarn > 0 && <span className="pill s-stale" title="Cells that use a name defined further down"><Icon name="alert" size={10} /> {nWarn} uses before definition</span>}
         </span>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn sm" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom"><Icon name="play" size={11} /> Run all</button>
@@ -75,7 +83,7 @@ export function NotebookPane() {
           {nb.cells.map((c, i) => (
             <div key={c.id} className="cell-wrap">
               <Cell cell={c} index={i} count={nb.cells.length} path={path} state={nb.states[c.id] ?? "never_run"} outputs={nb.outputs[c.id] ?? []}
-                lastRun={nb.lastRuns[c.id]} startedAt={nb.startedAt[c.id]} selected={selected === c.id} editing={editing === c.id} />
+                lastRun={nb.lastRuns[c.id]} startedAt={nb.startedAt[c.id]} selected={selected === c.id} editing={editing === c.id} warnings={nb.warnings?.[c.id]} />
               {ghosts[c.id]?.map((p) => <ProposalView key={p.proposal_id} p={p} variant="ghost" />)}
             </div>
           ))}

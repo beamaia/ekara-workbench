@@ -122,3 +122,16 @@
 .review-mini.r-ok { background: var(--ek-ok-soft); color: var(--ek-ok); }
 .review-mini.r-concerns { background: var(--ek-stale-soft); color: var(--ek-stale); }
 .review-mini.r-reject { background: var(--ek-error-soft); color: var(--ek-error); }
+
+/* Out-of-date outputs (DA-r1-09): dimmed under a ribbon that says why. */
+.stale-ribbon { display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: var(--ek-fs-xs); color: var(--ek-stale); background: var(--ek-stale-soft); border-top: 1px solid var(--ek-border); }
+/* Grayscale and a hatched edge rather than opacity, so text keeps AA contrast. */
+.cell.st-stale .outputs, .cell.st-never_run .outputs { filter: grayscale(0.85); background: var(--ek-surface-2); box-shadow: inset 3px 0 0 var(--ek-stale-soft); }
+.kernel-lost { border: 0; cursor: pointer; }
+
+.sql-name { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ek-fs-xs); color: var(--ek-text-muted); }
+.sql-name input { width: 120px; height: 20px; padding: 0 5px; font-size: 11px; border: 1px solid var(--ek-border); border-radius: 4px; background: var(--ek-surface); color: var(--ek-text); }
+.sql-name input:focus { outline: none; border-color: var(--ek-focus); }
+.sql-name.invalid input { border-color: var(--ek-error); }
+.cell-warn { display: flex; gap: 8px; align-items: flex-start; padding: 6px 12px; font-size: var(--ek-fs-sm); background: var(--ek-stale-soft); color: var(--ek-text); border-bottom: 1px solid var(--ek-border); }
+.cell-warn > svg { color: var(--ek-stale); flex: none; margin-top: 3px; }

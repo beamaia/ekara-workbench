@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp, errorText, type Drawer } from "../../store/app";
 import type { ColumnProfile, Output, RunSummary, TableData } from "../../rpc/types";
-import { DrawerShell, Avatar, copyText } from "../common/bits";
+import { DrawerShell, Avatar, Dialog, copyText } from "../common/bits";
+import { ZoomSurface, ZoomToolbar, type ViewerImage } from "../outputs/ImageViewer";
 import { Icon } from "../common/Icon";
 import { OutputArea } from "../outputs/OutputArea";
 import { TableGrid, fmtPct } from "../outputs/TableGrid";
@@ -130,23 +131,61 @@ function ProfileDrawer({ d, onClose }: { d: Extract<Drawer, { kind: "profile" }>
 function FileDrawer({ path, abs, onClose }: { path: string; abs?: string; onClose: () => void }) {
   const call = useApp((s) => s.call);
   const toast = useApp((s) => s.toast);
-  const [r, setR] = useState<{ kind: string; text?: string; data_url?: string; table?: TableData; size: number } | null>(null);
+  const openDrawer = useApp((s) => s.openDrawer);
+  const [r, setR] = useState<{ kind: string; text?: string; data_url?: string; table?: TableData; size: number; abs_path?: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState({ w: 0, h: 0, zoom: 1 });
+  const [moving, setMoving] = useState(false);
+  const [dst, setDst] = useState(path);
+  const [deleting, setDeleting] = useState(false);
+  const surfaceBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
     call("files.preview", { path }).then(setR, (e) => setErr(errorText(e)));
   }, [path, call]);
+  const absPath = abs ?? r?.abs_path ?? path;
+  const img: ViewerImage | null = r?.kind === "image" && r.data_url ? { src: r.data_url, alt: path, bytes: r.size, path, filename: path.split("/").pop() } : null;
   return (
-    <DrawerShell title={<span className="mono">{path}</span>} subtitle={abs} onClose={onClose}
-      actions={<button type="button" className="btn sm" onClick={() => void copyText(abs ?? path).then(() => toast("Path copied", "ok"))}><Icon name="copy" size={12} /> Copy path</button>}>
-      <div data-testid="file-preview">
+    <DrawerShell title={<span className="mono">{path}</span>} subtitle={absPath} onClose={onClose}
+      actions={
+        <div className="drawer-actions">
+          <button type="button" className="btn sm" onClick={() => void copyText(absPath).then(() => toast("Path copied", "ok"))}><Icon name="copy" size={12} /> Copy path</button>
+          <button type="button" className="btn sm" onClick={() => { setDst(path); setMoving(true); }}><Icon name="move" size={12} /> Move</button>
+          <button type="button" className="btn sm danger" onClick={() => setDeleting(true)}><Icon name="trash" size={12} /> Delete</button>
+        </div>
+      }>
+      <div data-testid="file-preview" className="file-preview">
         {err && <div className="empty"><Icon name="alert" size={22} /><strong>No preview</strong><span>{err}</span></div>}
         {!r && !err && <div className="empty">Loading…</div>}
         {r && <div className="hint" style={{ marginBottom: 8 }}>{r.kind} · {formatBytes(r.size)}</div>}
         {r?.kind === "text" && <pre className="code-block" style={{ maxHeight: "none" }}>{r.text}</pre>}
-        {r?.kind === "image" && r.data_url && <img className="file-img" src={r.data_url} alt={path} />}
+        {img && (
+          <div className="preview-viewer" ref={surfaceBox}>
+            <ZoomToolbar surface={() => surfaceBox.current?.querySelector<HTMLElement>(".zoom-surface") ?? null} info={info} img={img} />
+            <ZoomSurface img={img} onInfo={setInfo} height="min(70vh, 640px)" />
+            <span className="hint">Scroll to zoom · drag to pan · double-click toggles fit / 100%</span>
+          </div>
+        )}
         {r?.kind === "table" && r.table && <TableGrid table={r.table} maxHeight={520} />}
-        {r?.kind === "binary" && <div className="empty"><Icon name="file" size={22} /><strong>Binary file</strong><span>No preview for this type. Copy the path to open it elsewhere.</span></div>}
+        {r?.kind === "binary" && (
+          <div className="empty"><Icon name="file" size={22} /><strong>Binary file · {formatBytes(r.size)}</strong>
+            <span>Ekara can't show this type. The absolute path is above; copy it to open the file in another program. Opening in the OS default app comes with the desktop app.</span>
+          </div>
+        )}
       </div>
+      {moving && (
+        <Dialog title="Move or rename" onClose={() => setMoving(false)}
+          footer={<><button type="button" className="btn" onClick={() => setMoving(false)}>Cancel</button>
+            <button type="button" className="btn primary" disabled={!dst.trim() || dst === path} onClick={() => void call("files.move", { src: path, dst: dst.trim() }).then(() => { toast(`Moved to ${dst}`, "ok"); setMoving(false); openDrawer({ kind: "file", path: dst.trim() }); }, (e) => toast(`Move failed: ${errorText(e)}`, "error"))}>Move</button></>}>
+          <label className="field">New path, relative to the project<input className="input mono" value={dst} onChange={(e) => setDst(e.target.value)} autoFocus /></label>
+        </Dialog>
+      )}
+      {deleting && (
+        <Dialog title="Delete to trash?" onClose={() => setDeleting(false)}
+          footer={<><button type="button" className="btn" onClick={() => setDeleting(false)}>Cancel</button>
+            <button type="button" className="btn primary" onClick={() => void call("files.delete", { path }).then(() => { toast(`Moved ${path} to .ekara/trash`, "ok"); setDeleting(false); onClose(); }, (e) => toast(`Delete failed: ${errorText(e)}`, "error"))}>Move to trash</button></>}>
+          <span><code>{path}</code> moves to <code>.ekara/trash</code>. You can restore it from the files panel.</span>
+        </Dialog>
+      )}
     </DrawerShell>
   );
 }

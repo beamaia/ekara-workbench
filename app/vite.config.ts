@@ -29,6 +29,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/rpc": { target: `ws://127.0.0.1:${backendPort}`, ws: true },
+      "/media": { target: `http://127.0.0.1:${backendPort}` },
     },
   },
   test: {

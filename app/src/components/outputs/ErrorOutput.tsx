@@ -7,6 +7,19 @@ import { copyText } from "../common/bits";
 export function ErrorOutput({ ename, evalue, traceback, onAskAgent }: { ename: string; evalue: string; traceback: string[]; onAskAgent?: () => void }) {
   const [open, setOpen] = useState(false);
   const frames = traceback.length;
+  if (ename === "KernelDied" || ename === "Interrupted" || ename === "KeyboardInterrupt") {
+    const dead = ename === "KernelDied";
+    return (
+      <div className={`err-out ${dead ? "dead" : "interrupted"}`} data-testid={dead ? "kernel-died" : "interrupted"} role="status">
+        <div className="err-head">
+          <Icon name={dead ? "alert" : "stop"} size={14} />
+          <span className="err-name">{dead ? "Kernel died" : "Interrupted"}</span>
+        </div>
+        <div className="err-msg">{stripAnsi(evalue) || (dead ? "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel." : "You stopped this run. Output above is partial.")}</div>
+        {dead && <div className="hint">Other cells now show <b>never run</b> because their variables went with the kernel. Their old outputs stay visible and citable. Run all to rebuild state.</div>}
+      </div>
+    );
+  }
   return (
     <div className="err-out" data-testid="error-output">
       <div className="err-head">

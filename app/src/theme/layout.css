@@ -73,3 +73,7 @@ body.resizing-h { cursor: row-resize; user-select: none; }
 
 .boot { display: grid; place-items: center; height: 100%; color: var(--ek-text-muted); }
 .boot-card { display: grid; gap: 12px; justify-items: center; text-align: center; max-width: 440px; padding: 24px; }
+.theme-seg { display: inline-flex; padding: 2px; gap: 1px; border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-surface-2); }
+.theme-btn { display: grid; place-items: center; width: 24px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ek-text-muted); cursor: pointer; }
+.theme-btn:hover { color: var(--ek-text); }
+.theme-btn.on { background: var(--ek-surface); color: var(--ek-accent-text); box-shadow: 0 0 0 1px var(--ek-border); }

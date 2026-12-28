@@ -1,4 +1,6 @@
 import { useApp, selectToday, resolvedTheme } from "../../store/app";
+
+const systemTheme = () => (typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 import { Icon } from "../common/Icon";
 import { MenuButton, type MenuItem } from "../common/bits";
 import { formatUsd } from "../../lib/format";
@@ -20,6 +22,8 @@ export function TitleBar() {
   const conn = useApp((s) => s.conn);
   const kernel = useApp((s) => (s.activePath ? s.notebooks[s.activePath]?.kernel : undefined));
   const activePath = useApp((s) => s.activePath);
+  const kernelLost = useApp((s) => (s.activePath ? !!s.kernelLost[s.activePath] : false));
+  const dismissKernelLost = useApp((s) => s.dismissKernelLost);
   const today = useApp(selectToday);
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
@@ -67,8 +71,14 @@ export function TitleBar() {
       {activePath && (
         <span className={`kernel-status k-${kernel ?? "idle"}`} data-testid="kernel-status" title={`Python kernel for ${activePath}`}>
           <span className="kdot" />
-          kernel {kernel ?? "idle"}
+          kernel {kernel === "dead" ? "died" : kernel ?? "idle"}
         </span>
+      )}
+      {activePath && kernelLost && kernel !== "dead" && (
+        <button type="button" className="pill s-stale kernel-lost" data-testid="kernel-lost" title="The kernel died and restarted. Variables from before are gone; run the cells you need again. Click to dismiss."
+          onClick={() => dismissKernelLost(activePath)}>
+          <Icon name="alert" size={11} /> kernel restarted · variables lost
+        </button>
       )}
       {conn !== "open" && (
         <span className={`conn-banner${conn === "closed" || conn === "unauthorized" ? " closed" : ""}`} role="status">
@@ -95,12 +105,15 @@ export function TitleBar() {
         <span className="tb-sep" />
         <button type="button" className={`icon-btn${leftOpen ? "" : " off"}`} title={leftOpen ? "Hide notebooks and files" : "Show notebooks and files"} aria-pressed={leftOpen} aria-label="Toggle files column" onClick={() => toggleColumn("left")}><Icon name="sidebar" /></button>
         <button type="button" className={`icon-btn${rightOpen ? "" : " off"}`} title={rightOpen ? "Hide chat and inspector" : "Show chat and inspector"} aria-pressed={rightOpen} aria-label="Toggle chat column" onClick={() => toggleColumn("right")}><Icon name="panel" /></button>
-        <button type="button" className="icon-btn" data-testid="theme-toggle"
-          title={`Theme: ${theme === "system" ? `system (${resolved})` : theme}. Click for ${resolved === "dark" ? "light" : "dark"}.`}
-          aria-label={`Switch to ${resolved === "dark" ? "light" : "dark"} theme`}
-          onClick={() => setTheme(resolved === "dark" ? "light" : "dark")}>
-          <Icon name={resolved === "dark" ? "sun" : "moon"} />
-        </button>
+        <div className="theme-seg" role="radiogroup" aria-label="Theme" data-testid="theme-toggle" data-resolved={resolved}>
+          {(["system", "light", "dark"] as const).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={theme === t} className={`theme-btn${theme === t ? " on" : ""}`} data-testid={`theme-${t}`}
+              title={t === "system" ? `Follow the system (now ${systemTheme()})` : `${t[0].toUpperCase()}${t.slice(1)} theme`} aria-label={t === "system" ? "Follow system theme" : `${t} theme`}
+              onClick={() => setTheme(t)}>
+              <Icon name={t === "system" ? "monitor" : t === "light" ? "sun" : "moon"} size={13} />
+            </button>
+          ))}
+        </div>
         <button type="button" className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)} data-testid="open-settings">
           <Icon name="gear" />
         </button>

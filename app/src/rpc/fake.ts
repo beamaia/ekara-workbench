@@ -602,7 +602,7 @@ export class FakeBackend {
       end = stream(turn.answer, 520);
     }
     const [provider, ...rest] = this.settings.model.split("/");
-    const rec: UsageRecord = { ts: new Date().toISOString(), feature: "chat", turn_id, provider, model: rest.join("/"), tokens: { input: 100, cache_read: 0, cache_write: 0, output: 20, thinking: null }, cost: { usd: 0, source: "computed" } };
+    const rec: UsageRecord = { ts: new Date().toISOString(), feature: "chat", turn_id, provider, model: rest.join("/"), tokens: { input: 100, cache_read: 0, cache_write: 0, output: 20, thinking: null }, cost: { usd: 0, source: "computed" }, context: { used: 2400 + this.turns.size * 1800, window: 200_000 } };
     turn.usage = [rec];
     turn.context = this.buildContext(nb, message, pins);
     this.later(end + 60, () => {

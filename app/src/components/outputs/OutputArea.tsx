@@ -1,6 +1,10 @@
 import { memo, useState } from "react";
 import type { Output, RowCountData, TableData } from "../../rpc/types";
-import { MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE } from "../../rpc/types";
+import { MIME_IMAGE_REF, MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE, type ImageRef } from "../../rpc/types";
+import { mediaUrl } from "../../rpc/client";
+import { Lightbox, type ViewerImage } from "./ImageViewer";
+import { useApp } from "../../store/app";
+import { formatBytes } from "../../lib/format";
 import { joinText } from "../../store/reducers";
 import { renderMarkdown } from "../../lib/markdown";
 import { AnsiText } from "./Ansi";
@@ -10,22 +14,62 @@ import { RowCountStrip } from "./RowCountStrip";
 import { TableGrid } from "./TableGrid";
 import { VegaView } from "./VegaView";
 import { ErrorBoundary } from "../common/ErrorBoundary";
+import { Icon } from "../common/Icon";
 
 export interface OutputCtx {
   path?: string;
   cellId?: string;
   runId?: string;
+  /** v0.2: the output budget cut this run's outputs */
+  truncated?: boolean;
   onAskAgent?: () => void;
+  openImage?: (img: ViewerImage) => void;
 }
 
 const str = (v: unknown) => (Array.isArray(v) ? v.join("") : typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
-function ImageOut({ src, alt }: { src: string; alt: string }) {
-  const [zoom, setZoom] = useState(false);
+/** The image carried by an output, if any (PNG, JPEG, SVG, or a v0.2 image-ref to a stored file). */
+export function imageOf(o: Output, i: number): ViewerImage | null {
+  if (o.output_type !== "display_data" && o.output_type !== "execute_result") return null;
+  const d = o.data ?? {};
+  const alt = `Output ${i + 1}`;
+  if (d[MIME_IMAGE_REF]) {
+    const r = d[MIME_IMAGE_REF] as ImageRef;
+    const m = /^\/media\/([^/]+)\/(.+)$/.exec(r.url);
+    return { src: mediaUrl(r.url), alt, width: r.width, height: r.height, bytes: r.bytes, mime: r.mime, path: m ? `.ekara/runs/${m[1]}/media/${m[2]}` : undefined };
+  }
+  if (d["image/png"]) return { src: `data:image/png;base64,${str(d["image/png"]).trim()}`, alt, mime: "image/png" };
+  if (d["image/jpeg"]) return { src: `data:image/jpeg;base64,${str(d["image/jpeg"]).trim()}`, alt, mime: "image/jpeg" };
+  if (d["image/svg+xml"]) return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(str(d["image/svg+xml"]))}`, alt, mime: "image/svg+xml" };
+  return null;
+}
+
+function ImageOut({ img, onOpen }: { img: ViewerImage; onOpen: () => void }) {
   return (
-    <button type="button" className={`img-out${zoom ? " zoom" : ""}`} onClick={() => setZoom(!zoom)} title={zoom ? "Click to fit" : "Click to zoom"}>
-      <img src={src} alt={alt} />
-    </button>
+    <div className="img-wrap">
+      <button type="button" className={`img-out${img.mime === "image/svg+xml" ? "" : " raster"}`} onClick={onOpen} title="Open in the viewer (zoom, pan, download)" data-testid="image-output">
+        <img src={img.src} alt={img.alt} width={img.width} height={img.height} />
+      </button>
+      {img.bytes !== undefined && <div className="img-ref-meta hint num">{img.width} × {img.height} · {formatBytes(img.bytes)} · stored as a file{img.path ? <> (<code>{img.path}</code>)</> : null}</div>}
+    </div>
+  );
+}
+
+/** More than 4 images in one output: a thumbnail grid, collapsed after two rows (CV-r1-03). */
+function Gallery({ images, onOpen }: { images: ViewerImage[]; onOpen: (i: number) => void }) {
+  const [all, setAll] = useState(false);
+  return (
+    <div className="gallery-wrap" data-testid="image-gallery">
+      <div className="gallery-head hint">{images.length} images · click one to zoom; ← → in the viewer to step through</div>
+      <div className={`gallery${all ? " all" : ""}`}>
+        {images.map((img, i) => (
+          <button key={i} type="button" className="thumb" onClick={() => onOpen(i)} title={`${img.alt}${img.width ? ` · ${img.width}×${img.height}` : ""}`}>
+            <img src={img.src} alt={img.alt} loading="lazy" />
+          </button>
+        ))}
+      </div>
+      <button type="button" className="btn ghost sm" onClick={() => setAll(!all)} data-testid="gallery-toggle">{all ? "Show fewer" : `Show all ${images.length}`}</button>
+    </div>
   );
 }
 
@@ -34,9 +78,8 @@ function Rich({ data, ctx, index }: { data: Record<string, unknown>; ctx: Output
   if (data[MIME_TABLE]) return <TableGrid table={data[MIME_TABLE] as TableData} source={ctx.path && ctx.cellId ? { path: ctx.path, cell_id: ctx.cellId, run_id: ctx.runId } : undefined} />;
   if (data[MIME_VEGALITE]) return <VegaView spec={data[MIME_VEGALITE] as Record<string, unknown>} cellId={ctx.cellId} />;
   if (data["text/html"]) return <HtmlFrame html={str(data["text/html"])} />;
-  if (data["image/png"]) return <ImageOut src={`data:image/png;base64,${str(data["image/png"]).trim()}`} alt={`Output ${index + 1}`} />;
-  if (data["image/jpeg"]) return <ImageOut src={`data:image/jpeg;base64,${str(data["image/jpeg"]).trim()}`} alt={`Output ${index + 1}`} />;
-  if (data["image/svg+xml"]) return <ImageOut src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(str(data["image/svg+xml"]))}`} alt={`Output ${index + 1}`} />;
+  const img = imageOf({ output_type: "display_data", data }, index);
+  if (img) return <ImageOut img={img} onOpen={() => ctx.openImage?.(img)} />;
   if (data["text/markdown"]) return <div className="prose md-out" dangerouslySetInnerHTML={{ __html: renderMarkdown(str(data["text/markdown"])) }} />;
   if (data["text/latex"]) return <div className="prose md-out" dangerouslySetInnerHTML={{ __html: renderMarkdown(`$$${str(data["text/latex"]).replace(/^\$+|\$+$/g, "")}$$`) }} />;
   if (data["application/json"]) return <pre className="code-block">{JSON.stringify(data["application/json"], null, 2)}</pre>;
@@ -45,17 +88,36 @@ function Rich({ data, ctx, index }: { data: Record<string, unknown>; ctx: Output
   return <div className="hint">No renderer for {types.join(", ") || "empty output"}.</div>;
 }
 
+const TRUNC_RE = /\[ekara\] output truncated[^\n]*/;
+
 export const OutputArea = memo(function OutputArea({ outputs, ctx }: { outputs: Output[]; ctx: OutputCtx }) {
+  const [viewer, setViewer] = useState<{ images: ViewerImage[]; index: number } | null>(null);
+  const openDrawer = useApp((s) => s.openDrawer);
   if (!outputs.length) return null;
+  const images = outputs.map(imageOf);
+  const imgList = images.filter((x): x is ViewerImage => !!x);
+  const asGallery = imgList.length > 4;
+  const firstImg = images.findIndex(Boolean);
+  const openImage = (img: ViewerImage) => setViewer({ images: imgList, index: Math.max(0, imgList.findIndex((x) => x.src === img.src)) });
+  const c2: OutputCtx = { ...ctx, openImage };
+  const markerText = outputs.map((o) => (o.output_type === "stream" ? joinText(o.text) : o.output_type !== "error" ? str((o as { data?: Record<string, unknown> }).data?.["text/plain"] ?? "") : "")).join("\n").match(TRUNC_RE)?.[0];
   return (
     <div className="outputs" data-testid="cell-outputs">
+      {(ctx.truncated || markerText) && (
+        <div className="trunc-banner" role="note" data-testid="truncated-banner">
+          <Icon name="alert" size={13} />
+          <span><b>Output truncated.</b> {markerText ? markerText.replace("[ekara] ", "").replace(/^output truncated/, "The output budget was reached") : "The output budget was reached"}. Later output was not kept; write large results to a file instead.</span>
+        </div>
+      )}
       {outputs.map((o, i) => {
+        if (asGallery && images[i]) return i === firstImg ? <Gallery key="gallery" images={imgList} onOpen={(k) => setViewer({ images: imgList, index: k })} /> : null;
         if (o.output_type === "stream") return <AnsiText key={i} text={joinText(o.text)} className={o.name === "stderr" ? "stderr" : "stdout"} />;
         if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} />;
         if (o.output_type === "display_data" || o.output_type === "execute_result")
-          return <div key={i} className="out-item"><ErrorBoundary label={`Output ${i + 1} (${Object.keys(o.data ?? {})[0] ?? "empty"})`} compact><Rich data={o.data ?? {}} ctx={ctx} index={i} /></ErrorBoundary></div>;
+          return <div key={i} className="out-item"><ErrorBoundary label={`Output ${i + 1} (${Object.keys(o.data ?? {})[0] ?? "empty"})`} compact><Rich data={o.data ?? {}} ctx={c2} index={i} /></ErrorBoundary></div>;
         return <pre key={i} className="code-block">{JSON.stringify(o, null, 2)}</pre>;
       })}
+      {viewer && <Lightbox images={viewer.images} index={viewer.index} onClose={() => setViewer(null)} onOpenFile={(path) => openDrawer({ kind: "file", path })} />}
     </div>
   );
 });

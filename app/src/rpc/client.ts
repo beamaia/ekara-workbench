@@ -227,3 +227,11 @@ export function websocketFactory(token: string | null, loc: Location = window.lo
   const url = `${proto}//${loc.host}/rpc${token ? `?token=${encodeURIComponent(token)}` : ""}`;
   return () => new WebSocket(url) as unknown as SocketLike;
 }
+
+/** URL for an output media file (v0.2 image-ref): relative /media URLs get the access token. */
+export function mediaUrl(url: string, storage: Storage | null = typeof sessionStorage !== "undefined" ? sessionStorage : null): string {
+  if (/^(data:|blob:|https?:)/.test(url)) return url;
+  const token = storage?.getItem(TOKEN_KEY);
+  if (!token) return url;
+  return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+}

@@ -25,10 +25,52 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 
 /* HTML, images, markdown */
 .html-frame { width: 100%; border: 0; display: block; background: transparent; }
-.img-out { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; max-width: 100%; }
-.img-out img { max-width: 100%; max-height: 420px; display: block; border-radius: var(--ek-radius-sm); }
-.img-out.zoom { cursor: zoom-out; }
-.img-out.zoom img { max-height: none; }
+.img-wrap { display: grid; gap: 4px; justify-items: start; }
+.img-out { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; max-width: 100%; border-radius: var(--ek-radius-sm); }
+.img-out img { max-width: 100%; max-height: 420px; width: auto; height: auto; display: block; border-radius: var(--ek-radius-sm); }
+/* Raster figures (matplotlib, PIL) are opaque; in dark mode give them a quiet card edge, never invert. */
+[data-theme="dark"] .img-out.raster img, [data-theme="dark"] .thumb img { box-shadow: 0 0 0 1px var(--ek-border-strong); }
+.img-ref-meta { font-size: var(--ek-fs-xs); }
+.gallery-wrap { display: grid; gap: 6px; justify-items: start; }
+.gallery-head { font-size: var(--ek-fs-xs); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; width: 100%; max-height: calc(2 * 104px + 6px); overflow: hidden; }
+.gallery.all { max-height: none; }
+.thumb { padding: 0; border: 1px solid var(--ek-border); border-radius: var(--ek-radius-sm); background: var(--ek-surface-2); aspect-ratio: 1; overflow: hidden; cursor: zoom-in; }
+.thumb:hover { border-color: var(--ek-focus); }
+.thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* Truncation marker (CV-r1-01, MLE-r1-06): first thing in the output, not buried at the end. */
+.trunc-banner { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-radius: var(--ek-radius); background: var(--ek-stale-soft); color: var(--ek-text); font-size: var(--ek-fs-sm); border: 1px solid color-mix(in srgb, var(--ek-stale) 40%, var(--ek-border)); }
+.trunc-banner svg { color: var(--ek-stale); flex: none; margin-top: 2px; }
+
+/* Interrupted and kernel-died cards (MLE-r1-03, MLE-r1-04) */
+.err-out.interrupted { background: var(--ek-stale-soft); border-color: color-mix(in srgb, var(--ek-stale) 40%, var(--ek-border)); }
+.err-out.interrupted .err-head { color: var(--ek-stale); }
+.err-out.dead { border-width: 1px 1px 1px 4px; border-left-color: var(--ek-error); }
+.err-msg { font-size: var(--ek-fs-md); color: var(--ek-text); }
+
+/* Image viewer */
+.lightbox { position: fixed; inset: 0; z-index: 80; display: grid; grid-template-rows: auto 1fr auto; background: var(--ek-bg); outline: none; animation: ek-fade 0.12s ease-out; }
+.lightbox-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--ek-border); background: var(--ek-surface); }
+.lightbox-title { font-weight: 600; white-space: nowrap; }
+.lightbox-head .zoom-bar { flex: 1; }
+.lightbox-body { position: relative; min-height: 0; display: flex; }
+.lightbox-body .zoom-surface { flex: 1; }
+.lightbox-hint { text-align: center; padding: 6px; font-size: var(--ek-fs-xs); border-top: 1px solid var(--ek-border); background: var(--ek-surface); }
+.lb-nav { position: absolute; top: 50%; z-index: 2; transform: translateY(-50%); width: 36px; height: 56px; border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-surface); color: var(--ek-text); cursor: pointer; display: grid; place-items: center; box-shadow: var(--ek-shadow); }
+.lb-nav:disabled { opacity: 0.35; cursor: default; }
+.lb-nav.prev { left: 12px; } .lb-nav.next { right: 12px; }
+.flip { transform: scaleX(-1); }
+.zoom-surface { position: relative; overflow: hidden; cursor: grab; touch-action: none; user-select: none;
+  background-color: var(--ek-surface-2);
+  background-image: linear-gradient(45deg, var(--ek-surface-3) 25%, transparent 25%), linear-gradient(-45deg, var(--ek-surface-3) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--ek-surface-3) 75%), linear-gradient(-45deg, transparent 75%, var(--ek-surface-3) 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.zoom-surface:active { cursor: grabbing; }
+.zoom-surface img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; box-shadow: 0 0 0 1px var(--ek-border-strong); }
+.zoom-surface img.pixelated { image-rendering: pixelated; }
+.zoom-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.zoom-pct { min-width: 44px; text-align: center; font-size: var(--ek-fs-sm); }
+.zoom-meta { font-size: var(--ek-fs-xs); color: var(--ek-text-muted); }
 .md-out { padding: 2px 0; }
 
 /* Row-count strip (TR-06) */
@@ -105,3 +147,6 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .tv-n { text-align: right; color: var(--ek-text-muted); }
 .drawer-code { border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-code-bg); }
 .file-img { max-width: 100%; border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-surface); }
+.drawer-actions { display: flex; gap: 6px; }
+.preview-viewer { display: grid; gap: 6px; }
+.preview-viewer .zoom-surface { border: 1px solid var(--ek-border); border-radius: var(--ek-radius); }

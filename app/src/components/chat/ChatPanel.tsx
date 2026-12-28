@@ -9,6 +9,7 @@ import { extractPins, insertMention, mentionAt, mentionOptions, type MentionOpti
 import type { Estimate } from "../../rpc/types";
 import { Icon } from "../common/Icon";
 import { ProposalView } from "./ProposalView";
+import { ContextMeter } from "./ContextMeter";
 
 function ToolRow({ t }: { t: TurnData["tools"][string] }) {
   const [open, setOpen] = useState(false);
@@ -100,6 +101,8 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
 });
 
 /** Debounced agent.estimate for the draft (CX-03 / UC-07). */
+const EMPTY: never[] = [];
+
 function useEstimate(draft: string): Estimate | null {
   const call = useApp((s) => s.call);
   const path = useApp((s) => s.activePath);
@@ -129,6 +132,12 @@ function Composer() {
   const [active, setActive] = useState(0);
   const [sending, setSending] = useState(false);
   const estimate = useEstimate(draft);
+  const ctxRecords = useApp((s) => {
+    const th = s.activePath ? s.activeThread[s.activePath] : undefined;
+    if (!th) return EMPTY;
+    const t = [...s.turnOrder].reverse().map((id) => s.turns[id]).find((x) => x.thread_id === th && x.usage.length);
+    return t?.usage ?? EMPTY;
+  });
   const options: MentionOption[] = useMemo(
     () => (mention && nb ? mentionOptions(nb.cells, (id) => (nb.outputs[id]?.length ?? 0) > 0, mention.query) : []),
     [mention, nb],
@@ -213,6 +222,7 @@ function Composer() {
       <div className="composer-hint hint">
         <span><kbd>↵</kbd> send · <kbd>⇧</kbd><kbd>↵</kbd> newline · <kbd>@</kbd> pin</span>
         <span style={{ flex: 1 }} />
+        <ContextMeter records={ctxRecords} model={settings?.model} />
         {streaming && <span>agent working…</span>}
         {estimate && !streaming && (
           <span className="estimate num" data-testid="estimate" title={`Pre-send estimate for ${estimate.model}: ${estimate.blocks.map((b) => `${b.label} ${b.tokens}`).join(" · ")}. About 4 characters per token; input of the first request only.`}>

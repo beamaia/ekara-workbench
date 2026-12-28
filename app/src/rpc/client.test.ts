@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DISCONNECTED, RpcClient, RpcError, resolveToken, type SocketLike } from "./client";
+import { DISCONNECTED, RpcClient, RpcError, mediaUrl, resolveToken, type SocketLike } from "./client";
 import { FakeBackend } from "./fake";
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -125,5 +125,13 @@ describe("resolveToken", () => {
     expect(replace).toHaveBeenCalledWith(null, "", "/?fake=0");
     // Later loads without the query param fall back to sessionStorage.
     expect(resolveToken({ href: "http://127.0.0.1:8765/" } as Location, storage, null)).toBe("abc123");
+  });
+});
+
+describe("mediaUrl", () => {
+  it("adds the token to /media URLs and leaves data URLs alone", () => {
+    const storage = { getItem: () => "tok 1" } as unknown as Storage;
+    expect(mediaUrl("/media/r1/0.png", storage)).toBe("/media/r1/0.png?token=tok%201");
+    expect(mediaUrl("data:image/png;base64,xx", storage)).toBe("data:image/png;base64,xx");
   });
 });

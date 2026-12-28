@@ -71,3 +71,14 @@ describe("format", () => {
     expect(formatDuration(63)).toBe("1m 03s");
   });
 });
+
+import { contextOf } from "../components/chat/ContextMeter";
+describe("context meter", () => {
+  const rec = (extra = {}) => ({ ts: "", feature: "chat", provider: "anthropic", model: "claude-opus-5-5", tokens: { input: 1200, cache_read: 30000, cache_write: 0, output: 850, thinking: 400 }, cost: { usd: 0.02, source: "computed" as const }, ...extra });
+  it("uses the reported context, else input + cache from the last call", () => {
+    expect(contextOf([rec({ context: { used: 31200, window: 1000000 } })])).toEqual({ used: 31200, window: 1000000 });
+    expect(contextOf([rec()])).toEqual({ used: 31200, window: 1000000 });
+    expect(contextOf([{ ...rec(), provider: "mock", model: "ekara-mock" }])).toEqual({ used: 31200, window: undefined });
+    expect(contextOf([])).toBeNull();
+  });
+});

@@ -177,7 +177,7 @@ label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--
 .toast.error { background: var(--ek-error); color: var(--ek-surface); }
 .toast .icon-btn { color: inherit; margin-left: auto; }
 
-.empty { display: grid; place-items: center; gap: 8px; padding: 32px 16px; text-align: center; color: var(--ek-text-faint); font-size: var(--ek-fs-md); }
+.empty { display: grid; place-items: center; align-content: center; gap: 8px; padding: 32px 16px; text-align: center; color: var(--ek-text-faint); font-size: var(--ek-fs-md); }
 .empty strong { color: var(--ek-text-muted); font-weight: 600; }
 
 pre.code-block {

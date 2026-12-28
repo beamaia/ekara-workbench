@@ -2,8 +2,8 @@ import { create } from "zustand";
 import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
-import type { ColumnProfile } from "../rpc/types";
-import { attachUserMessage, emptyData, notebookFromView, reduce, restoreTurn, setProposalStatus, type Data, type NotebookData } from "./reducers";
+import type { Cell, ColumnProfile } from "../rpc/types";
+import { attachUserMessage, buildFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -47,6 +47,9 @@ export interface AppState extends Data {
   composerDraft: string;
   toasts: Toast[];
   pendingEdits: Record<string, { source?: string; kind?: CellKind }>;
+  /** Notebooks whose kernel died since the user last ran something (MLE-r1-03). */
+  kernelLost: Record<string, boolean>;
+  dismissKernelLost(path: string): void;
 
   init(client: RpcClient): () => void;
   boot(): Promise<void>;
@@ -56,6 +59,7 @@ export interface AppState extends Data {
   insertCell(after: string | null, kind?: CellKind, source?: string, edit?: boolean): Promise<string | null>;
   editSource(id: string, source: string): void;
   setKind(id: string, kind: CellKind): Promise<void>;
+  setCellMeta(id: string, meta: Record<string, string | null>): Promise<boolean>;
   deleteCell(id: string): Promise<void>;
   moveCell(id: string, delta: number): Promise<void>;
   flushEdits(): Promise<void>;
@@ -183,12 +187,23 @@ export const useApp = create<AppState>((set, get) => {
     composerDraft: "",
     toasts: [],
     pendingEdits: {},
+    kernelLost: {},
+    dismissKernelLost(path) {
+      set((s) => ({ kernelLost: { ...s.kernelLost, [path]: false } }));
+    },
     call: callFn,
 
     init(client) {
       set({ client });
       const offAny = client.onAny((method, params) => {
         set((s) => reduce(s, method as EventName, params as Events[EventName]));
+        if (method === "kernel.status") {
+          const e = params as Events["kernel.status"];
+          if (e.status === "dead" && !get().kernelLost[e.path]) {
+            set((s) => ({ kernelLost: { ...s.kernelLost, [e.path]: true } }));
+            get().toast(`The kernel for ${e.path} died. All variables are lost; it restarts fresh, so run the cells you need again.`, "error");
+          }
+        }
         if (method === "notebook.changed") {
           const e = params as Events["notebook.changed"];
           if (e.conflicts?.length) get().toast(`${e.path} changed on disk while you were editing ${e.conflicts.length} cell${e.conflicts.length === 1 ? "" : "s"} (${e.conflicts.join(", ")}). The file's version was kept.`, "error");
@@ -217,6 +232,7 @@ export const useApp = create<AppState>((set, get) => {
         const path = want && hello.notebooks.includes(want) ? want : hello.notebooks[0];
         if (path) await get().openNotebook(path);
         void call("files.list", { limit: 500 }).then((files) => set({ files }), () => {});
+        void call("files.list", { limit: 5000, collapse: true }).then((list) => set({ fileIndex: buildFileIndex(list) }), () => {});
         void call("runs.list", { limit: 200 }).then((runs) => set({ runs }), () => {});
         void get().refreshUsage();
       } catch (e) {
@@ -311,6 +327,19 @@ export const useApp = create<AppState>((set, get) => {
       if (r) patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
     },
 
+    async setCellMeta(id, meta) {
+      const n = nb();
+      if (!n) return false;
+      const before = n.cells.find((c) => c.id === id)?.meta ?? {};
+      const next = { ...before };
+      for (const [k, v] of Object.entries(meta)) { if (v === null) delete next[k]; else next[k] = v; }
+      patchNb(n.path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === id ? { ...c, meta: next } : c)) }));
+      const r = await guard(get().call("cell.update", { path: n.path, id, meta }), "Could not save the cell setting");
+      if (!r) { patchNb(n.path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === id ? { ...c, meta: before } : c)) })); return false; }
+      patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
+      return true;
+    },
+
     async deleteCell(id) {
       const n = nb();
       if (!n) return;
@@ -351,6 +380,7 @@ export const useApp = create<AppState>((set, get) => {
       await get().flushEdits();
       const runnable = ids.filter((id) => n.cells.find((c) => c.id === id)?.kind !== "markdown");
       if (!runnable.length) return;
+      if (get().kernelLost[n.path]) get().dismissKernelLost(n.path);
       patchNb(n.path, (x) => ({ ...x, states: { ...x.states, ...Object.fromEntries(runnable.map((id) => [id, x.states[id] === "running" ? "running" : "queued"])) } }));
       await guard(get().call("cell.run", { path: n.path, ids: runnable }), "Run failed");
     },
@@ -404,8 +434,18 @@ export const useApp = create<AppState>((set, get) => {
     async acceptProposal(id, run, edited) {
       set((s) => setProposalStatus(s, id, { status: "accepting", error: undefined }));
       try {
-        // With edits, accept without running, apply the edits, then run the edited cells (decision D7).
-        const r = await get().call("proposal.accept", { proposal_id: id, run: edited ? false : run });
+        // v0.2: edits go with the accept, so the record keeps both texts. Older cores: accept, update, run.
+        const prop = get().proposals[id];
+        const edits = edited?.map((source, index) => ({ index, source })).filter((e) => e.source !== prop?.cells[e.index]?.source);
+        let r: { cells: Cell[]; revision: number; job_id?: string };
+        let legacyEdits = false;
+        try {
+          r = await get().call("proposal.accept", { proposal_id: id, run, ...(edits?.length ? { edits } : {}) });
+        } catch (e) {
+          if (!(edits?.length && e instanceof RpcError && e.code === -32602)) throw e;
+          legacyEdits = true;
+          r = await get().call("proposal.accept", { proposal_id: id, run: false });
+        }
         const path = get().turns[get().proposals[id]?.turn_id]?.path ?? get().activePath;
         set((s) => setProposalStatus(s, id, { status: "accepted", acceptedCellIds: r.cells.map((c) => c.id) }));
         if (path)
@@ -423,7 +463,7 @@ export const useApp = create<AppState>((set, get) => {
             }
             return { ...x, cells, revision: r.revision, states: { ...Object.fromEntries(r.cells.map((c) => [c.id, "never_run" as const])), ...x.states } };
           });
-        if (edited && path) {
+        if (legacyEdits && edited && path) {
           for (let i = 0; i < r.cells.length; i++) {
             const src = edited[i];
             if (src !== undefined && src !== r.cells[i].source) {

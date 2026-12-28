@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendOutput, attachUserMessage, emptyData, ghostAnchors, notebookFromView, reduce, restoreTurn, type Data } from "./reducers";
+import { appendOutput, attachUserMessage, buildFileIndex, emptyData, ghostAnchors, notebookFromView, reduce, restoreTurn, type Data } from "./reducers";
 import type { NotebookView, RunSummary } from "../rpc/types";
 
 const view: NotebookView = {
@@ -118,6 +118,24 @@ describe("v0.1 events", () => {
     expect(d.turns.t5.items).toEqual([{ type: "tool", id: "k1" }, { type: "proposal", id: "p9" }, { type: "text", text: "4 ⟦run:r1⟧" }]);
     expect(d.proposals.p9.status).toBe("accepted");
     expect(d.turnOrder).toContain("t5");
+  });
+});
+
+describe("file index (collapsed files)", () => {
+  const ev = (id: string, op: "create" | "modify" | "move" | "delete", path: string, extra = {}) => ({ file_event_id: id, ts: `2026-12-28T00:00:0${id}Z`, op, path, abs_path: "/p/" + path, actor: { kind: "user" as const }, ...extra });
+  it("counts events per path and keeps the latest", () => {
+    const idx = buildFileIndex([ev("3", "modify", "m.json"), ev("2", "modify", "m.json"), ev("1", "create", "m.json")]);
+    expect(idx["m.json"]).toMatchObject({ op: "modify", count: 3, first_ts: "2026-12-28T00:00:01Z" });
+  });
+  it("uses server counts and marks the source of a move", () => {
+    let idx = buildFileIndex([ev("2", "modify", "m.json", { count: 40, first_ts: "x" }), ev("1", "create", "a.bin")]);
+    expect(idx["m.json"].count).toBe(40);
+    let d = { ...base(), fileIndex: idx };
+    d = reduce(d, "file.changed", { event: ev("4", "move", "models/a.bin", { src: "a.bin" }) });
+    expect(d.fileIndex["a.bin"].movedTo).toBe("models/a.bin");
+    expect(d.fileIndex["models/a.bin"].op).toBe("move");
+    idx = d.fileIndex;
+    expect(Object.keys(idx)).toHaveLength(3);
   });
 });
 
