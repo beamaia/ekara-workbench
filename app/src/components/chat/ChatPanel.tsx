@@ -58,7 +58,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
   const finished = t.status !== "streaming";
   // While streaming, show streamed text items in order; when finished, show the final answer (with chips) in place of the text.
   const answerHtml = useMemo(() => (finished && t.answer ? renderAnswer(t.answer, { citations: t.citations, uncited: t.uncited, verified: true }) : ""), [finished, t.answer, t.citations, t.uncited]);
-  const hasAccepted = t.items.some((i) => i.type === "proposal" && proposals[i.id]?.status === "accepted");
+  const hasAccepted = t.items.some((i) => i.type === "proposal" && proposals[i.id]?.status === "accepted" && !proposals[i.id]?.ranOnAccept);
   const onClick = (e: React.MouseEvent) => {
     const chip = (e.target as HTMLElement).closest<HTMLElement>(".ek-cite");
     if (chip?.dataset.run) openDrawer({ kind: "run", run_id: chip.dataset.run });

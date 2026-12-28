@@ -438,7 +438,7 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     async acceptProposal(id, run, edited) {
-      set((s) => setProposalStatus(s, id, { status: "accepting", error: undefined }));
+      set((s) => setProposalStatus(s, id, { status: "accepting", error: undefined, ranOnAccept: run }));
       try {
         // v0.2: edits go with the accept, so the record keeps both texts. Older cores: accept, update, run.
         const prop = get().proposals[id];

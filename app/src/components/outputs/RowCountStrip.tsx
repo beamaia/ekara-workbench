@@ -25,7 +25,7 @@ export function RowCountStrip({ data }: { data: RowCountData }) {
           ? data.outputs.map((o) => {
               const src = o.from?.[0];
               const base = src !== undefined ? rowsOf(src) : undefined;
-              const change = o.change ?? (base !== undefined ? o.rows - base : undefined);
+              const change = o.change; // from the core; the UI never computes deltas or fan-out
               return (
                 <span key={o.name} className="rc-flow">
                   {src !== undefined && base !== undefined ? (
@@ -34,7 +34,7 @@ export function RowCountStrip({ data }: { data: RowCountData }) {
                   <b>{o.name}</b> <span className="num">{fmt(o.rows)}</span>{" rows"}
                   {src === undefined || base === undefined
                     ? <span className="rc-meta"> (new)</span>
-                    : change ? <span className="rc-meta num"> ({change > 0 ? "+" : "−"}{fmt(Math.abs(change))}, {pct(change, base)})</span> : <span className="rc-meta"> (same)</span>}
+                    : change ? <span className="rc-meta num"> ({change > 0 ? "+" : "−"}{fmt(Math.abs(change))}, {pct(change, base)})</span> : change === 0 ? <span className="rc-meta"> (same)</span> : null}
                 </span>
               );
             })

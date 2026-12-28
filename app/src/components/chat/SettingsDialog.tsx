@@ -12,13 +12,13 @@ const KEY_PROVIDERS = [
   { id: "gemini", label: "Gemini (OpenAI endpoint)" },
 ];
 
-function KeyField({ id, label, configured }: { id: string; label: string; configured: boolean }) {
+function KeyField({ id, label, configured, vision }: { id: string; label: string; configured: boolean; vision?: boolean }) {
   const setKey = useApp((s) => s.setKey);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <div className="key-row">
-      <span className="key-name">{label}</span>
+      <span className="key-name">{label}{vision && <span className="vision-tag" title="The agent can read image outputs with this provider's vision models">vision</span>}</span>
       {configured ? <span className="pill s-ok"><Icon name="check" size={10} /> configured</span> : <span className="pill s-never_run">not set</span>}
       <input className="input sm" type="password" autoComplete="off" spellCheck={false} placeholder={configured ? "replace key" : "paste key"} aria-label={`${label} API key`}
         value={value} onChange={(e) => setValue(e.target.value)} />
@@ -75,7 +75,7 @@ export function SettingsDialog() {
       <section className="settings-sec">
         <h3>API keys</h3>
         <span className="hint">Keys are stored outside the project (OS keychain) and never shown again. Fields are write-only.</span>
-        {KEY_PROVIDERS.map((p) => <KeyField key={p.id} id={p.id} label={p.label} configured={!!settings.providers[p.id]?.configured} />)}
+        {KEY_PROVIDERS.map((p) => <KeyField key={p.id} id={p.id} label={p.label} configured={!!settings.providers[p.id]?.configured} vision={settings.providers[p.id]?.vision} />)}
         <label className="field">Ollama URL
           <input className="input mono sm" value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)} placeholder="http://127.0.0.1:11434" />
         </label>

@@ -30,6 +30,8 @@ export interface ProposalData {
   acceptedCellIds?: string[];
   error?: string;
   review?: ReviewSummary;
+  /** accepted with run: the core continues the turn on its own, so no "Continue" button */
+  ranOnAccept?: boolean;
 }
 
 export interface TurnData {

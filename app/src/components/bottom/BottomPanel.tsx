@@ -78,7 +78,7 @@ function ContextInspector() {
   const mine = order.filter((id) => turns[id].path === path || !turns[id].path).reverse();
   const turnId = sel && turns[sel] ? sel : mine[0];
   const status = turnId ? turns[turnId]?.status : undefined;
-  const [data, setData] = useState<{ context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[] } | null>(null);
+  const [data, setData] = useState<{ context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[]; note?: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<number, boolean>>({});
   const [showPayload, setShowPayload] = useState(false);
@@ -103,6 +103,7 @@ function ContextInspector() {
         {!turnId && <div className="empty"><strong>See what the model saw</strong><span>After a turn, every block sent to the model is listed here with its token count.</span></div>}
         {status === "streaming" && <div className="empty">Turn in progress…</div>}
         {err && <div className="empty"><Icon name="alert" size={18} /><span>{err}</span></div>}
+        {data?.note && <div className="ctx-note hint" data-testid="context-note"><Icon name="info" size={12} /> {data.note}</div>}
         {data?.context.map((b, i) => (
           <div key={i} className={`ctx-block ck-${b.kind}`}>
             <button type="button" className="ctx-head" onClick={() => setOpen({ ...open, [i]: !open[i] })} aria-expanded={!!open[i]}>

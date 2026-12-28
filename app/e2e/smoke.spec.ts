@@ -71,7 +71,7 @@ test("notebook, agent proposal, cited answer, themes", async ({ page }) => {
   const chip = page.locator(".ek-cite").last();
   const cont = page.getByTestId("continue");
   await expect(chip.or(cont).first()).toBeVisible({ timeout: 60_000 });
-  if (await cont.isVisible()) await cont.click();
+  if (await cont.isVisible()) await cont.click({ timeout: 3000 }).catch(() => {}); // it may vanish as the core continues
   await expect(page.locator(".ek-cite.is-valid").last()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("turn-footer").last()).toContainText("cited");
   await page.screenshot({ path: join(SHOTS, "smoke-light.png") });

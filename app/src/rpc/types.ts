@@ -122,7 +122,7 @@ export interface Settings {
   model: string;
   review_model?: string;
   local_only: boolean;
-  providers: Record<string, { configured: boolean; base_url?: string }>;
+  providers: Record<string, { configured: boolean; base_url?: string; vision?: boolean }>;
   theme: "system" | "light" | "dark";
   budget: { per_turn_usd?: number; per_day_usd?: number };
   auto_run_accepted: boolean;
@@ -268,7 +268,7 @@ export interface Methods {
   "agent.threads": [{ path: string }, { thread_id: string; title: string; turns: TurnSummary[] }[]];
   "proposal.accept": [{ proposal_id: string; run?: boolean; edits?: { index: number; source: string }[] }, { cells: Cell[]; revision: number; job_id?: string }];
   "proposal.reject": [{ proposal_id: string }, Record<string, never>];
-  "turn.get": [{ turn_id: string }, { turn: TurnSummary & Record<string, unknown>; context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[] }];
+  "turn.get": [{ turn_id: string }, { turn: TurnSummary & Record<string, unknown>; context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[]; note?: string }];
   "files.list": [{ limit?: number; collapse?: boolean }, FileEvent[]];
   "files.preview": [{ path: string }, { kind: "text" | "image" | "table" | "binary"; text?: string; data_url?: string; table?: TableData; size: number }];
   "files.move": [{ src: string; dst: string }, { event: FileEvent }];
