@@ -3,6 +3,7 @@ import { useApp, errorText, type Drawer } from "../../store/app";
 import type { ColumnProfile, Output, RunSummary, TableData } from "../../rpc/types";
 import { DrawerShell, Avatar, Dialog, copyText } from "../common/bits";
 import { ZoomSurface, ZoomToolbar, type ViewerImage } from "../outputs/ImageViewer";
+import { rawUrl } from "../../rpc/client";
 import { Icon } from "../common/Icon";
 import { OutputArea } from "../outputs/OutputArea";
 import { TableGrid, fmtPct } from "../outputs/TableGrid";
@@ -103,17 +104,27 @@ function Histogram({ p }: { p: ColumnProfile }) {
 function ProfileDrawer({ d, onClose }: { d: Extract<Drawer, { kind: "profile" }>; onClose: () => void }) {
   const call = useApp((s) => s.call);
   const [p, setP] = useState<ColumnProfile>(d.profile);
+  const [sample, setSample] = useState(d.sample);
   useEffect(() => {
     if (!d.source) return;
-    call("data.profile", { ...d.source, column: d.column }).then((r) => r.columns[0] && setP(r.columns[0]), () => {});
+    call("data.profile", { ...d.source, column: d.column }).then((r) => {
+      if (r.columns[0]) setP(r.columns[0]);
+      setSample(r.source === "output_sample" ? { rows: r.sample_rows ?? r.rows ?? 0, total: r.total_rows } : undefined);
+    }, () => {});
   }, [d, call]);
   return (
     <DrawerShell title={<>Column <span className="mono">{d.column}</span></>} subtitle={`${d.tableName ? `${d.tableName} · ` : ""}${p.dtype}${d.source ? ` · cell ${d.source.cell_id}` : " · computed from the rows shown"}`} onClose={onClose}>
+      {sample && (
+        <div className="trunc-banner" role="note" data-testid="profile-sample">
+          <Icon name="alert" size={13} />
+          <span><b>Sample of {sample.rows.toLocaleString()} rows{sample.total ? ` (of ${sample.total.toLocaleString()})` : ""}.</b> The kernel doesn't have this frame right now, so these figures describe the stored sample, not the full frame. Re-run the cell for full-frame stats.</span>
+        </div>
+      )}
       <section className="drawer-section" data-testid="profile-drawer">
         <dl className="kv">
           <dt>Type</dt><dd className="mono">{p.dtype}</dd>
           <dt>Nulls</dt><dd>{p.nulls.toLocaleString()} ({fmtPct(p.null_pct)})</dd>
-          <dt>Distinct</dt><dd>{p.distinct.toLocaleString()}</dd>
+          <dt>Distinct</dt><dd>{p.distinct === null || p.distinct === undefined ? "—" : p.distinct.toLocaleString()}</dd>
           {p.min !== undefined && <><dt>Min</dt><dd>{formatNumber(p.min)}</dd></>}
           {p.max !== undefined && <><dt>Max</dt><dd>{formatNumber(p.max)}</dd></>}
           {p.mean !== undefined && <><dt>Mean</dt><dd>{formatNumber(p.mean)}</dd></>}
@@ -148,6 +159,8 @@ function FileDrawer({ path, abs, onClose }: { path: string; abs?: string; onClos
     <DrawerShell title={<span className="mono">{path}</span>} subtitle={absPath} onClose={onClose}
       actions={
         <div className="drawer-actions">
+          <a className="btn sm" href={rawUrl(path)} target="_blank" rel="noopener" data-testid="open-raw" title="Open the file itself in a new browser tab"><Icon name="external" size={12} /> Open in new tab</a>
+          <a className="btn sm" href={rawUrl(path)} download={path.split("/").pop()} data-testid="download-raw"><Icon name="download" size={12} /> Download</a>
           <button type="button" className="btn sm" onClick={() => void copyText(absPath).then(() => toast("Path copied", "ok"))}><Icon name="copy" size={12} /> Copy path</button>
           <button type="button" className="btn sm" onClick={() => { setDst(path); setMoving(true); }}><Icon name="move" size={12} /> Move</button>
           <button type="button" className="btn sm danger" onClick={() => setDeleting(true)}><Icon name="trash" size={12} /> Delete</button>
@@ -168,7 +181,7 @@ function FileDrawer({ path, abs, onClose }: { path: string; abs?: string; onClos
         {r?.kind === "table" && r.table && <TableGrid table={r.table} maxHeight={520} />}
         {r?.kind === "binary" && (
           <div className="empty"><Icon name="file" size={22} /><strong>Binary file · {formatBytes(r.size)}</strong>
-            <span>Ekara can't show this type. The absolute path is above; copy it to open the file in another program. Opening in the OS default app comes with the desktop app.</span>
+            <span>Ekara can't preview this type. Use <b>Download</b> or <b>Open in new tab</b> above, or copy the absolute path. "Reveal in file manager" comes with the desktop app.</span>
           </div>
         )}
       </div>

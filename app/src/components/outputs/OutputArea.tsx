@@ -111,7 +111,11 @@ export const OutputArea = memo(function OutputArea({ outputs, ctx }: { outputs: 
       )}
       {outputs.map((o, i) => {
         if (asGallery && images[i]) return i === firstImg ? <Gallery key="gallery" images={imgList} onOpen={(k) => setViewer({ images: imgList, index: k })} /> : null;
-        if (o.output_type === "stream") return <AnsiText key={i} text={joinText(o.text)} className={o.name === "stderr" ? "stderr" : "stdout"} />;
+        if (o.output_type === "stream") {
+          // The banner above already says what was truncated; don't print the marker a second time (CV-r2-08).
+          const text = markerText ? joinText(o.text).replace(/\n?\[ekara\] output truncated[^\n]*\n?/, "\n").replace(/^\n$/, "") : joinText(o.text);
+          return text ? <AnsiText key={i} text={text} className={o.name === "stderr" ? "stderr" : "stdout"} /> : null;
+        }
         if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} />;
         if (o.output_type === "display_data" || o.output_type === "execute_result")
           return <div key={i} className="out-item"><ErrorBoundary label={`Output ${i + 1} (${Object.keys(o.data ?? {})[0] ?? "empty"})`} compact><Rich data={o.data ?? {}} ctx={c2} index={i} /></ErrorBoundary></div>;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp, errorText } from "../../store/app";
+import { rawUrl } from "../../rpc/client";
 import type { FileEntry } from "../../store/reducers";
 import type { FileEvent, ScratchFile } from "../../rpc/types";
 import { Icon } from "../common/Icon";
@@ -142,6 +143,7 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
   const op = e.movedTo ? { sym: "→", label: `moved to ${e.movedTo}`, cls: "op-move" } : OP[shownOp];
   const items = (): MenuItem[] => [
     { label: "Preview", icon: "eye", disabled: gone, onSelect: () => openDrawer({ kind: "file", path: e.path, abs_path: e.abs_path }) },
+    { label: "Open in new tab", icon: "external", disabled: gone, onSelect: () => window.open(rawUrl(e.path), "_blank", "noopener") },
     { label: "Copy absolute path", icon: "copy", onSelect: () => void copyText(e.abs_path).then(() => toast("Path copied", "ok")) },
     { label: "Move or rename…", icon: "move", disabled: gone, onSelect: () => { setDst(e.path); setMoving(true); } },
     ...(e.diff ? [{ label: diff ? "Hide diff" : "Show diff", icon: "code" as const, onSelect: () => setDiff(!diff) }] : []),

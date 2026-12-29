@@ -98,6 +98,10 @@ export function Sparkline({ p, width = 80, height = 18 }: { p?: ColumnProfile; w
 
 /** Profiles per (notebook, cell, run): asked once per cell run (and v0.2 profiles don't record runs by default). */
 const profileCache = new Map<string, Promise<{ cols: ColumnProfile[]; from: "core" | "sample"; sampleRows?: number; totalRows?: number }>>();
+/** Drops cached profiles of a cell (its frame changed). */
+export function forgetProfiles(path: string, cell_id: string) {
+  for (const k of [...profileCache.keys()]) if (k.startsWith(`${path}|${cell_id}|`)) profileCache.delete(k);
+}
 
 export interface TableGridProps {
   table: TableData;
@@ -129,7 +133,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, rows, i)), [cols, rows]);
   const ownIndex = cols.some((c) => c.index);
 
-  // ----- profiles
+  // ----- profiles. A sample profile is never cached while the frame may be live: it is asked again when the
+  // kernel goes idle (after Run all), so stats come from the full frame whenever it exists (T4, DA-r2-01).
+  const kernel = useApp((s) => (source ? s.notebooks[source.path]?.kernel : undefined));
   useEffect(() => {
     let live = true;
     const local = () => live && setProfiles({ cols: profileTable({ ...table, rows }), from: "rows" });
@@ -137,14 +143,16 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
     const key = `${source.path}|${source.cell_id}|${source.run_id ?? ""}|${rowsTotal}`;
     let p = profileCache.get(key);
     if (!p) {
-      p = call("data.profile", { path: source.path, cell_id: source.cell_id }).then((r) => ({ cols: r.columns, from: r.source === "output_sample" ? ("sample" as const) : ("core" as const), sampleRows: r.sample_rows, totalRows: r.total_rows }));
+      p = call("data.profile", { path: source.path, cell_id: source.cell_id }).then((r) => ({ cols: r.columns, from: r.source === "output_sample" ? ("sample" as const) : ("core" as const), sampleRows: r.sample_rows ?? r.rows, totalRows: r.total_rows }));
       profileCache.set(key, p);
-      p.catch(() => profileCache.delete(key));
+      p.then((r) => { if (r.from === "sample") profileCache.delete(key); }, () => profileCache.delete(key));
       if (profileCache.size > 300) profileCache.delete(profileCache.keys().next().value!);
     }
     p.then((r) => live && setProfiles(r)).catch(local);
     return () => { live = false; };
-  }, [source?.path, source?.cell_id, source?.run_id, table, call]);
+    // Re-ask on kernel idle only while the last answer was a sample.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source?.path, source?.cell_id, source?.run_id, table, call, profiles?.from === "sample" ? kernel : "-"]);
 
   // ----- server mode (data.slice): pages of rows for the current sort + filter
   const sliceFilters = useMemo(() => {
@@ -265,10 +273,11 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   else if (active && mode === "partial") badge = { text: `only the ${n(rows.length)} rows shown, not all ${n(rowsTotal)}`, cls: "s-stale", title: "This core cannot sort or filter the full frame, so these results cover the rows sent with the output only." };
   else if (active && clientView && clientView.length !== rows.length) badge = { text: `${n(clientView.length)} of ${n(rows.length)} match`, cls: "s-running", title: "" };
 
+  const sampleProfile = profiles?.from === "sample" || (profiles?.from === "rows" && (table.truncated || rows.length < rowsTotal));
   const profileLabel = (() => {
     if (!profiles || compact) return null;
-    if (profiles.from === "sample" && profiles.sampleRows && profiles.totalRows && profiles.sampleRows < profiles.totalRows)
-      return { t: `profile: stored sample (${n(profiles.sampleRows)} of ${n(profiles.totalRows)} rows)`, title: "The kernel no longer has this frame, so the stored output sample was profiled. Null % and stats describe the sample, not the full frame." };
+    if (profiles.from === "sample")
+      return { t: `profile: sample of ${n(profiles.sampleRows ?? rows.length)}${profiles.totalRows ? ` of ${n(profiles.totalRows)}` : ""} rows`, title: "The kernel doesn't have this frame right now, so the stored output sample was profiled. Null % and stats describe the sample, not the full frame; they refresh when the kernel is idle." };
     if (profiles.from === "rows" && (table.truncated || rows.length < rowsTotal))
       return { t: `profile: ${n(rows.length)} rows shown`, title: "Profiles computed in the browser from the rows sent, because the core profile was unavailable." };
     return null;
@@ -305,8 +314,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
                   </button>
                   {!compact && (
                     <button type="button" className="gh-meta" disabled={!p}
-                      title={p ? `${c.dtype} · ${fmtPct(p.null_pct)} null · ${p.distinct.toLocaleString()} distinct. Click for the full profile.` : c.dtype}
-                      onClick={() => p && openDrawer({ kind: "profile", source, column: c.name, profile: p, tableName: table.name })}>
+                      title={p ? `${c.dtype} · ${fmtPct(p.null_pct)} null · ${p.distinct?.toLocaleString() ?? "?"} distinct${sampleProfile ? ` (sample of ${n(profiles!.sampleRows ?? rows.length)} rows)` : ""}. Click for the full profile.` : c.dtype}
+                      data-sample={sampleProfile || undefined}
+                      onClick={() => p && openDrawer({ kind: "profile", source, column: c.name, profile: p, tableName: table.name, sample: sampleProfile ? { rows: profiles!.sampleRows ?? rows.length, total: profiles!.totalRows } : undefined })}>
                       <span className="gh-dtype">{c.dtype}</span>
                       <Sparkline p={p} width={Math.max(24, widths[i] - (p && p.nulls > 0 ? 112 : 76))} height={14} />
                       {p && p.nulls > 0 && <span className="gh-null" title={`${p.nulls} nulls`}>{fmtPct(p.null_pct)}∅</span>}

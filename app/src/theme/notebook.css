@@ -128,7 +128,9 @@
 /* Out-of-date outputs (DA-r1-09): dimmed under a ribbon that says why. */
 .stale-ribbon { display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: var(--ek-fs-xs); color: var(--ek-stale); background: var(--ek-stale-soft); border-top: 1px solid var(--ek-border); }
 /* Grayscale and a hatched edge rather than opacity, so text keeps AA contrast. */
-.cell.st-stale .outputs, .cell.st-never_run .outputs { filter: grayscale(0.85); background: var(--ek-surface-2); box-shadow: inset 3px 0 0 var(--ek-stale-soft); }
+/* Out-of-date outputs are marked by the ribbon and an edge, never by recolouring: images keep their true
+   colours (CV-r2-05) and text keeps its contrast. */
+.cell.st-stale .outputs, .cell.st-never_run .outputs { background: var(--ek-surface-2); box-shadow: inset 4px 0 0 var(--ek-stale); }
 .kernel-lost { border: 0; cursor: pointer; }
 
 .sql-name { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ek-fs-xs); color: var(--ek-text-muted); }
@@ -140,3 +142,4 @@
 .done-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .proposal.done.edited { border-color: color-mix(in srgb, var(--ek-running) 40%, var(--ek-border)); }
 .proposal.is-editing { border-style: solid; }
+.trunc-tag { color: var(--ek-stale); font-weight: 700; }

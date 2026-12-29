@@ -150,9 +150,11 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .tv-n { text-align: right; color: var(--ek-text-muted); }
 .drawer-code { border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-code-bg); }
 .file-img { max-width: 100%; border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-surface); }
-.drawer-actions { display: flex; gap: 6px; }
+.drawer-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+a.btn { text-decoration: none; }
 .preview-viewer { display: grid; gap: 6px; }
 .preview-viewer .zoom-surface { border: 1px solid var(--ek-border); border-radius: var(--ek-radius); }
 .vega-code-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .rc-flows { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .rc-flow { white-space: nowrap; }
+.gh-meta[data-sample] .spark rect { fill: var(--ek-stale-soft); stroke: var(--ek-stale); stroke-width: 0.5; }

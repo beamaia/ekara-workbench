@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DISCONNECTED, RpcClient, RpcError, mediaUrl, resolveToken, type SocketLike } from "./client";
+import { DISCONNECTED, RpcClient, RpcError, mediaUrl, rawUrl, resolveToken, type SocketLike } from "./client";
 import { FakeBackend } from "./fake";
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -133,5 +133,6 @@ describe("mediaUrl", () => {
     const storage = { getItem: () => "tok 1" } as unknown as Storage;
     expect(mediaUrl("/media/r1/0.png", storage)).toBe("/media/r1/0.png?token=tok%201");
     expect(mediaUrl("data:image/png;base64,xx", storage)).toBe("data:image/png;base64,xx");
+    expect(rawUrl("reports/q 1/fig#2.png", storage)).toBe("/raw/reports/q%201/fig%232.png?token=tok%201");
   });
 });

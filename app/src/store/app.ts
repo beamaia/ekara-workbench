@@ -11,7 +11,7 @@ export type BottomTab = "runlog" | "context" | "usage";
 
 export type Drawer =
   | { kind: "run"; run_id: string }
-  | { kind: "profile"; source?: { path: string; cell_id: string }; column: string; profile: ColumnProfile; tableName?: string }
+  | { kind: "profile"; source?: { path: string; cell_id: string }; column: string; profile: ColumnProfile; tableName?: string; sample?: { rows: number; total?: number } }
   | { kind: "file"; path: string; abs_path?: string }
   | { kind: "data"; title: string; columns: { name: string; dtype: string }[]; rows: unknown[][] }
   | { kind: "code"; title: string; code: string; language: "json" | "python" | "sql" | "text" };

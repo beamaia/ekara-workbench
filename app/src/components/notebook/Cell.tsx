@@ -156,7 +156,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
             <span className={`tag k-${cell.kind}`}>{cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}</span>
           </MenuButton>
           <button type="button" className="cell-id mono" title="Copy cell id (use @id in chat)" onClick={() => void copyText(cell.id).then(() => toast(`Copied ${cell.id}`, "ok"))}>{cell.id}</button>
-          {!isMd && <StateBadge state={state} />}
+          {!isMd && <StateBadge state={state} extra={state === "ok" && lastRun?.truncated ? <span className="trunc-tag" data-testid="truncated-badge" title="The run finished, but the output budget dropped some output">· truncated</span> : undefined} />}
           {!isMd && duration !== undefined && <span className="cell-dur num" title={lastRun ? `Last run ${relativeTime(lastRun.started_at)}` : undefined}>{formatDuration(duration)}</span>}
           {lastRun && !isMd && (
             <span className="cell-actor" title={`Last run by ${actorTitle(lastRun.actor)} · ${relativeTime(lastRun.started_at)}`}>

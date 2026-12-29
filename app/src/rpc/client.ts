@@ -235,3 +235,8 @@ export function mediaUrl(url: string, storage: Storage | null = typeof sessionSt
   if (!token) return url;
   return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
 }
+
+/** v0.3: a project file served by the core at /raw/<path>?token= (inline for images, PDF and text). */
+export function rawUrl(path: string, storage: Storage | null = typeof sessionStorage !== "undefined" ? sessionStorage : null): string {
+  return mediaUrl("/raw/" + path.split("/").map(encodeURIComponent).join("/"), storage);
+}

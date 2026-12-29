@@ -112,7 +112,7 @@ export interface ColumnProfile {
   dtype: string;
   nulls: number;
   null_pct: number;
-  distinct: number;
+  distinct: number | null;
   min?: unknown;
   max?: unknown;
   mean?: number;
