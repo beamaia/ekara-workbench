@@ -3,7 +3,7 @@ import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
 import type { Cell, ColumnProfile } from "../rpc/types";
-import { attachUserMessage, buildFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
+import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -250,8 +250,9 @@ export const useApp = create<AppState>((set, get) => {
         const want = get().activePath ?? localStorage.getItem(key);
         const path = want && hello.notebooks.includes(want) ? want : hello.notebooks[0];
         if (path) await get().openNotebook(path);
-        void call("files.list", { limit: 500 }).then((files) => set({ files }), () => {});
-        void call("files.list", { limit: 5000, collapse: true }).then((list) => set({ fileIndex: buildFileIndex(list) }), () => {});
+        // Merge, don't replace: live file.changed events can arrive before these answers on a busy core.
+        void call("files.list", { limit: 500 }).then((files) => set((s) => ({ files: mergeFileEvents(files, s.files) })), () => {});
+        void call("files.list", { limit: 5000, collapse: true }).then((list) => set((s) => ({ fileIndex: mergeFileIndex(buildFileIndex(list), s.fileIndex) })), () => {});
         void call("runs.list", { limit: 200 }).then((runs) => set({ runs }), () => {});
         void get().refreshUsage();
       } catch (e) {

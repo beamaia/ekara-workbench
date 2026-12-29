@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendOutput, attachUserMessage, buildFileIndex, emptyData, ghostAnchors, notebookFromView, reduce, restoreTurn, type Data } from "./reducers";
+import { appendOutput, attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, ghostAnchors, notebookFromView, reduce, restoreTurn, type Data } from "./reducers";
 import type { NotebookView, RunSummary } from "../rpc/types";
 
 const view: NotebookView = {
@@ -136,6 +136,16 @@ describe("file index (collapsed files)", () => {
     expect(d.fileIndex["models/a.bin"].op).toBe("move");
     idx = d.fileIndex;
     expect(Object.keys(idx)).toHaveLength(3);
+  });
+});
+
+describe("boot file lists race live events", () => {
+  const ev = (id: string, path: string, ts: string) => ({ file_event_id: id, ts, op: "create" as const, path, abs_path: "/p/" + path, actor: { kind: "user" as const } });
+  it("keeps live events that arrived before the fetched list", () => {
+    const live = buildFileIndex([ev("9", "ck/e11.bin", "2026-12-29T00:00:09Z"), ev("8", "ck/e10.bin", "2026-12-29T00:00:08Z")]);
+    const fetched = buildFileIndex([ev("2", "ck/e01.bin", "2026-12-29T00:00:02Z"), ev("1", "ck/e00.bin", "2026-12-29T00:00:01Z")]);
+    expect(Object.keys(mergeFileIndex(fetched, live)).sort()).toEqual(["ck/e00.bin", "ck/e01.bin", "ck/e10.bin", "ck/e11.bin"]);
+    expect(mergeFileEvents([ev("2", "a", "2026-12-29T00:00:02Z")], [ev("9", "b", "2026-12-29T00:00:09Z"), ev("2", "a", "2026-12-29T00:00:02Z")]).map((e) => e.file_event_id)).toEqual(["9", "2"]);
   });
 });
 

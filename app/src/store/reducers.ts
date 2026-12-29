@@ -341,3 +341,20 @@ function editedSources(pr: { cells: { source: string }[]; edits?: { index: numbe
 export function setDraft(d: Data, id: string, draft: string[] | undefined): Data {
   return setProposalStatus(d, id, { draft });
 }
+
+/** Merges a fetched index with the live one: per path, the newer event wins (boot races live events). */
+export function mergeFileIndex(fetched: Record<string, FileEntry>, live: Record<string, FileEntry>): Record<string, FileEntry> {
+  const out = { ...fetched };
+  for (const [path, e] of Object.entries(live)) {
+    const f = out[path];
+    if (!f || Date.parse(e.ts) > Date.parse(f.ts) || (e.ts === f.ts && e.file_event_id !== f.file_event_id)) out[path] = f ? { ...e, first_ts: f.first_ts < e.first_ts ? f.first_ts : e.first_ts, firstOp: f.firstOp ?? e.firstOp } : e;
+  }
+  return out;
+}
+
+/** Merges a fetched event list (newest first) with live events, by id, newest first. */
+export function mergeFileEvents(fetched: FileEvent[], live: FileEvent[]): FileEvent[] {
+  const byId = new Map<string, FileEvent>();
+  for (const e of [...fetched, ...live]) byId.set(e.file_event_id, { ...byId.get(e.file_event_id), ...e });
+  return [...byId.values()].sort((a, b) => b.ts.localeCompare(a.ts));
+}
