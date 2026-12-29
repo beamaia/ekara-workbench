@@ -633,6 +633,27 @@ def slice(name, expected_shape, offset, limit, sort, filter):
 # ---- install ---------------------------------------------------------------------------
 
 
+def _patch_os_exit():
+    """`os._exit` kills the kernel before ipykernel's I/O thread has sent what was
+    printed just before. Flush and give the sockets a moment first (T6)."""
+    import os
+
+    original = getattr(os._exit, "__wrapped__", os._exit)
+
+    def _exit(code=0):
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            import time
+
+            time.sleep(0.2)
+        finally:
+            original(code)
+
+    _exit.__wrapped__ = original
+    os._exit = _exit
+
+
 def install(ip):
     from IPython.core.formatters import BaseFormatter
     from traitlets import ObjectName, Unicode
@@ -659,6 +680,7 @@ def install(ip):
         active = list(df_fmt.active_types)
         if TABLE_MIME not in active:
             df_fmt.active_types = active + [TABLE_MIME]
+    _patch_os_exit()
     ip.events.register("pre_run_cell", _pre_run_cell)
     ip.events.register("post_run_cell", _post_run_cell)
 

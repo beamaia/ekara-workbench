@@ -27,7 +27,8 @@ Status = Literal["ok", "error", "interrupted", "died"]
 
 KERNEL_DIED_MESSAGE = (
     "The kernel stopped (exit or crash). All variables are lost; "
-    "the next run starts a fresh kernel."
+    "the next run starts a fresh kernel. Output that was not flushed before the "
+    "crash may be missing."
 )
 INTERRUPTED_MESSAGE = "Interrupted by the user. Variables keep the values they had when it stopped."
 
@@ -49,11 +50,21 @@ class ExecResult:
 
 
 IMAGE_REF_MIME = "application/vnd.ekara.image-ref+json"
-MEDIA_THRESHOLD = 1_000_000  # bytes of image data kept inline at most
+MEDIA_THRESHOLD = 64 * 1024  # encoded image data kept inline at most (T2)
+IMAGE_MAX_COUNT = 500  # images kept per run
+IMAGE_MAX_BYTES = 200 * 1024 * 1024  # image bytes kept per run
 _IMAGE_MIMES = ("image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml")
 
 # media_sink(mime, data, metadata) -> image-ref payload (url, mime, width, height, bytes)
 MediaSink = Callable[[str, bytes, dict], dict]
+
+
+def _image_size(output: dict) -> int:
+    """Approximate decoded bytes of the largest image in an output (0: no image)."""
+    data = output.get("data") or {}
+    sizes = [len(v) * 3 // 4 if m != "image/svg+xml" else len(v)
+             for m, v in data.items() if m in _IMAGE_MIMES and isinstance(v, str)]
+    return max(sizes, default=0)
 
 
 class _Collector:
@@ -67,9 +78,11 @@ class _Collector:
     and resets the budget, right away or, with `wait=True`, just before the next
     output arrives.
 
-    With a `media_sink`, an image larger than MEDIA_THRESHOLD is handed to the sink
-    and replaced by an `application/vnd.ekara.image-ref+json` reference, so the
-    budget counts the reference, not the image.
+    Images have their own budget (T2): they never count against `max_bytes`, so text
+    and errors are never dropped because of images. With a `media_sink`, an image
+    larger than MEDIA_THRESHOLD is handed to the sink and replaced by an
+    `application/vnd.ekara.image-ref+json` reference. Up to IMAGE_MAX_COUNT images or
+    IMAGE_MAX_BYTES per run are kept; beyond that one marker counts what was dropped.
     """
 
     def __init__(self, max_bytes: int, media_sink: MediaSink | None = None) -> None:
@@ -83,10 +96,15 @@ class _Collector:
         self._truncated = False
         self._clear_pending = False
         self._marker: dict | None = None
+        self.images_kept = 0
+        self.image_bytes = 0
+        self.images_dropped = 0
+        self.images_dropped_bytes = 0
+        self._image_marker: dict | None = None
 
     @property
     def truncated(self) -> bool:
-        return self._truncated
+        return self._truncated or self.images_dropped > 0
 
     def add(self, msg: dict[str, Any]) -> list[dict]:
         """Collect one iopub message; return the outputs to stream to listeners."""
@@ -119,9 +137,37 @@ class _Collector:
             return [output]
         if msg_type == "stream":
             return self._add_stream(output["name"], output["text"])
-        return self._add_rich(self._externalize(output))
+        if _image_size(output):
+            return self._add_image(output)
+        return self._add_rich(output)
+
+    def _add_image(self, output: dict) -> list[dict]:
+        size = _image_size(output)
+        if self.images_kept >= IMAGE_MAX_COUNT or self.image_bytes + size > IMAGE_MAX_BYTES:
+            self.images_dropped += 1
+            self.images_dropped_bytes += size
+            if self._image_marker is None:
+                self._image_marker = {"output_type": "stream", "name": "stdout",
+                                      "text": self._image_marker_text()}
+                self.outputs.append(self._image_marker)
+                return [self._image_marker]
+            return []
+        self.images_kept += 1
+        self.image_bytes += size
+        output = self._externalize(output)
+        self.outputs.append(output)
+        return [output]
+
+    def _image_marker_text(self) -> str:
+        return (
+            f"[ekara] {self.images_dropped} more image(s) "
+            f"({self.images_dropped_bytes / 1e6:.1f} MB) were not kept: the limit is "
+            f"{IMAGE_MAX_COUNT} images or {IMAGE_MAX_BYTES // (1024 * 1024)} MB per run\n"
+        )
 
     def finish(self) -> None:
+        if self._image_marker is not None:
+            self._image_marker["text"] = self._image_marker_text()
         if self._marker is not None and (self.dropped_outputs or self.dropped_bytes):
             more = f" in {self.dropped_outputs} more output(s)" if self.dropped_outputs else ""
             self._marker["text"] = (
@@ -167,6 +213,11 @@ class _Collector:
         self._marker = None
         self.dropped_outputs = 0
         self.dropped_bytes = 0
+        self.images_kept = 0
+        self.image_bytes = 0
+        self.images_dropped = 0
+        self.images_dropped_bytes = 0
+        self._image_marker = None
 
     def _truncate(self) -> dict:
         self._truncated = True
@@ -207,7 +258,8 @@ class _Collector:
         self._used += len(text.encode())
         if text:
             last = self.outputs[-1] if self.outputs else None
-            if last and last["output_type"] == "stream" and last["name"] == name:
+            mergeable = last is not None and last is not self._marker and last is not self._image_marker
+            if mergeable and last["output_type"] == "stream" and last["name"] == name:
                 last["text"] += text
             else:
                 self.outputs.append(
@@ -427,11 +479,15 @@ class KernelSession:
         return info
 
     def _drain_iopub(self, kc: Any, msg_id: str, collector: _Collector) -> None:
-        end = time.monotonic() + 0.5
+        """After the kernel died: keep reading iopub for up to 1 s (T6), so output
+        flushed just before `os._exit` or a crash still arrives."""
+        end = time.monotonic() + 1.0
         while time.monotonic() < end:
             try:
                 msg = kc.get_iopub_msg(timeout=0.1)
-            except (queue.Empty, Exception):  # noqa: BLE001 - channels may be closing
+            except queue.Empty:
+                continue
+            except Exception:  # noqa: BLE001 - the channel may be closing
                 return
             if msg["parent_header"].get("msg_id") == msg_id and msg["header"]["msg_type"] != "status":
                 self._notify(collector.add(msg))
