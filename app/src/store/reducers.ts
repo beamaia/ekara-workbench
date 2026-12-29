@@ -91,7 +91,8 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
   const tools: TurnData["tools"] = {};
   const proposals = { ...d.proposals };
   for (const tc of t.tool_calls ?? []) {
-    tools[tc.tool_call_id] = { ...tc, turn_id: t.turn_id, ts: t.started_at ?? t.ts ?? "" };
+    const started = (tc as { started_at?: string }).started_at;
+    tools[tc.tool_call_id] = { ...tc, turn_id: t.turn_id, ts: started ?? d.turns[t.turn_id]?.tools[tc.tool_call_id]?.ts ?? t.started_at ?? t.ts ?? "" };
     items.push({ type: "tool", id: tc.tool_call_id });
   }
   for (const pr of t.proposals ?? []) {
@@ -258,7 +259,15 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
     }
     case "file.changed": {
       const e = p as Events["file.changed"];
-      if (d.files.some((f) => f.file_event_id === e.event.file_event_id)) return d;
+      const i = d.files.findIndex((f) => f.file_event_id === e.event.file_event_id);
+      if (i >= 0) {
+        // v0.3: a merged write is re-sent with its final size when the run window closes (final: true).
+        const files = [...d.files];
+        files[i] = { ...files[i], ...e.event };
+        const cur = d.fileIndex[e.event.path];
+        const fileIndex = cur && cur.file_event_id === e.event.file_event_id ? { ...d.fileIndex, [e.event.path]: { ...cur, ...e.event, count: cur.count, first_ts: cur.first_ts, firstOp: e.event.first_op ?? cur.firstOp } } : d.fileIndex;
+        return { ...d, files, fileIndex };
+      }
       return { ...d, files: [e.event, ...d.files].slice(0, MAX_FILES), fileIndex: foldFile({ ...d.fileIndex }, e.event) };
     }
     case "usage.recorded": {
@@ -304,7 +313,7 @@ export function ghostAnchors(d: Data, path: string, cells: Cell[]): Record<strin
 export function foldFile(index: Record<string, FileEntry>, e: FileEvent): Record<string, FileEntry> {
   const prev = index[e.path];
   const n = e.count ?? 1;
-  const firstOp = prev && !prev.movedTo && prev.op !== "delete" ? prev.firstOp ?? prev.op : e.op;
+  const firstOp = e.first_op ?? (prev && !prev.movedTo && prev.op !== "delete" ? prev.firstOp ?? prev.op : e.op);
   index[e.path] = { ...e, count: (prev?.count ?? 0) + n, first_ts: prev?.first_ts ?? e.first_ts ?? e.ts, movedTo: undefined, firstOp };
   if (e.op === "move" && e.src && index[e.src]) index[e.src] = { ...index[e.src], movedTo: e.path };
   return index;

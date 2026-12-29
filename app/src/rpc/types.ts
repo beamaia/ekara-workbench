@@ -148,6 +148,9 @@ export interface FileEvent {
   /** v0.2 collapse: number of events for this path and the first one's time */
   count?: number;
   first_ts?: string;
+  /** v0.3: first operation of a merged write or collapsed entry, and the final re-send flag */
+  first_op?: "create" | "modify" | "move" | "delete" | "restore";
+  final?: boolean;
 }
 
 export interface ScratchFile {

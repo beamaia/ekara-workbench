@@ -5,9 +5,10 @@ import { Icon } from "../common/Icon";
 import { Avatar, copyText } from "../common/bits";
 import { clockTime, formatDuration, formatTokens, formatUsd, relativeTime, shortId } from "../../lib/format";
 import { groupTokens, sumUsage, usageCsv } from "../../lib/usage";
+import { buildRunLog, type LogKind } from "../../lib/runlog";
 
 type ActorFilter = "all" | "user" | "agent" | "external";
-type LogItem = { ts: string; actor: Actor; kind: "run" | "tool" | "file"; key: string; title: string; detail: string; status: string; onClick?: () => void };
+type Row = { key: string; ts: string; actor: Actor; kind: LogKind; title: string; detail: string; status: string; onClick?: () => void };
 
 function RunLog() {
   const runs = useApp((s) => s.runs);
@@ -24,19 +25,20 @@ function RunLog() {
     for (const n of Object.values(nbs)) n.cells.forEach((c, i) => (m[c.id] = `${n.path} · cell ${i + 1}`));
     return m;
   }, [nbs]);
-  const items = useMemo<LogItem[]>(() => {
-    const out: LogItem[] = [];
-    for (const r of runs)
-      if (r.kind !== "profile" || kinds.profile) out.push({ ts: r.started_at, actor: r.actor, kind: "run", key: r.run_id, title: `${r.kind === "profile" ? "profiled" : "ran"} ${r.cell_id}`, detail: `${cellIndex[r.cell_id] ?? ""} · ${formatDuration(r.duration_s)}${r.error_name ? ` · ${r.error_name}` : ""}`, status: r.status, onClick: () => openDrawer({ kind: "run", run_id: r.run_id }) });
-    for (const id of order) {
-      const t = turns[id];
-      for (const tc of Object.values(t.tools)) {
-        const [provider, ...rest] = (t.usage[0] ? `${t.usage[0].provider}/${t.usage[0].model}` : settingsModel).split("/");
-        out.push({ ts: tc.ts, actor: { kind: "agent", provider, model: rest.join("/") }, kind: "tool", key: tc.tool_call_id, title: tc.name, detail: tc.result_summary ?? "", status: tc.status });
-      }
-    }
-    for (const f of files) out.push({ ts: f.ts, actor: f.actor, kind: "file", key: f.file_event_id, title: `${f.op} ${f.path}`, detail: f.run_id ? `during run ${shortId(f.run_id, 10)}` : f.turn_id ? `turn ${shortId(f.turn_id, 10)}` : "", status: f.op, onClick: f.op === "delete" ? undefined : () => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path }) });
-    return out.filter((i) => kinds[i.kind as "run" | "tool" | "file"] && (actor === "all" || i.actor.kind === actor)).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 400);
+  const items = useMemo<Row[]>(() => {
+    return buildRunLog(runs, turns, order, files, settingsModel)
+      .filter((i) => (i.kind === "run" ? (i.run!.kind === "profile" ? kinds.profile : kinds.run) : kinds[i.kind]) && (actor === "all" || i.actor.kind === actor || (actor === "agent" && i.actor.kind === "reviewer")))
+      .slice(0, 400)
+      .map((i): Row => {
+        if (i.kind === "run") {
+          const r = i.run!;
+          const where = cellIndex[r.cell_id] ?? (r.notebook ? `${r.notebook}` : "");
+          return { ...i, title: `${r.kind === "profile" ? "profiled" : "ran"} ${r.cell_id}`, detail: `${where} · ${formatDuration(r.duration_s)}${r.error_name ? ` · ${r.error_name}` : ""}`, status: r.truncated && r.status === "ok" ? "ok · truncated" : r.status, onClick: () => openDrawer({ kind: "run", run_id: r.run_id }) };
+        }
+        if (i.kind === "tool") return { ...i, detail: i.tool!.result_summary ?? "" };
+        const f = i.file!;
+        return { ...i, detail: f.run_id ? `during run ${shortId(f.run_id, 10)}` : f.turn_id ? `turn ${shortId(f.turn_id, 10)}` : "", onClick: f.op === "delete" ? undefined : () => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path }) };
+      });
   }, [runs, turns, order, files, kinds, actor, cellIndex, openDrawer, settingsModel]);
   return (
     <div className="bp-body">
@@ -54,13 +56,13 @@ function RunLog() {
       <div className="timeline" data-testid="run-log">
         {items.length === 0 && <div className="empty">Nothing yet. Cell runs, agent tool calls and file events appear here.</div>}
         {items.map((i) => (
-          <button key={i.kind + i.key} type="button" className={`tl-item tl-${i.kind}`} onClick={i.onClick} disabled={!i.onClick}>
+          <button key={i.key} type="button" className={`tl-item tl-${i.kind}`} data-testid={`log-${i.kind}`} onClick={i.onClick} disabled={!i.onClick}>
             <span className="tl-time num" title={new Date(i.ts).toLocaleString()}>{clockTime(i.ts)}</span>
             <Avatar actor={i.actor} />
             <span className="tl-kind"><Icon name={i.kind === "run" ? "play" : i.kind === "tool" ? "zap" : "file"} size={11} /></span>
             <span className="tl-title mono">{i.title}</span>
             <span className="tl-detail">{i.detail}</span>
-            <span className={`tl-status st-${i.status}`}>{i.status}</span>
+            <span className={`tl-status st-${i.status.split(" ")[0]}${i.status.includes("truncated") ? " trunc" : ""}`}>{i.status}</span>
           </button>
         ))}
       </div>
