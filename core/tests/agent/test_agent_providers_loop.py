@@ -45,6 +45,7 @@ def test_anthropic_turn_with_tool_call_and_cost(svc):
     expected = (1000 * 4 + 2000 * 0.4 + 100 * 5 + 50 * 20) / 1e6
     assert usage[0]["cost"]["source"] == "computed"
     assert usage[0]["cost"]["usd"] == pytest.approx(expected)
+    assert usage[0]["context"] == {"used": 3100, "window": 1000000}  # T10, UI ask 5
     assert turn["requests"][0]["thinking"] == {"type": "adaptive"}
     assert "sk-ant-test" not in str(turn)
 
@@ -101,6 +102,7 @@ def test_openrouter_reported_cost_and_ollama_local(svc):
     svc.agent.http_client = Scripted([body.replace(', "cost": 0.5', "")]).client()
     turn = svc.agent.wait(svc.agent.send("nb.py", "hi")["turn_id"], 30)
     assert turn["usage"][0]["cost"] == {"usd": None, "source": "unpriced"}
+    assert turn["usage"][0]["context"] == {"used": 10, "window": None}
     s = svc.usage.summary()
     assert s["sources"] == {"reported": 1, "local": 1, "unpriced": 1}
     assert s["total_usd"] == 0.5

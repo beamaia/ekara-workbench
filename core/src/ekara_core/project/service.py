@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import shutil
 import threading
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,12 @@ class ProjectService:
 
         self.keys = KeyStore()
         self.settings = SettingsStore(self.state_dir, configured=self.keys.configured)
+        # Kernels of earlier sessions are gone: tidy their empty scratch folders (MLE-r1-08).
+        scratch = self.state_dir / "scratch"
+        if scratch.is_dir():
+            for session in scratch.iterdir():
+                if session.is_dir():
+                    self.cleanup_scratch(session.name)
         self._init_subsystems(start_watcher)
 
     def _init_subsystems(self, start_watcher: bool) -> None:
@@ -129,6 +136,10 @@ class ProjectService:
         root = self.state_dir / "scratch" / scratch_session
         if not root.is_dir():
             return
+        # ipykernel's own per-cell code files are not the user's: they go with the kernel.
+        for child in root.glob("ipykernel_*"):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
         for dirpath, _dirs, _files in sorted(os.walk(root), key=lambda x: -len(x[0])):
             with contextlib.suppress(OSError):
                 os.rmdir(dirpath)

@@ -113,8 +113,8 @@ class KernelExecutor:
         `on_done(job)` is called once the job finished or was cancelled."""
         with self.doc.lock:
             cells = self.doc.cells
-            if cell_ids is None:
-                ids = [c.id for c in cells if c.kind != "markdown"]
+            if cell_ids is None:  # run all: empty cells are skipped (DA-r2-07)
+                ids = [c.id for c in cells if c.kind != "markdown" and c.source.strip()]
             else:
                 for cid in cell_ids:
                     self.doc.cell(cid)  # raises not_found
@@ -204,6 +204,9 @@ class KernelExecutor:
             compute_cell_states(nb, log_, self.kernel.session_id, self.rel)
         )
         with self._cond:
+            if self.status == "dead":
+                # The kernel is gone: every variable with it (MLE-r2-04).
+                states = {cid: ("dead" if st == "dead" else "never_run") for cid, st in states.items()}
             for cid in self.dead_cells:
                 if states.get(cid) == "never_run":
                     states[cid] = "dead"
@@ -454,6 +457,7 @@ class KernelExecutor:
             self.emit_states()
             if result.status == "died":
                 self._set_status("dead")
+                self.emit_states()  # other cells lost their variables too
 
         def should_stop() -> bool:
             return self._stop_current

@@ -105,7 +105,8 @@ def test_settings_roundtrip_and_validation(tmp_path):
 def test_prices_and_user_override(tmp_path, monkeypatch):
     rows, date = load_prices()
     assert rows["anthropic/claude-opus-5-5"] == {"input": 4.0, "output": 20.0,
-                                                "cache_read": 0.4, "cache_write": 5.0}
+                                                "cache_read": 0.4, "cache_write": 5.0,
+                                                "context_window": 1000000}
     assert rows["mock/ekara-mock"]["input"] == 0.0 and date
     assert compute_cost({"input": 4.0, "output": 20.0}, {"input": 1_000_000, "output": 0,
                                                          "cache_read": 1_000_000}) == 4.4

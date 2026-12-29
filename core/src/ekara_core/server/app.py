@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import mimetypes
 import re
 import secrets
 from pathlib import Path
@@ -25,6 +26,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from ekara_core.errors import EkaraError
+from ekara_core.project.paths import resolve_in_root
 from ekara_core.server.rpc import Dispatcher
 
 log = logging.getLogger(__name__)
@@ -32,6 +35,8 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 _RUN_ID = re.compile(r"[0-9a-f]{8,64}")
 _MEDIA_NAME = re.compile(r"[0-9]{1,6}\.(png|jpg|gif|webp|svg)")
+_TEXT_SUFFIXES = {".py", ".md", ".txt", ".csv", ".tsv", ".json", ".jsonl", ".toml", ".yaml",
+                  ".yml", ".log", ".ipynb", ".sql", ".cfg", ".ini"}
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 PLACEHOLDER = """<!doctype html>
@@ -121,6 +126,36 @@ def create_app(service: Any, token: str, web_dir: Path | None = None) -> Starlet
             "X-Content-Type-Options": "nosniff",
         })
 
+    async def raw(request: Request) -> Response:
+        """A project file, for "Open in new tab" and "Download" (T7)."""
+        given = request.query_params.get("token", "")
+        if not secrets.compare_digest(given.encode(), token.encode()):
+            return PlainTextResponse("forbidden", status_code=403)
+        rel = request.path_params["path"]
+        try:
+            path = resolve_in_root(service.root, rel)
+        except EkaraError:
+            return PlainTextResponse("not found", status_code=404)
+        if not path.is_file():
+            return PlainTextResponse("not found", status_code=404)
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if path.suffix.lower() in _TEXT_SUFFIXES and not mime.startswith("text/"):
+            mime = "text/plain"
+        inline = mime.startswith(("image/", "text/")) or mime == "application/pdf"
+        if mime.startswith("text/"):
+            mime += "; charset=utf-8"
+        return FileResponse(
+            path, media_type=mime, filename=path.name,
+            content_disposition_type="inline" if inline else "attachment",
+            headers={
+                # Never run a project file's script in the app's origin.
+                "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; "
+                                           "style-src 'unsafe-inline'; sandbox",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
+
     async def placeholder(request: Request) -> HTMLResponse:
         return HTMLResponse(PLACEHOLDER % {"project": service.root})
 
@@ -131,6 +166,7 @@ def create_app(service: Any, token: str, web_dir: Path | None = None) -> Starlet
         WebSocketRoute("/rpc", rpc_ws),
         Route("/healthz", health),
         Route("/media/{run_id}/{name}", media),
+        Route("/raw/{path:path}", raw),
     ]
     if (web / "index.html").is_file():
         routes.append(Mount("/", StaticFiles(directory=web, html=True), name="web"))

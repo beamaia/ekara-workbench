@@ -1,6 +1,7 @@
 # Ekara's bundled price table, in US dollars per million tokens (MTok).
 # Users can override any row in ~/.config/ekara/prices.toml (or $EKARA_CONFIG_DIR).
-# Keys are "<provider>/<model>". Fields: input, output, cache_read, cache_write.
+# Keys are "<provider>/<model>". Fields: input, output, cache_read, cache_write, and
+# context_window (tokens; used for the context meter, not for prices).
 # A missing cache_read is priced at 0.1 x input and a missing cache_write at 1.25 x
 # input (the 5-minute cache write rate); see usage/ledger.py.
 # A model with no row is "unpriced": the UI shows tokens only.
@@ -9,27 +10,32 @@
 date = "2026-12-28"
 
 ["mock/ekara-mock"]
+context_window = 200000
 input = 0.0
 output = 0.0
 cache_read = 0.0
 cache_write = 0.0
 
 ["anthropic/claude-opus-5-5"]
+context_window = 1000000
 input = 4.00
 output = 20.00
 cache_read = 0.40
 cache_write = 5.00
 
 ["anthropic/claude-opus-5-6"]
+context_window = 1000000
 input = 4.00
 output = 20.00
 cache_read = 0.20
 
 ["anthropic/claude-sonnet-5-6"]
+context_window = 1000000
 input = 2.00
 output = 10.00
 cache_read = 0.10
 
 ["anthropic/claude-haiku-5-5"]
+context_window = 1000000
 input = 0.10
 output = 0.50

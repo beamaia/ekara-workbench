@@ -112,6 +112,13 @@ class UsageLedger:
             "tokens": tokens,
             "cost": cost,
         }
+        # Context meter (UC-06): tokens this call sent, against the model's window.
+        sent = [tokens.get(k) for k in ("input", "cache_read", "cache_write")]
+        window = row.get("context_window") if row else None
+        rec["context"] = {
+            "used": None if all(t is None for t in sent) else sum(int(t or 0) for t in sent),
+            "window": int(window) if isinstance(window, (int, float)) else None,
+        }
         if duration_s is not None:
             rec["duration_s"] = round(duration_s, 3)
         if raw:

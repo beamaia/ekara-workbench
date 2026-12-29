@@ -203,3 +203,28 @@ def test_estimate(project):
         assert est["source"] == "estimate" and est["tokens"] > 100
         assert est["usd"] == pytest.approx(est["tokens"] * 4 / 1e6)
         assert est["blocks"][-1] == {"label": "Message", "kind": "message", "tokens": 100}
+
+
+def test_no_duplicates_in_threads_or_runs(project):
+    """T9 / DA-r2-02: every tool call and run is listed once, with unique ids."""
+    with Connected(project) as rpc:
+        rpc.call("notebook.open", {"path": "nb.py"})
+        rpc.call("cell.run", {"path": "nb.py", "ids": ["c000001"]})
+        rpc.wait_for("cell.finished", lambda p: p["id"] == "c000001")
+        for message in ("first", "second"):
+            sent = rpc.call("agent.send", {"path": "nb.py", "message": message})
+            prop = rpc.wait_for("agent.proposal", lambda p, t=sent["turn_id"]: p["turn_id"] == t)
+            _finished(rpc, sent["turn_id"])
+            rpc.call("proposal.accept", {"proposal_id": prop["proposal_id"], "run": True})
+            cont = rpc.wait_for("agent.turn_started", lambda p, t=sent["turn_id"]: p["continuation_of"] == t)
+            _finished(rpc, cont["turn_id"])
+        rpc.call("notebook.run_all", {"path": "nb.py"})
+        rpc.wait_for("cell.states", lambda p: "running" not in p["states"].values()
+                     and "queued" not in p["states"].values())
+        threads = rpc.call("agent.threads", {"path": "nb.py"})
+        calls = [c["tool_call_id"] for th in threads for t in th["turns"] for c in t["tool_calls"]]
+        assert len(calls) == len(set(calls)) == 6  # 2 per question, 1 per continuation
+        turns = [t["turn_id"] for th in threads for t in th["turns"]]
+        assert len(turns) == len(set(turns)) == 4
+        runs = [r["run_id"] for r in rpc.call("runs.list", {})]
+        assert len(runs) == len(set(runs))

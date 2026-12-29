@@ -352,6 +352,36 @@ def _vl_type(series):
     return "nominal"
 
 
+TEXT_COLOR_FIELD = "__ekara_text_color"
+# Vega's "viridis" scheme, 11 stops from low to high.
+_VIRIDIS = ["#440154", "#482475", "#414487", "#355f8d", "#2a788e", "#21918c",
+            "#22a884", "#44bf70", "#7ad151", "#bddf26", "#fde725"]
+
+
+def _luminance(rgb):
+    def lin(c):
+        c /= 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (lin(float(x)) for x in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _viridis(t):
+    t = min(max(t, 0.0), 1.0) * (len(_VIRIDIS) - 1)
+    i = min(int(t), len(_VIRIDIS) - 2)
+    f = t - i
+    a = [int(_VIRIDIS[i][k:k + 2], 16) for k in (1, 3, 5)]
+    b = [int(_VIRIDIS[i + 1][k:k + 2], 16) for k in (1, 3, 5)]
+    return [a[j] + (b[j] - a[j]) * f for j in range(3)]
+
+
+def _label_color(v, lo, hi):
+    t = 0.5 if hi == lo else (float(v) - lo) / (hi - lo)
+    lum = _luminance(_viridis(t))
+    return "black" if (lum + 0.05) / 0.05 >= 1.05 / (lum + 0.05) else "white"
+
+
 class Chart:
     """A Vega-Lite chart with inline data; displays as `application/vnd.vegalite.v5+json`."""
 
@@ -424,14 +454,19 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None, **e
         if text_enc["type"] == "quantitative" and not pd.api.types.is_integer_dtype(data[text_field]):
             text_enc["format"] = ".3~g"
         text_layer_enc = {"text": text_enc}
-        color_field = enc.get("color", {}).get("field")
-        if color_field and pd.api.types.is_numeric_dtype(data[color_field]):
-            # Light text on the dark end of the colour scale, dark text elsewhere.
-            mid = (float(data[color_field].min()) + float(data[color_field].max())) / 2
-            text_layer_enc["color"] = {
-                "condition": {"test": f"datum[{json.dumps(color_field)}] > {mid}", "value": "white"},
-                "value": "black",
-            }
+        color_enc = enc.get("color", {})
+        color_field = color_enc.get("field")
+        if color_field and pd.api.types.is_numeric_dtype(data[color_field]) and "scale" not in color_enc:
+            # A fixed scheme in the spec (it wins over the theme), so the label colour
+            # can be chosen per cell from the cell's own colour: black or white,
+            # whichever contrasts more (T10, CV-r2-04).
+            color_enc["scale"] = {"scheme": "viridis"}
+            lo, hi = float(data[color_field].min()), float(data[color_field].max())
+            for row in values:
+                v = row.get(color_field)
+                row[TEXT_COLOR_FIELD] = _label_color(v, lo, hi) if isinstance(v, (int, float)) else "black"
+            text_layer_enc["color"] = {"field": TEXT_COLOR_FIELD, "type": "nominal",
+                                       "scale": None, "legend": None}
         spec["encoding"] = {k: v for k, v in enc.items() if k in ("x", "y")}
         spec["layer"] = [
             {"mark": base_mark, "encoding": {k: v for k, v in enc.items() if k not in ("x", "y")}},

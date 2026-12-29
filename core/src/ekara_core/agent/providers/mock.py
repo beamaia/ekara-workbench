@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ekara_core.agent.providers.base import ModelRequest, ModelResponse
+from ekara_core.ids import ulid
 
 CONTINUE_MARK = "[ekara] Accepted cells ran"
 _ACCEPTED_LINE = re.compile(r"^- (c[0-9a-f]{6})\b.*run ([0-9a-f]{8,64})", re.MULTILINE)
@@ -66,8 +67,8 @@ class MockProvider:
         self._n = 0
 
     def _tool(self, name: str, input_: dict) -> list[dict]:
-        self._n += 1
-        return [{"type": "tool_use", "id": f"mock_tool_{self._n}", "name": name, "input": input_}]
+        # Unique across turns and restarts, like a real provider's ids (T9).
+        return [{"type": "tool_use", "id": f"toolu_mock_{ulid()}", "name": name, "input": input_}]
 
     def complete(
         self,

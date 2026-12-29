@@ -98,4 +98,8 @@ def test_heatmap_text_layer(fin):
     rect, text = spec["layer"]
     assert rect["mark"]["type"] == "rect" and rect["encoding"]["color"]["field"] == "count"
     assert text["mark"]["type"] == "text" and text["encoding"]["text"]["field"] == "count"
-    assert "condition" in text["encoding"]["color"]
+    # T10: label colour per cell from the cell's own (viridis) colour
+    assert rect["encoding"]["color"]["scale"] == {"scheme": "viridis"}
+    assert text["encoding"]["color"]["field"] == "__ekara_text_color"
+    colors = {row["count"]: row["__ekara_text_color"] for row in spec["data"]["values"]}
+    assert colors[0] == "white" and colors[4] == "black"

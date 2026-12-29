@@ -95,8 +95,9 @@ def test_kernel_death_is_legible(project):
         assert last["ename"] == "KernelDied" and "All variables are lost" in last["evalue"]
         assert any(o.get("text") == "about to die\n" for o in fin["outputs"]), fin["outputs"]
         rpc.wait_for("kernel.status", lambda p: p["status"] == "dead")
-        st = rpc.wait_for("cell.states", lambda p: p["states"].get("c000002") == "dead")
-        assert st["states"]["c000004"] == "ok"
+        # MLE-r2-04: once the kernel is dead, the other cells' variables are gone too.
+        rpc.wait_for("cell.states", lambda p: p["states"].get("c000002") == "dead"
+                     and p["states"].get("c000004") == "never_run")
         # The next run restarts the kernel visibly: dead -> starting -> idle.
         rpc.call("cell.run", {"path": "nb.py", "ids": ["c000004"]})
         rpc.wait_for("cell.finished", lambda p: p["id"] == "c000004"

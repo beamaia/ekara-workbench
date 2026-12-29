@@ -121,3 +121,16 @@ def test_sql_cell_runs(project):
         assert fin["run"]["status"] == "ok"
         got = rpc.call("run.get", {"run_id": fin["run"]["run_id"]})
         assert "duckdb" in got["code"] and got["source"] == "SELECT 41 + 1 AS answer"
+
+
+def test_run_all_skips_empty_cells(tmp_path):
+    (tmp_path / "e.py").write_text("# %% id=c0000e1\nx = 1\n\n# %% id=c0000e2\n\n# %% id=c0000e3\ny = x\n")
+    svc = ProjectService(tmp_path, start_watcher=False)
+    try:
+        with Connected(svc) as rpc:
+            rpc.call("notebook.open", {"path": "e.py"})
+            rpc.call("notebook.run_all", {"path": "e.py"})
+            rpc.wait_for("cell.finished", lambda p: p["id"] == "c0000e3")
+            assert [e["id"] for e in rpc.events("cell.started")] == ["c0000e1", "c0000e3"]
+    finally:
+        svc.close()

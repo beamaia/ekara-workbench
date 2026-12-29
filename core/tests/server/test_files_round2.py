@@ -139,3 +139,18 @@ def test_one_event_per_write_with_final_size(tmp_path):
             assert next(e for e in collapsed if e["path"] == "big.bin")["first_op"] == "create"
     finally:
         svc.close()
+
+
+def test_scratch_cleanup(tmp_path):
+    scratch = tmp_path / ".ekara" / "scratch"
+    (scratch / "old1" / "ipykernel_123").mkdir(parents=True)
+    (scratch / "old1" / "ipykernel_123" / "abc.py").write_text("x")
+    (scratch / "old2").mkdir()
+    (scratch / "keep").mkdir()
+    (scratch / "keep" / "user.csv").write_text("a,b")
+    svc = ProjectService(tmp_path, start_watcher=False)
+    try:
+        assert sorted(p.name for p in scratch.iterdir()) == ["keep"]
+        assert [s["session"] for s in svc.files.scratch()] == ["keep"]
+    finally:
+        svc.close()
