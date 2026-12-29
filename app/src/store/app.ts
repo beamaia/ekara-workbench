@@ -3,7 +3,7 @@ import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
 import type { Cell, ColumnProfile } from "../rpc/types";
-import { attachUserMessage, buildFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setProposalStatus, type Data, type NotebookData } from "./reducers";
+import { attachUserMessage, buildFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -71,7 +71,8 @@ export interface AppState extends Data {
   restart(): Promise<void>;
   sendMessage(message: string): Promise<void>;
   interruptTurn(turn_id: string): Promise<void>;
-  acceptProposal(id: string, run: boolean, edited?: string[]): Promise<void>;
+  acceptProposal(id: string, run: boolean): Promise<void>;
+  editProposal(id: string, draft: string[] | undefined): void;
   rejectProposal(id: string): Promise<void>;
   newThread(): void;
   updateSettings(patch: Partial<Settings>): Promise<void>;
@@ -438,7 +439,13 @@ export const useApp = create<AppState>((set, get) => {
       await guard(get().call("agent.interrupt", { turn_id }), "Could not stop the agent");
     },
 
-    async acceptProposal(id, run, edited) {
+    editProposal(id, draft) {
+      set((s) => setDraft(s, id, draft));
+    },
+
+    async acceptProposal(id, run) {
+      // Whichever card the button is on, the shared draft is what gets accepted (T8).
+      const edited = get().proposals[id]?.draft;
       set((s) => setProposalStatus(s, id, { status: "accepting", error: undefined, ranOnAccept: run }));
       try {
         // v0.2: edits go with the accept, so the record keeps both texts. Older cores: accept, update, run.
@@ -454,7 +461,8 @@ export const useApp = create<AppState>((set, get) => {
           r = await get().call("proposal.accept", { proposal_id: id, run: false });
         }
         const path = get().turns[get().proposals[id]?.turn_id]?.path ?? get().activePath;
-        set((s) => setProposalStatus(s, id, { status: "accepted", acceptedCellIds: r.cells.map((c) => c.id) }));
+        const changed = edited && edited.some((src, i) => src !== prop?.cells[i]?.source);
+        set((s) => setProposalStatus(s, id, { status: "accepted", acceptedCellIds: r.cells.map((c) => c.id), draft: undefined, acceptedSources: changed ? edited : undefined }));
         if (path)
           patchNb(path, (x) => {
             if (r.revision < x.revision) return x;

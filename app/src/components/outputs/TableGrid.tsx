@@ -160,6 +160,8 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const queryKey = JSON.stringify([sort, sliceFilters.out]);
   const pristine = !sort && sliceFilters.out.length === 0;
   const [pages, setPages] = useState<Record<number, unknown[][]>>({});
+  const [labels, setLabels] = useState<Record<number, unknown[] | undefined>>({});
+  const [indexName, setIndexName] = useState<string | null | undefined>(undefined);
   const [meta, setMeta] = useState<{ filtered: number; total: number; source: SliceResult["source"]; reason?: string; complete?: boolean; sampleRows?: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const inflight = useRef(new Set<string>());
@@ -170,9 +172,11 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
       const pre: Record<number, unknown[][]> = {};
       for (let p = 0; p * PAGE < rows.length; p++) pre[p] = rows.slice(p * PAGE, (p + 1) * PAGE);
       setPages(pre);
+      setLabels({});
       setMeta(null);
     } else {
       setPages({});
+      setLabels({});
       setMeta(null);
     }
     if (scroller.current) scroller.current.scrollTop = 0;
@@ -191,6 +195,8 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
     }).then((r) => {
       if (!inflight.current.has(k)) return; // stale answer for an older query
       setPages((cur) => ({ ...cur, [p]: r.rows }));
+      setLabels((cur) => ({ ...cur, [p]: r.index }));
+      if (r.index_name !== undefined) setIndexName(r.index_name);
       setMeta({ filtered: r.filtered_rows, total: r.total_rows, source: r.source, reason: r.reason, complete: r.complete, sampleRows: r.sample_rows });
     }, (e) => {
       // A core without data.slice: fall back to the rows shown, and say so.
@@ -228,12 +234,18 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
     for (let p = Math.floor(first / PAGE); p <= Math.floor(last / PAGE); p++) if (p * PAGE < count) fetchPage(p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [first, last, queryKey, mode, count, meta, pristine]);
-  const rowAt = (i: number): { row: unknown[] | undefined; label: number } => {
+  // Row labels are the frame's own index, never positions in the sorted result (T3, MLE-r2-01, DA-r2-03).
+  // Unsorted pages are in index order; sorted pages carry `index` from data.slice (v0.3).
+  const rowAt = (i: number): { row: unknown[] | undefined; label: unknown; positional?: boolean } => {
     if (mode !== "server") { const r = clientView![i]; return { row: rows[r], label: r }; }
-    return { row: pages[Math.floor(i / PAGE)]?.[i % PAGE], label: i };
+    const p = Math.floor(i / PAGE);
+    const row = pages[p]?.[i % PAGE];
+    if (pristine) return { row, label: i };
+    const lab = labels[p];
+    return lab ? { row, label: lab[i % PAGE] } : { row, label: i, positional: true };
   };
 
-  const idxW = ownIndex ? 0 : Math.max(40, String(Math.max(rowsTotal, 1)).length * 8 + 18);
+  const idxW = ownIndex ? 0 : Math.max(44, String(Math.max(rowsTotal, 1)).length * 8 + 20);
   const totalW = idxW + widths.reduce((a, b) => a + b, 0);
   const gridCols = `${idxW ? `${idxW}px ` : ""}${widths.map((w) => `${w}px`).join(" ")}`;
   const profileOf = (name: string) => profiles?.cols.find((p) => p.name === name);
@@ -279,7 +291,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
       <div className="grid-scroll" ref={scroller} style={{ maxHeight: maxHeight + headerH + filterH }}>
         <div className="grid-inner" style={{ width: totalW, minWidth: "100%" }} role="grid" aria-label={`${table.name ?? "Table"}: ${n(rowsTotal)} rows`} aria-rowcount={count + 1} aria-colcount={cols.length + (ownIndex ? 0 : 1)}>
           <div className="grid-head" style={{ gridTemplateColumns: gridCols, height: headerH }} role="row" aria-rowindex={1}>
-            {!ownIndex && <div className="gh idx" role="columnheader" aria-label="row number" />}
+            {!ownIndex && <div className="gh idx" role="columnheader" aria-label={indexName ? `index ${indexName}` : "index"} title="The DataFrame's index label of each row (kept through sort and filter)">{indexName ?? ""}</div>}
             {cols.map((c, i) => {
               const p = profileOf(c.name);
               const num = isNumeric(c.dtype);
@@ -320,10 +332,10 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
           <div className="grid-body" style={{ height: virt.getTotalSize(), minHeight: count ? undefined : 32 }} role="rowgroup">
             {count === 0 && !(mode === "server" && !pristine && !meta) && <div className="grid-none" role="row"><span role="gridcell">No rows match the filters.</span></div>}
             {items.map((vr) => {
-              const { row, label } = rowAt(vr.index);
+              const { row, label, positional } = rowAt(vr.index);
               return (
                 <div key={vr.key} className={`grid-row${vr.index % 2 ? " odd" : ""}${row ? "" : " loading"}`} role="row" aria-rowindex={vr.index + 2} style={{ transform: `translateY(${vr.start}px)`, gridTemplateColumns: gridCols }}>
-                  {!ownIndex && <div className="gc idx num" role="rowheader">{label}</div>}
+                  {!ownIndex && <div className={`gc idx num${positional ? " positional" : ""}`} role="rowheader" title={positional ? "Position in the sorted result: this core did not send index labels" : `index ${formatNumber(label)}`}>{positional ? `#${label}` : formatNumber(label)}</div>}
                   {cols.map((c, i) => {
                     if (!row) return <div key={i} className="gc skel" role="gridcell" aria-label="loading"><span /></div>;
                     const v = row[i];

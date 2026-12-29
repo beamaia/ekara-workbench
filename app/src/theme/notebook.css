@@ -85,7 +85,7 @@
 .proposal-editor { border: 1px solid var(--ek-focus); border-radius: var(--ek-radius); background: var(--ek-code-bg); }
 .proposal-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .proposal-err { color: var(--ek-error); font-size: var(--ek-fs-sm); display: flex; gap: 6px; align-items: center; }
-.proposal.done { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-style: solid; border-width: 1px; font-size: var(--ek-fs-sm); color: var(--ek-text-muted); background: var(--ek-surface-2); border-color: var(--ek-border); }
+.proposal.done { display: grid; gap: 6px; padding: 6px 10px; border-style: solid; border-width: 1px; font-size: var(--ek-fs-sm); color: var(--ek-text-muted); background: var(--ek-surface-2); border-color: var(--ek-border); }
 .proposal.done[data-status="accepted"] svg { color: var(--ek-ok); }
 .btn.on { background: var(--ek-accent-soft); color: var(--ek-accent-text); }
 
@@ -137,3 +137,6 @@
 .sql-name.invalid input { border-color: var(--ek-error); }
 .cell-warn { display: flex; gap: 8px; align-items: flex-start; padding: 6px 12px; font-size: var(--ek-fs-sm); background: var(--ek-stale-soft); color: var(--ek-text); border-bottom: 1px solid var(--ek-border); }
 .cell-warn > svg { color: var(--ek-stale); flex: none; margin-top: 3px; }
+.done-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proposal.done.edited { border-color: color-mix(in srgb, var(--ek-running) 40%, var(--ek-border)); }
+.proposal.is-editing { border-style: solid; }

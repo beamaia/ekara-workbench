@@ -121,6 +121,8 @@ pre.ansi.tb { background: var(--ek-surface-2); padding: 8px 10px; border-radius:
 .grid-row.odd .gc.idx { background: var(--ek-surface-2); }
 .gh.ixc { background: var(--ek-surface-2); }
 .gc.ixc { font-weight: 600; color: var(--ek-text-muted); background: color-mix(in srgb, var(--ek-surface-2) 70%, transparent); }
+.gc.idx.positional { font-style: italic; }
+.gh.idx { font-size: 10.5px; color: var(--ek-text-faint); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .gc.nul { color: var(--ek-text-faint); font-style: italic; }
 .grid-row.loading .gc.skel span { display: block; height: 8px; margin-top: 8px; width: 60%; border-radius: 3px; background: var(--ek-surface-3); }
 .grid-filter input.invalid { border-color: var(--ek-error); }

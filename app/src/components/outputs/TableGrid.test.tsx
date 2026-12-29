@@ -64,6 +64,9 @@ describe("TableGrid", () => {
     expect(slice.length).toBeGreaterThan(0);
     expect(slice.at(-1)!.params).toMatchObject({ sort: [{ col: "amount", desc: true }], offset: 0 });
     expect(top).toBeGreaterThanOrEqual(sentMax);
+    // T3: the sorted page carries the original index labels (in the fake, order_id = 100000 + index).
+    expect(page.index?.[0]).toBe((page.rows[0][0] as number) - 100000);
+    expect(page.index?.[0]).not.toBe(0);
     unmount();
   });
 

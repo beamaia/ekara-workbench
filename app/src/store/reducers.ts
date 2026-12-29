@@ -32,6 +32,10 @@ export interface ProposalData {
   review?: ReviewSummary;
   /** accepted with run: the core continues the turn on its own, so no "Continue" button */
   ranOnAccept?: boolean;
+  /** One draft per proposal, shared by the notebook ghost cell and the chat card (T8, MLE-r2-03). */
+  draft?: string[];
+  /** The sources the user accepted, when they differ from the agent's (DA-r2-05). */
+  acceptedSources?: string[];
 }
 
 export interface TurnData {
@@ -97,7 +101,8 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
   }
   for (const pr of t.proposals ?? []) {
     const st = pr.status === "accepted" || pr.status === "rejected" ? pr.status : "pending";
-    proposals[pr.proposal_id] = { proposal_id: pr.proposal_id, turn_id: t.turn_id, cells: pr.cells, rationale: pr.rationale, status: d.proposals[pr.proposal_id]?.status ?? st, acceptedCellIds: pr.accepted_cell_ids ?? (pr as { cell_ids?: string[] }).cell_ids, review: pr.review };
+    proposals[pr.proposal_id] = { proposal_id: pr.proposal_id, turn_id: t.turn_id, cells: pr.cells, rationale: pr.rationale, status: d.proposals[pr.proposal_id]?.status ?? st, acceptedCellIds: pr.accepted_cell_ids ?? (pr as { cell_ids?: string[] }).cell_ids, review: pr.review,
+      acceptedSources: d.proposals[pr.proposal_id]?.acceptedSources ?? editedSources(pr) };
     items.push({ type: "proposal", id: pr.proposal_id });
   }
   if (t.answer) items.push({ type: "text", text: t.answer });
@@ -324,4 +329,15 @@ export function buildFileIndex(events: FileEvent[]): Record<string, FileEntry> {
   const index: Record<string, FileEntry> = {};
   for (let i = events.length - 1; i >= 0; i--) foldFile(index, events[i]);
   return index;
+}
+
+/** v0.3 Proposal.edits → the user's sources per cell, when any cell was edited. */
+function editedSources(pr: { cells: { source: string }[]; edits?: { index: number; user_source: string }[] }): string[] | undefined {
+  if (!pr.edits?.length) return undefined;
+  return pr.cells.map((c, i) => pr.edits!.find((e) => e.index === i)?.user_source ?? c.source);
+}
+
+/** Starts, changes or clears the shared draft of a proposal. */
+export function setDraft(d: Data, id: string, draft: string[] | undefined): Data {
+  return setProposalStatus(d, id, { draft });
 }

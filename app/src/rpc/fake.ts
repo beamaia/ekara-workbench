@@ -827,7 +827,7 @@ export class FakeBackend {
       if (!out) throw Object.assign(new Error("cell has no table output"), { kind: "no_dataframe" });
       const t = out.data[MIME_TABLE] as TableData;
       const live = this.kernel.get(path) !== "dead" && nb.states[cell_id] !== "never_run";
-      let rows = t.truncated && live && t.shape[0] === FULL_ROWS ? ordersFull() : t.rows;
+      let rows = (t.truncated && live && t.shape[0] === FULL_ROWS ? ordersFull() : t.rows).map((r, i) => [...r, i]);
       const idx = (c: string) => t.columns.findIndex((x) => x.name === c);
       for (const f of filter ?? []) {
         const i = idx(f.col);
@@ -855,7 +855,8 @@ export class FakeBackend {
           return so.desc ? -d : d;
         });
       }
-      return { columns: t.columns, rows: rows.slice(offset, offset + limit), total_rows: (live ? t.shape[0] : t.rows.length) ?? t.rows.length, filtered_rows: rows.length, source: live ? "kernel" as const : "output_sample" as const, ...(live ? {} : { reason: "kernel restarted", sample_rows: t.rows.length }) };
+      const page = rows.slice(offset, offset + limit);
+      return { columns: t.columns, rows: page.map((r) => r.slice(0, -1)), index: page.map((r) => r[r.length - 1]), index_name: null, offset, total_rows: (live ? t.shape[0] : t.rows.length) ?? t.rows.length, filtered_rows: rows.length, source: live ? "kernel" as const : "output_sample" as const, ...(live ? {} : { reason: "kernel restarted", sample_rows: t.rows.length }) };
     },
     "files.preview": ({ path }) => {
       if (/\.png$|\.svg$/.test(path)) return { kind: "image", data_url: "data:image/svg+xml;base64," + btoa(demoSvg()), size: 88412 };

@@ -71,6 +71,9 @@ export interface SliceResult {
   sample_rows?: number;
   /** output_sample only: the stored output holds every row */
   complete?: boolean;
+  /** v0.3: the original index labels of the returned rows, and the index's name */
+  index?: unknown[];
+  index_name?: string | null;
 }
 
 export interface TableData {
@@ -209,7 +212,7 @@ export interface TurnSummary {
   model?: string;
   started_at?: string;
   finished_at?: string;
-  proposals?: (ProposalEvent & { status?: string; accepted_cell_ids?: string[] })[];
+  proposals?: (ProposalEvent & { status?: string; accepted_cell_ids?: string[]; edits?: { index: number; cell_id?: string; agent_source: string; user_source: string }[] })[];
   tool_calls?: Omit<ToolCallEvent, "turn_id">[];
   message?: string;
   answer?: string;
