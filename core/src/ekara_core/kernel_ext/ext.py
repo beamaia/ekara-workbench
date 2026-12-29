@@ -504,14 +504,17 @@ def profile_frame(df, column=None):
     return {"rows": n, "columns": out}
 
 
-def profile(candidates, column=None):
-    """Profile the first DataFrame among `candidates` (variable names); display JSON."""
+def profile(candidates, column=None, expected=None):
+    """Profile the first DataFrame among `candidates` (variable names); display JSON.
+    `expected` maps a name to the shape its cell produced: a frame of another shape
+    was reassigned since, so it is not the cell's output and is skipped."""
     from IPython.display import display
 
     ip = _state["ip"]
+    expected = expected or {}
     for name in candidates:
         obj = ip.user_ns.get(name)
-        if _is_frame(obj):
+        if _is_frame(obj) and (name not in expected or list(obj.shape) == list(expected[name])):
             result = profile_frame(obj, column)
             result["name"] = name
             display({PROFILE_MIME: result, "text/plain": f"profile of {name}"}, raw=True)
@@ -549,10 +552,26 @@ def flat_frame(df):
                       for i, n in enumerate(names)]
         out = df.reset_index()
         out.columns = index_cols + [_flat(c) for c in df.columns]
+        out.index = df.index  # keep the original labels (T3)
         return out, index_cols
     out = df.copy(deep=False)
     out.columns = [_flat(c) for c in df.columns]
     return out, []
+
+
+def _index_name(index):
+    names = [n for n in getattr(index, "names", [index.name]) if n is not None]
+    if not names:
+        return None
+    return " / ".join(_flat(n) for n in names)
+
+
+def _index_labels(index):
+    import pandas as pd
+
+    labels = [list(v) if isinstance(v, tuple) else v for v in index]
+    return json.loads(pd.Series(labels, dtype=object).to_json(
+        orient="values", date_format="iso", double_precision=15, default_handler=str))
 
 
 def _coerce(series, value):
@@ -567,8 +586,11 @@ def _coerce(series, value):
     return None  # compare as text
 
 
-def slice_frame(frame, offset=0, limit=200, sort=None, filter=None, index_cols=()):
-    """Filter, sort and page an already flat frame (see `flat_frame`)."""
+def slice_frame(frame, offset=0, limit=200, sort=None, filter=None, index_cols=(),
+                index_name=None):
+    """Filter, sort and page an already flat frame (see `flat_frame`). `index` holds
+    the original index labels of the returned rows, so sorted or filtered rows keep
+    their identity (T3)."""
     import pandas as pd
 
     mask = pd.Series(True, index=frame.index)
@@ -607,7 +629,8 @@ def slice_frame(frame, offset=0, limit=200, sort=None, filter=None, index_cols=(
             entry["index"] = True
         columns.append(entry)
     return {"columns": columns, "rows": _json_rows(page), "total_rows": len(frame),
-            "filtered_rows": len(out), "offset": int(offset)}
+            "filtered_rows": len(out), "offset": int(offset),
+            "index": _index_labels(page.index), "index_name": index_name}
 
 
 def slice(name, expected_shape, offset, limit, sort, filter):
@@ -622,7 +645,7 @@ def slice(name, expected_shape, offset, limit, sort, filter):
         return
     frame, index_cols = flat_frame(obj)
     try:
-        result = slice_frame(frame, offset, limit, sort, filter, index_cols)
+        result = slice_frame(frame, offset, limit, sort, filter, index_cols, _index_name(obj.index))
     except (KeyError, ValueError, TypeError) as e:
         display({SLICE_MIME: {"error": str(e)}, "text/plain": ""}, raw=True)
         return

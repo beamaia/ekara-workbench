@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", ".ekara", "__pycache__", ".ipynb_checkpoints"}
 AUTOSAVE_DELAY_S = 0.5
+PROFILE_WAIT_S = 300.0  # how long a profile waits behind running cells
 
 
 def _is_notebook_file(path: Path) -> bool:
@@ -150,6 +151,12 @@ class ProjectService:
     ) -> None:
         if self.files is not None:
             self.files.open_window(run_id, actor, turn_id)
+
+    def invalidate_profiles(self, rel: str, cell_id: str) -> None:
+        """A cell ran: forget its cached profiles (T4)."""
+        with self._lock:
+            for key in [k for k in self._profile_cache if k[0] == rel and k[1] == cell_id]:
+                del self._profile_cache[key]
 
     def run_finished(self, run_id: str) -> None:
         if self.files is not None:
@@ -494,11 +501,14 @@ class ProjectService:
         ) + [n for n in names if n != name]
         return last, table, candidates
 
-    def _live_executor(self, rel: str, last: dict | None) -> KernelExecutor | None:
-        """The notebook's kernel if it still holds the variables of the cell's last run
-        and is not busy running cells (a grid request must never wait behind one)."""
+    def _live_executor(
+        self, rel: str, last: dict | None, wait: bool = False
+    ) -> KernelExecutor | None:
+        """The notebook's kernel if it still holds the variables of the cell's last run.
+        Unless `wait`, a kernel busy running cells counts as unavailable, so a grid page
+        never waits behind a long cell."""
         ex = self.existing_executor(rel)
-        if ex is None or last is None or not ex.kernel.is_alive() or ex.busy():
+        if ex is None or last is None or not ex.kernel.is_alive() or (ex.busy() and not wait):
             return None
         if last.get("session_id") and last["session_id"] != ex.kernel.session_id:
             return None
@@ -506,11 +516,18 @@ class ProjectService:
 
     @staticmethod
     def _sample_frame(table: dict):
+        """The stored table as a frame whose index is the original one: positions for a
+        default index (the sample is the first rows), else the index columns."""
         import pandas as pd
 
         cols = [c["name"] for c in table["columns"]]
-        return pd.DataFrame(table["rows"], columns=cols), [
-            c["name"] for c in table["columns"] if c.get("index")]
+        index_cols = [c["name"] for c in table["columns"] if c.get("index")]
+        frame = pd.DataFrame(table["rows"], columns=cols)
+        if len(index_cols) == 1:
+            frame.index = pd.Index(frame[index_cols[0]].tolist(), name=index_cols[0])
+        elif index_cols:
+            frame.index = pd.MultiIndex.from_frame(frame[index_cols])
+        return frame, index_cols
 
     def profile_cell(
         self, path: str, cell_id: str, column: str | None = None, actor: dict | None = None,
@@ -537,20 +554,28 @@ class ProjectService:
         with self._lock:
             cached = self._profile_cache.get(key)
         result: dict[str, Any] | None = dict(cached) if cached else None
-        code = f"__import__('ekara_kernel_ext').profile({candidates!r}, {column!r})"
+        expected = {table["name"]: table["shape"]} if table and table.get("name") else {}
+        code = f"__import__('ekara_kernel_ext').profile({candidates!r}, {column!r}, {expected!r})"
         started = datetime.now(UTC).isoformat(timespec="microseconds")
-        ex = self._live_executor(doc.rel, last) if result is None else None
+        # T4: the live variable whenever it exists. A busy kernel is waited for (the
+        # profile queues behind running cells) instead of answering from the sample.
+        ex = self._live_executor(doc.rel, last, wait=True) if result is None else None
+        r = None
         if ex is not None and candidates:
-            r = ex.call(lambda k: k.execute(code, timeout=120, store_history=False))
-            for out in r.outputs:
-                payload = out.get("data", {}).get(PROFILE_MIME)
-                if isinstance(payload, dict) and "columns" in payload:
-                    result = {**payload, "source": "kernel"}
-                elif out.get("output_type") == "error" and out.get("ename") == "KeyError":
-                    raise EkaraError("not_found", f"column not found: {column}")
+            try:
+                r = ex.call(lambda k: k.execute(code, timeout=120, store_history=False),
+                            timeout=PROFILE_WAIT_S)
+            except TimeoutError:
+                r = None
+        for out in (r.outputs if r is not None else []):
+            payload = out.get("data", {}).get(PROFILE_MIME)
+            if isinstance(payload, dict) and "columns" in payload:
+                result = {**payload, "source": "kernel"}
+            elif out.get("output_type") == "error" and out.get("ename") == "KeyError":
+                raise EkaraError("not_found", f"column not found: {column}")
         if result is None and table is not None:
             frame, index_cols = self._sample_frame(table)
-            frame = frame.drop(columns=index_cols)
+            frame = frame.drop(columns=index_cols).reset_index(drop=True)
             try:
                 result = kext.profile_frame(frame, column)
             except KeyError as e:
@@ -565,8 +590,10 @@ class ProjectService:
             if last is None:
                 raise EkaraError("no_dataframe", f"cell {cell_id} has not run; run it first")
             raise EkaraError("no_dataframe", f"cell {cell_id} has no DataFrame to profile")
+        cacheable = result.get("source") in ("kernel", "output")
         with self._lock:
-            self._profile_cache[key] = dict(result)
+            if cacheable:  # a sample is never cached: the full frame may come back
+                self._profile_cache[key] = dict(result)
             while len(self._profile_cache) > 512:
                 self._profile_cache.pop(next(iter(self._profile_cache)))
         if not record:
@@ -645,8 +672,10 @@ class ProjectService:
         if table is None:
             raise EkaraError("no_dataframe", f"cell {cell_id} has no DataFrame output")
         frame, index_cols = self._sample_frame(table)
+        real = [c for c in index_cols if c != "index" and not c.startswith("level_")]
+        index_name = " / ".join(real) if real else None
         try:
-            result = kext.slice_frame(frame, offset, limit, sort, filter, index_cols)
+            result = kext.slice_frame(frame, offset, limit, sort, filter, index_cols, index_name)
         except (KeyError, ValueError, TypeError) as e:
             raise InvalidParams(str(e).strip("'\"")) from e
         result.update(source="output_sample", reason=reason, total_rows=table["shape"][0],

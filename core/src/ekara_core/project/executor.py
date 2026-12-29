@@ -438,6 +438,7 @@ class KernelExecutor:
             if job.turn_id:
                 meta["turn_id"] = job.turn_id
             self.service.runs.record(meta, code, result.outputs)
+            self.service.invalidate_profiles(self.rel, cell_id)
             job.runs.append(meta)
             with self._cond:
                 self.transient.pop(cell_id, None)

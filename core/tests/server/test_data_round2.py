@@ -43,9 +43,11 @@ def test_slice_full_frame_then_sample(project):
                                       "sort": [{"col": "f0", "desc": False}]})
         assert asc["source"] == "kernel" and asc["total_rows"] == 2000
         assert asc["rows"][0][0] == -9.5  # row 5: beyond the 500-row sample would not matter
+        assert asc["index"][0] == 5 and asc["index_name"] is None  # T3: original labels
         desc = rpc.call("data.slice", {"path": "nb.py", "cell_id": "c000001", "offset": 0, "limit": 2,
                                        "sort": [{"col": "f0", "desc": True}]})
         assert desc["rows"][0][0] == 8.25  # row 1999 is outside the stored sample
+        assert desc["index"][0] == 1999
         flt = rpc.call("data.slice", {"path": "nb.py", "cell_id": "c000001", "offset": 0, "limit": 10,
                                       "filter": [{"col": "city", "op": "contains", "value": "par"},
                                                  {"col": "f0", "op": "gt", "value": 0}]})
@@ -72,6 +74,7 @@ def test_slice_full_frame_then_sample(project):
                                     "sort": [{"col": "f0", "desc": True}]})
         assert s["source"] == "output_sample" and s["reason"] == "variable reassigned or gone"
         assert s["total_rows"] == 2000 and s["sample_rows"] == 500 and s["filtered_rows"] == 500
+        assert len(s["index"]) == 3 and all(isinstance(i, int) and 0 <= i < 500 for i in s["index"])
 
         rpc.call("kernel.restart", {"path": "nb.py"})
         s = rpc.call("data.slice", {"path": "nb.py", "cell_id": "c000001", "offset": 0, "limit": 3})
@@ -134,3 +137,63 @@ def test_accept_with_edits(project):
         assert props[0]["edits"] == [{"index": 0, "cell_id": cell["id"],
                                       "agent_source": 'print("hello from mock")',
                                       "user_source": "print('edited by me')"}]
+
+
+def test_slice_keeps_named_index(tmp_path):
+    (tmp_path / "n.py").write_text(
+        "# %% id=c0000b1\nimport pandas as pd\n"
+        "s = pd.DataFrame({'v': range(600)}, index=pd.Index([f'id{i}' for i in range(600)], name='sample'))\n"
+        "s\n")
+    svc = ProjectService(tmp_path, start_watcher=False)
+    try:
+        with Connected(svc) as rpc:
+            rpc.call("notebook.open", {"path": "n.py"})
+            rpc.call("cell.run", {"path": "n.py", "ids": ["c0000b1"]})
+            rpc.wait_for("cell.finished", lambda p: p["id"] == "c0000b1")
+            r = rpc.call("data.slice", {"path": "n.py", "cell_id": "c0000b1", "offset": 0, "limit": 2,
+                                        "sort": [{"col": "v", "desc": True}]})
+            assert r["source"] == "kernel" and r["index"] == ["id599", "id598"]
+            assert r["index_name"] == "sample" and r["rows"][0] == ["id599", 599]
+            rpc.call("kernel.restart", {"path": "n.py"})
+            r = rpc.call("data.slice", {"path": "n.py", "cell_id": "c0000b1", "offset": 0, "limit": 2,
+                                        "sort": [{"col": "v", "desc": True}]})
+            assert r["source"] == "output_sample" and r["index"] == ["id499", "id498"]
+            assert r["index_name"] == "sample"
+    finally:
+        svc.close()
+
+
+def test_profile_waits_for_busy_kernel_and_is_honest(tmp_path):
+    """T4 / DA-r2-01: a profile asked for during Run all uses the live frame."""
+    (tmp_path / "p.py").write_text(
+        "# %% id=c0000c1\nimport pandas as pd\n"
+        "orders = pd.DataFrame({'amount': [float(i) for i in range(2000)]})\norders\n\n"
+        "# %% id=c0000c2\nimport time\ntime.sleep(1.5)\n")
+    svc = ProjectService(tmp_path, start_watcher=False)
+    try:
+        with Connected(svc) as rpc:
+            rpc.call("notebook.open", {"path": "p.py"})
+            rpc.call("notebook.run_all", {"path": "p.py"})
+            rpc.wait_for("cell.started", lambda p: p["id"] == "c0000c2")
+            first = rpc.wait_for("cell.finished", lambda p: p["id"] == "c0000c1")["run"]["run_id"]
+            prof = rpc.call("data.profile", {"path": "p.py", "cell_id": "c0000c1", "column": "amount"})
+            assert prof["source"] == "kernel" and prof["rows"] == 2000
+            assert prof["columns"][0]["max"] == 1999.0 and prof["columns"][0]["distinct"] == 2000
+            # reassigned elsewhere: the stored sample, labelled, and not cached
+            cell = rpc.call("cell.insert", {"path": "p.py", "after": "c0000c2", "kind": "python",
+                                            "source": "orders = orders.head(3)"})["cell"]
+            rpc.call("cell.run", {"path": "p.py", "ids": [cell["id"]]})
+            rpc.wait_for("cell.finished", lambda p: p["id"] == cell["id"])
+            samp = rpc.call("data.profile", {"path": "p.py", "cell_id": "c0000c1", "column": "amount"})
+            assert samp["source"] == "kernel"  # cached full-frame result of that run
+            svc.invalidate_profiles("p.py", "c0000c1")
+            samp = rpc.call("data.profile", {"path": "p.py", "cell_id": "c0000c1"})
+            assert samp["source"] == "output_sample" and samp["total_rows"] == 2000
+            # re-running the cell invalidates and the live frame is used again
+            rpc.call("cell.run", {"path": "p.py", "ids": ["c0000c1"]})
+            rpc.wait_for("cell.finished", lambda p: p["id"] == "c0000c1"
+                         and p["run"]["run_id"] != first)
+            live = rpc.call("data.profile", {"path": "p.py", "cell_id": "c0000c1"})
+            assert live["source"] == "kernel" and live["rows"] == 2000
+    finally:
+        svc.close()
