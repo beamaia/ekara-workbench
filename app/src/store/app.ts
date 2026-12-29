@@ -250,6 +250,8 @@ export const useApp = create<AppState>((set, get) => {
         const want = get().activePath ?? localStorage.getItem(key);
         const path = want && hello.notebooks.includes(want) ? want : hello.notebooks[0];
         if (path) await get().openNotebook(path);
+        // The run log is project-wide, so agent history of every notebook is loaded, not just the open one (T9).
+        for (const other of hello.notebooks) if (other !== path) void loadThreads(other, false);
         // Merge, don't replace: live file.changed events can arrive before these answers on a busy core.
         void call("files.list", { limit: 500 }).then((files) => set((s) => ({ files: mergeFileEvents(files, s.files) })), () => {});
         void call("files.list", { limit: 5000, collapse: true }).then((list) => set((s) => ({ fileIndex: mergeFileIndex(buildFileIndex(list), s.fileIndex) })), () => {});
@@ -281,14 +283,7 @@ export const useApp = create<AppState>((set, get) => {
       }));
       const root = get().hello?.project.root;
       if (root) localStorage.setItem(`ekara.lastNotebook.${root}`, path);
-      void get().call("agent.threads", { path }).then((threads) => {
-        set((s) => {
-          let d: Data = s;
-          for (const th of threads) for (const t of th.turns) d = restoreTurn(d, th, path, t);
-          const last = threads[threads.length - 1];
-          return { ...d, activeThread: { ...s.activeThread, [path]: s.activeThread[path] ?? last?.thread_id } };
-        });
-      }, () => {});
+      void loadThreads(path, true);
     },
 
     async createNotebook(path) {
@@ -583,6 +578,20 @@ export const useApp = create<AppState>((set, get) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
     },
   };
+
+  async function loadThreads(path: string, setActive: boolean) {
+    try {
+      const threads = await get().call("agent.threads", { path });
+      set((s) => {
+        let d: Data = s;
+        for (const th of threads) for (const t of th.turns) d = restoreTurn(d, th, path, t);
+        const last = threads[threads.length - 1];
+        return setActive ? { ...d, activeThread: { ...s.activeThread, [path]: s.activeThread[path] ?? last?.thread_id } } : d;
+      });
+    } catch {
+      /* history is optional */
+    }
+  }
 
   async function flushOne(path: string, id: string) {
     const t = editTimers.get(id);

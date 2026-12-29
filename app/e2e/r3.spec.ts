@@ -52,22 +52,24 @@ test("T8: an edit on the notebook card is what Accept & run on the chat card run
 test("T9: the run log shows each tool call once, also after reload and Run all (DA-r2-02)", async ({ page }) => {
   await open(page, "t9.py");
   await run(page, 0, 'import pandas as pd\ndf = pd.DataFrame({"x": [1, 2, 3]})\ndf');
-  await page.getByTestId("composer").fill("What is in df?");
-  await page.keyboard.press("Enter");
-  await page.locator(".proposal.card[data-status=pending]").getByTestId("accept-run").click();
-  await expect(page.locator(".ek-cite").last()).toBeVisible({ timeout: 60_000 });
+  // The run log is project-wide and other tests share this core, so count relative to what's there.
   const toolRows = () => page.getByTestId("log-tool").filter({ hasText: "cell_read_output" });
   // Clicking the active tab collapses the panel, so go via another tab.
   const showLog = async () => { await page.getByTestId("tab-usage").click(); await page.getByTestId("tab-runlog").click(); };
   await showLog();
-  await expect(toolRows()).toHaveCount(1);
+  const before = await toolRows().count();
+  await page.getByTestId("composer").fill("What is in df?");
+  await page.keyboard.press("Enter");
+  await page.locator(".proposal.card[data-status=pending]").getByTestId("accept-run").click();
+  await expect(page.locator(".ek-cite").last()).toBeVisible({ timeout: 60_000 });
+  await expect(toolRows()).toHaveCount(before + 1);
   await page.reload();
   await showLog();
   await expect(page.getByTestId("log-tool").first()).toBeVisible();
-  await expect(toolRows()).toHaveCount(1);
+  await expect(toolRows()).toHaveCount(before + 1);
   await page.getByTestId("run-all").click();
   await page.waitForTimeout(4000);
-  await expect(toolRows()).toHaveCount(1);
+  await expect(toolRows()).toHaveCount(before + 1);
   const times = await page.locator(".tl-item .tl-time").allInnerTexts();
   expect([...times].sort().reverse()).toEqual(times);
   await page.screenshot({ path: join(SHOTS, "e2e-t9-runlog.png") });
