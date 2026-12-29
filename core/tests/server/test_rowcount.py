@@ -36,6 +36,12 @@ heat
 
 # %% id=c000007
 pd.merge(clean, customers.drop_duplicates("customer_id"), on="customer_id")
+
+# %% id=c000008
+by_customer = orders.groupby("customer_id", as_index=False)["amount"].sum()
+
+# %% [sql] id=c000009 as=per_customer
+# SELECT customer_id, sum(amount) AS s FROM orders GROUP BY customer_id
 """
 
 
@@ -46,7 +52,7 @@ def fin(tmp_path):
     with Connected(svc) as rpc:
         rpc.call("notebook.open", {"path": "nb.py"})
         rpc.call("notebook.run_all", {"path": "nb.py"})
-        rpc.wait_for("cell.finished", lambda p: p["id"] == "c000007")
+        rpc.wait_for("cell.finished", lambda p: p["id"] == "c000009")
         first = {e["id"]: e for e in rpc.events("cell.finished")}
         # re-run the join cell: the old `joined` and `customers` must not count as inputs
         rpc.call("cell.run", {"path": "nb.py", "ids": ["c000002"]})
@@ -86,6 +92,15 @@ def test_filter_and_sql(fin):
     assert s["outputs"] == [{"name": "clean", "rows": 5, "from": ["orders"], "change": -1}]
     sql = _strip(fin[0]["c000006"])
     assert sql["outputs"][0]["from"] == ["orders"] and sql["outputs"][0]["change"] == -3
+    assert "kind" not in s["outputs"][0] and "kind" not in sql["outputs"][0]
+
+
+def test_aggregate_is_labelled(fin):
+    s = _strip(fin[0]["c000008"])
+    assert s["outputs"] == [{"name": "by_customer", "rows": 5, "from": ["orders"], "change": -1,
+                             "kind": "aggregate"}]
+    sql = _strip(fin[0]["c000009"])
+    assert sql["outputs"][0]["kind"] == "aggregate" and sql["outputs"][0]["change"] == -1
 
 
 def test_unique_key_merge_has_no_fanout(fin):

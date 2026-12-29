@@ -142,7 +142,10 @@ interface RowCount {
   inputs: {name: string; rows: number}[]                 // DataFrames the cell read before writing them
   outputs: {name: string; rows: number;
             from: string[];                              // inputs it derives from ([] = a new frame, e.g. read_csv)
-            change?: number}[]                           // rows minus its primary input (the left input of a merge)
+            change?: number                              // rows minus its primary input (the left input of a merge)
+            kind?: "aggregate"}[]                        // v0.3: a group-by/aggregate (pivot, value_counts, describe,
+                                                         // crosstab, resample; SQL GROUP BY or aggregate functions):
+                                                         // fewer rows by design, not data loss
   new_nulls: {[col: string]: number}
   fanout?: {output: string; left: string; factor: number; key?: string[];
             duplicated_keys?: number; example?: unknown[]}   // only joins/merges that grew
@@ -222,6 +225,7 @@ interface Review extends ReviewSummary {
 - **Usage (T10):** every `UsageRecord` carries `context: {used, window}`: tokens sent (input + cache read + cache write) against the model's context window from `prices.toml` (`context_window`; `null` when unknown).
 - **Charts (T10):** with `text=True` and a numeric colour field, the colour scale is fixed to `viridis` in the spec and each label is black or white by its cell's luminance (data field `__ekara_text_color`). Errors list the available columns.
 - **Scratch (T10):** ipykernel's own `ipykernel_*` folders and empty session folders are removed when a kernel stops and at start-up; `files.scratch` lists files, so only non-empty sessions appear.
+- RowCount outputs may carry `kind: "aggregate"` when the output comes from a group-by or aggregate (UI ask from DA-r2-07), so a large negative `change` is not read as data loss.
 - Run all skips empty cells. Mock tool-call ids are unique across turns (`toolu_mock_<ulid>`).
 
 ## Changes in v0.2 (backend round 2)

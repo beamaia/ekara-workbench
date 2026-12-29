@@ -17,6 +17,7 @@ What it adds:
 import ast
 import json
 import math
+import re
 import sys
 import types
 
@@ -215,6 +216,7 @@ def _lineage(raw, inputs, defined):
         return {}, {}
     deps = {}
     merges = {}
+    aggregates = set()
     for stmt in tree.body:
         targets = _targets(stmt)
         if not targets:
@@ -230,14 +232,35 @@ def _lineage(raw, inputs, defined):
                 if x not in resolved:
                     resolved.append(x)
         info = _merge_info(value) if value is not None else None
+        agg = value is not None and (_is_aggregate(value) or any(n in aggregates for n in loads))
         for t in targets:
             deps[t] = list(resolved)
+            if agg:
+                aggregates.add(t)
+            else:
+                aggregates.discard(t)
             if info is not None:
                 left, right, keys = info
                 left_src = deps.get(left, [left]) if left not in inputs else [left]
                 merges[t] = {"left": left_src[0] if left_src else left, "left_var": left,
                              "right": right, "keys": keys}
+    _state["aggregates"] = aggregates
     return deps, merges
+
+
+_AGG_ATTRS = {"groupby", "agg", "aggregate", "pivot_table", "pivot", "value_counts",
+              "resample", "crosstab", "describe"}
+_SQL_AGG = re.compile(r"\bgroup\s+by\b|\b(count|sum|avg|mean|min|max|median)\s*\(", re.IGNORECASE)
+
+
+def _is_aggregate(value):
+    """A group-by or aggregate expression: fewer rows are expected, not lost."""
+    for n in ast.walk(value):
+        if isinstance(n, ast.Attribute) and n.attr in _AGG_ATTRS:
+            return True
+        if isinstance(n, ast.Name) and n.id in ("crosstab", "pivot_table"):
+            return True
+    return False
 
 
 def _fanout(out_name, out_rows, merge, before, before_frames):
@@ -279,8 +302,11 @@ def _post_run_cell(result):
         if exp.get("sql"):
             deps = {name: list(inputs) for name in exp["defined"]}
             merges = {}
+            aggregates = set(exp["defined"]) if _SQL_AGG.search(_state.get("raw", "")) else set()
         else:
+            _state["aggregates"] = set()
             deps, merges = _lineage(_state.get("raw", ""), set(inputs), exp["defined"])
+            aggregates = _state.get("aggregates", set())
         outputs = []
         new_nulls = {}
         fanout = None
@@ -291,6 +317,8 @@ def _post_run_cell(result):
             info = _shape_nulls(obj)
             src = [n for n in deps.get(name, []) if n in before]
             entry = {"name": name, "rows": info["rows"], "from": src}
+            if name in aggregates and src:
+                entry["kind"] = "aggregate"  # fewer rows by design, not data loss
             merge = merges.get(name)
             primary = merge["left"] if merge and merge["left"] in before else (src[0] if src else None)
             if primary is not None:
