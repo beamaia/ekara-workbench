@@ -49,15 +49,13 @@ test("DA-r3-02: a group-by strip reads as aggregation", async ({ page }) => {
   await expect(strip).not.toContainText("%");
 });
 
-test("chart: the labelled heatmap renders, or says why it can't (round 4)", async ({ page }) => {
+test("chart: the labelled confusion-matrix heatmap renders with readable labels (CV-r3-01)", async ({ page }) => {
   await open(page, "heat.py");
-  const c = await run(page, 0, 'import pandas as pd, ekara\nd = pd.DataFrame({"t": list("aabbcc"), "p": list("abcabc"), "n": [9, 1, 0, 2, 8, 3]})\nekara.chart(d, mark="rect", x="p", y="t", color="n", text=True, title="confusion matrix")');
+  const c = await run(page, 0, 'import pandas as pd, ekara\nlabels = ["ok", "scratch", "dent"]\ncm = pd.DataFrame([[88, 7, 5], [13, 71, 16], [10, 19, 71]], index=labels, columns=labels)\nlong = cm.rename_axis("true").reset_index().melt(id_vars="true", var_name="pred", value_name="n")\nekara.chart(long, mark="rect", x="pred", y="true", color="n", text=True, title="confusion matrix")');
   const chart = c.getByTestId("vega-chart");
-  await expect(chart.locator(".vega-host svg").or(chart.getByTestId("chart-error"))).toBeVisible({ timeout: 20_000 });
-  // Never blank: either it drew text labels, or the error card names the problem.
-  if (await chart.getByTestId("chart-error").isVisible()) {
-    await expect(chart.getByTestId("chart-error")).toContainText("Chart failed to render");
-  } else {
-    await expect(chart.locator(".vega-host svg text")).not.toHaveCount(0);
-  }
+  await expect(chart.locator(".vega-host svg")).toBeVisible({ timeout: 20_000 });
+  await expect(chart.getByTestId("chart-error")).toHaveCount(0);
+  const labels = chart.locator(".vega-host svg g.mark-text.role-mark text");
+  await expect(labels).toHaveCount(9);
+  expect(await labels.allTextContents()).toEqual(expect.arrayContaining(["88", "7", "13", "71", "19"]));
 });

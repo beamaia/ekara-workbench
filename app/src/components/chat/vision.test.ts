@@ -25,3 +25,11 @@ describe("no-vision note (CV-r2-06, CV-r3-02)", () => {
     expect(providerSeesImages("deepseek")).toBe(false);
   });
 });
+
+import { reduce, emptyData } from "../../store/reducers";
+describe("v0.4 images on tool calls", () => {
+  it("keeps the core's images field on the tool call", () => {
+    const d = reduce(emptyData(), "agent.tool_call", { turn_id: "t", tool_call_id: "k", name: "cell_read_output", input: { cell_id: "c" }, status: "done", result_summary: "c run r (ok) · 2 image(s) not visible to this model", images: { count: 2, seen: false, note: "This model can't see images; it got their size and type only." } });
+    expect(d.turns.t.tools.k.images).toEqual({ count: 2, seen: false, note: "This model can't see images; it got their size and type only." });
+  });
+});

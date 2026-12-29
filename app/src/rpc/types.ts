@@ -89,7 +89,7 @@ export interface TableData {
 export interface RowCountData {
   inputs: { name: string; rows: number }[];
   /** v0.2: `from` = the inputs it derives from ([] = a new frame); `change` = rows minus its primary input */
-  outputs: { name: string; rows: number; from?: string[]; change?: number; kind?: "aggregate" }[];
+  outputs: { name: string; rows: number; from?: string[]; change?: number; kind?: "aggregate"; base?: string }[];
   new_nulls: Record<string, number>;
   /** v0.2: only joins/merges whose output grew past its left input */
   fanout?: { output: string; left: string; factor: number; key?: string[]; duplicated_keys?: number; example?: unknown[] };
@@ -298,6 +298,8 @@ export interface ToolCallEvent {
   input: unknown;
   status: "running" | "done" | "error";
   result_summary?: string;
+  /** v0.4: the tool read image outputs; seen: false means the model got only their size and type */
+  images?: { count: number; seen: boolean; note?: string };
 }
 
 export interface ReviewFinding { severity: "high" | "medium" | "low"; line?: number; kind: string; text: string }

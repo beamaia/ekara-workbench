@@ -23,7 +23,7 @@ export function RowCountStrip({ data }: { data: RowCountData }) {
       <span className="rc-flows">
         {v2
           ? data.outputs.map((o) => {
-              const src = o.from?.[0];
+              const src = o.base ?? o.from?.[0]; // v0.4 names the primary input (the left frame of a join)
               const base = src !== undefined ? rowsOf(src) : undefined;
               const change = o.change; // from the core; the UI never computes deltas or fan-out
               // A group-by or aggregate makes groups, not losses: neutral wording, no percentage (DA-r3-02).
@@ -40,7 +40,7 @@ export function RowCountStrip({ data }: { data: RowCountData }) {
               return (
                 <span key={o.name} className="rc-flow">
                   {src !== undefined && base !== undefined ? (
-                    <><b>{src}</b>{o.from!.length > 1 && <span className="rc-meta" title={`also reads ${o.from!.slice(1).join(", ")}`}> (+ {o.from!.slice(1).join(", ")})</span>} <span className="num">{fmt(base)}</span><span className="rc-arrow" aria-label="becomes"> → </span></>
+                    <><b>{src}</b>{o.from!.filter((x) => x !== src).length > 0 && <span className="rc-meta" title={`also reads ${o.from!.filter((x) => x !== src).join(", ")}`}> (+ {o.from!.filter((x) => x !== src).join(", ")})</span>} <span className="num">{fmt(base)}</span><span className="rc-arrow" aria-label="becomes"> → </span></>
                   ) : null}
                   <b>{o.name}</b> <span className="num">{fmt(o.rows)}</span>{" rows"}
                   {src === undefined || base === undefined

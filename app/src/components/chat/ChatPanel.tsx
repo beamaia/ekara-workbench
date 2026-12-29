@@ -73,6 +73,9 @@ export function providerSeesImages(provider: string | undefined, providers: Reco
 }
 
 const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean }) {
+  // v0.4: the core says per tool call whether the model saw the images it read; older cores: infer it.
+  const imageCalls = Object.values(t.tools).filter((tc) => tc.images && tc.images.count > 0);
+  const unseen = imageCalls.find((tc) => tc.images!.seen === false);
   const visionOk = useApp((s) => providerSeesImages(t.usage[0] ? t.usage[0].provider : s.settings?.model.split("/")[0], s.settings?.providers));
   const sawImages = useApp((s) => readImages(t, (id) => {
     for (const n of Object.values(s.notebooks)) if (n.outputs[id]) return n.outputs[id];
@@ -113,8 +116,8 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
           return <div key={i} className="prose answer streaming" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />;
         })}
         {finished && t.answer && lastTextIdx === -1 && <div className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
-        {sawImages && !visionOk && (
-          <div className="turn-note" data-testid="no-vision" role="note"><Icon name="eye" size={12} /> This model can't see images; it got their size and type only. Pick a vision-capable model in Settings to ask about pictures.</div>
+        {(imageCalls.length ? !!unseen : sawImages && !visionOk) && (
+          <div className="turn-note" data-testid="no-vision" role="note"><Icon name="eye" size={12} /> {unseen?.images?.note ?? "This model can't see images; it got their size and type only."} Pick a vision-capable model in Settings to ask about pictures.</div>
         )}
         {finished && t.error && <div className="turn-error"><Icon name="alert" size={13} /> {t.error}</div>}
         {!finished && (
