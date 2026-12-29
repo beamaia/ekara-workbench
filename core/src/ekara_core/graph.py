@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ekara_core.freevars import free_variables
 from ekara_core.notebook.model import Cell, FormatError, Notebook
 from ekara_core.sql import sql_result_name
 
@@ -85,11 +86,9 @@ def used_names(cell: Cell, known: set[str]) -> set[str]:
     tree = _parse(cell)
     if tree is None:
         return set()
-    loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Load, ast.Del))}
-    loaded |= {
-        n.target.id for n in ast.walk(tree) if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)
-    }
-    return loaded & known
+    # Free variables only: names the cell binds before reading them, and names local
+    # to comprehensions, lambdas and functions, are not uses (T1).
+    return free_variables(tree) & known
 
 
 @dataclass(frozen=True)
@@ -150,35 +149,17 @@ def input_hashes(nb: Notebook, graph: CellGraph) -> dict[str, str]:
     return h
 
 
-def _stmt_loads(node: ast.AST) -> set[str]:
-    loads = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Load, ast.Del))}
-    loads |= {
-        n.target.id for n in ast.walk(node) if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)
-    }
-    return loads
-
-
 def reads_before_writes(cell: Cell, known: set[str]) -> set[str]:
-    """Names in `known` that the cell reads before (or without) assigning them itself:
-    its real inputs. `df = df.dropna()` reads `df`; `x = load(); show(x)` does not read
-    `x`. Statement-level order; a SQL cell reads the frames its query names."""
+    """Names in `known` that the cell reads before (or without) binding them itself:
+    its real inputs. Same as `used_names` (free variables); kept as the name the row
+    count and the uses-before-definition check read best with."""
     if cell.kind == "sql":
         try:
             own = {sql_result_name(cell)}
         except FormatError:
             own = set()
         return used_names(cell, known) - own
-    if cell.kind != "python":
-        return set()
-    tree = _parse(cell)
-    if tree is None:
-        return set()
-    assigned: set[str] = set()
-    reads: set[str] = set()
-    for stmt in tree.body:
-        reads |= (_stmt_loads(stmt) & known) - assigned
-        assigned |= defined_names(Cell(id="_", kind="python", source=ast.unparse(stmt)))
-    return reads
+    return used_names(cell, known)
 
 
 def forward_uses(nb: Notebook) -> dict[str, list[tuple[str, str, int]]]:
