@@ -45,6 +45,15 @@ export function formatNumber(v: unknown): string {
   }
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean") return v ? "True" : "False";
+  if (typeof v === "string") {
+    // ISO datetimes from pandas: midnight shows as the date; others drop the "T" and zero milliseconds (DA-r3-04).
+    const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$/.exec(v);
+    if (m) {
+      const ms = m[3] && /[1-9]/.test(m[3]) ? m[3] : "";
+      if (m[2] === "00:00:00" && !ms) return m[1] + (m[4] && m[4] !== "Z" ? ` ${m[4]}` : "");
+      return `${m[1]} ${m[2]}${ms}${m[4] && m[4] !== "Z" ? ` ${m[4]}` : m[4] ? " UTC" : ""}`;
+    }
+  }
   if (typeof v === "object") return JSON.stringify(v);
   return String(v);
 }

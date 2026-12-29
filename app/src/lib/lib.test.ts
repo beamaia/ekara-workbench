@@ -3,7 +3,7 @@ import { applyCarriageReturns, parseAnsi, stripAnsi } from "./ansi";
 import { diffLines, parseUnified } from "./diff";
 import { extractPins, insertMention, mentionAt, mentionOptions } from "./mentions";
 import { sumUsage, usageCsv } from "./usage";
-import { formatBytes, formatDuration, formatTokens, formatUsd } from "./format";
+import { formatBytes, formatDuration, formatNumber, formatTokens, formatUsd } from "./format";
 
 describe("ansi", () => {
   it("parses colours, bold and resets", () => {
@@ -69,6 +69,10 @@ describe("format", () => {
     expect(formatBytes(88412)).toBe("86 KB");
     expect(formatDuration(0.123)).toBe("0.12s");
     expect(formatDuration(63)).toBe("1m 03s");
+    expect(formatNumber("2024-02-26T00:00:00.000")).toBe("2024-02-26");
+    expect(formatNumber("2024-02-26T13:45:00.000")).toBe("2024-02-26 13:45:00");
+    expect(formatNumber("2024-02-26T13:45:00.250Z")).toBe("2024-02-26 13:45:00.250 UTC");
+    expect(formatNumber("not a date")).toBe("not a date");
   });
 });
 

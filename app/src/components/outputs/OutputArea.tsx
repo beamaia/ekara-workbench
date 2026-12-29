@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Output, RowCountData, TableData } from "../../rpc/types";
 import { MIME_IMAGE_REF, MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE, type ImageRef } from "../../rpc/types";
 import { mediaUrl } from "../../rpc/client";
@@ -50,7 +50,7 @@ function ImageOut({ img, onOpen }: { img: ViewerImage; onOpen: () => void }) {
       <button type="button" className={`img-out${img.mime === "image/svg+xml" ? "" : " raster"}`} onClick={onOpen} title="Open in the viewer (zoom, pan, download)" data-testid="image-output">
         <img src={img.src} alt={img.alt} width={img.width} height={img.height} />
       </button>
-      {img.bytes !== undefined && <div className="img-ref-meta hint num">{img.width ? `${img.width} × ${img.height} · ` : ""}{formatBytes(img.bytes)} · stored as a file{img.path ? <> (<code>{img.path}</code>)</> : null}</div>}
+      {img.bytes !== undefined && <div className="img-ref-meta hint num" title={img.path}>{img.width ? `${img.width} × ${img.height} · ` : ""}{formatBytes(img.bytes)} · stored as a file</div>}
     </div>
   );
 }
@@ -58,17 +58,28 @@ function ImageOut({ img, onOpen }: { img: ViewerImage; onOpen: () => void }) {
 /** More than 4 images in one output: a thumbnail grid, collapsed after two rows (CV-r1-03). */
 function Gallery({ images, onOpen }: { images: ViewerImage[]; onOpen: (i: number) => void }) {
   const [all, setAll] = useState(false);
+  // "Show all" only when two rows can't hold every thumbnail (CV-r3-04).
+  const [perRow, setPerRow] = useState(6);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setPerRow(Math.max(1, Math.floor((el.clientWidth + 6) / 110))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const hidden = images.length > perRow * 2;
   return (
     <div className="gallery-wrap" data-testid="image-gallery">
       <div className="gallery-head hint">{images.length} images · click one to zoom; ← → in the viewer to step through</div>
-      <div className={`gallery${all ? " all" : ""}`}>
+      <div className={`gallery${all ? " all" : ""}`} ref={ref}>
         {images.map((img, i) => (
           <button key={i} type="button" className="thumb" onClick={() => onOpen(i)} title={`${img.alt}${img.width ? ` · ${img.width}×${img.height}` : ""}`}>
             <img src={img.src} alt={img.alt} loading="lazy" />
           </button>
         ))}
       </div>
-      <button type="button" className="btn ghost sm" onClick={() => setAll(!all)} data-testid="gallery-toggle">{all ? "Show fewer" : `Show all ${images.length}`}</button>
+      {(hidden || all) && <button type="button" className="btn ghost sm" onClick={() => setAll(!all)} data-testid="gallery-toggle">{all ? "Show fewer" : `Show all ${images.length}`}</button>}
     </div>
   );
 }
@@ -106,7 +117,7 @@ export const OutputArea = memo(function OutputArea({ outputs, ctx }: { outputs: 
       {(ctx.truncated || markerText) && (
         <div className="trunc-banner" role="note" data-testid="truncated-banner">
           <Icon name="alert" size={13} />
-          <span><b>Output truncated.</b> {markerText ? markerText.replace("[ekara] ", "").replace(/^output truncated/, "The output budget was reached") : "The output budget was reached"}. Later output was not kept; write large results to a file instead.</span>
+          <span><b>Output truncated.</b> {markerText ? markerText.replace("[ekara] ", "").replace(/^output truncated/, "The output budget was reached") : "The output budget was reached"}. Some output was not kept (images have their own budget); write large results to a file instead.</span>
         </div>
       )}
       {outputs.map((o, i) => {

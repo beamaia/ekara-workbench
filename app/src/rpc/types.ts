@@ -89,7 +89,7 @@ export interface TableData {
 export interface RowCountData {
   inputs: { name: string; rows: number }[];
   /** v0.2: `from` = the inputs it derives from ([] = a new frame); `change` = rows minus its primary input */
-  outputs: { name: string; rows: number; from?: string[]; change?: number }[];
+  outputs: { name: string; rows: number; from?: string[]; change?: number; kind?: "aggregate" }[];
   new_nulls: Record<string, number>;
   /** v0.2: only joins/merges whose output grew past its left input */
   fanout?: { output: string; left: string; factor: number; key?: string[]; duplicated_keys?: number; example?: unknown[] };

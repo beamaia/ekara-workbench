@@ -70,6 +70,39 @@ function ChartCode({ spec, cellId }: { spec: Spec; cellId?: string }) {
   );
 }
 
+/**
+ * Compiles and draws a spec into `el`. Resolves with a finalizer; rejects with vega-lite's or vega's
+ * message when the spec can't be compiled or run.
+ */
+export async function renderChart(el: HTMLElement | null, spec: Spec, logger: object): Promise<(() => void) | undefined> {
+  if (!el) return undefined;
+  const { default: embed } = await import("vega-embed");
+  const s = { width: "container", autosize: { type: "fit-x", contains: "padding" }, height: 220, ...spec };
+  const r = await embed(el, s as never, { actions: false, renderer: "svg", config: vegaConfig() as never, tooltip: true, logger: logger as never });
+  return () => r.finalize();
+}
+
+/** A chart that failed to render says so, with the message and the spec (the cell itself ran fine). */
+function ChartError({ message, spec }: { message: string; spec: Spec }) {
+  const [show, setShow] = useState(false);
+  const toast = useApp((s) => s.toast);
+  const json = JSON.stringify(spec, null, 2);
+  return (
+    <div className="err-out chart-err" role="alert" data-testid="chart-error">
+      <div className="err-head"><Icon name="alert" size={14} /><span className="err-name">Chart failed to render</span></div>
+      <div className="err-msg mono">{message}</div>
+      <div className="hint">The cell ran; the Vega-Lite spec it produced could not be drawn. The data is under Show data.</div>
+      <div className="err-actions">
+        <button type="button" className="btn ghost sm" aria-expanded={show} onClick={() => setShow(!show)} data-testid="chart-error-spec">
+          <Icon name={show ? "chevronDown" : "chevronRight"} size={12} /> {show ? "Hide spec" : "Show spec"}
+        </button>
+        <button type="button" className="btn ghost sm" onClick={() => void copyText(json).then(() => toast("Vega-Lite spec copied", "ok"))}><Icon name="copy" size={12} /> Copy spec</button>
+      </div>
+      {show && <pre className="code-block">{json}</pre>}
+    </div>
+  );
+}
+
 export function VegaView({ spec, cellId }: { spec: Spec; cellId?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,16 +116,24 @@ export function VegaView({ spec, cellId }: { spec: Spec; cellId?: string }) {
   useEffect(() => {
     let finalize: (() => void) | undefined;
     let live = true;
-    import("vega-embed")
-      .then(({ default: embed }) => {
-        if (!live || !host.current) return;
-        const s = { width: "container", autosize: { type: "fit-x", contains: "padding" }, height: 220, ...spec };
-        return embed(host.current, s as never, { actions: false, renderer: "svg", config: vegaConfig() as never, tooltip: true }).then((r) => {
-          finalize = () => r.finalize();
-          if (!live) r.finalize();
-        });
+    setError(null);
+    // vega reports some runtime failures through its logger instead of throwing: catch both, so a broken
+    // chart always says so instead of leaving a blank output (round 4).
+    const fail = (e: unknown) => live && setError(String((e as Error)?.message ?? e));
+    const logger = {
+      level(...a: unknown[]) { return a.length ? logger : 2; },
+      error: (...a: unknown[]) => fail(a.map((x) => (x as Error)?.message ?? String(x)).join(" ")),
+      warn: () => logger,
+      info: () => logger,
+      debug: () => logger,
+    };
+    renderChart(host.current, spec, logger)
+      .then((r) => {
+        if (!r) return;
+        finalize = r;
+        if (!live) r();
       })
-      .catch((e) => live && setError(String(e?.message ?? e)));
+      .catch(fail);
     return () => {
       live = false;
       finalize?.();
@@ -101,7 +142,8 @@ export function VegaView({ spec, cellId }: { spec: Spec; cellId?: string }) {
   const table = specToTable(spec);
   return (
     <div className="vega-out" data-testid="vega-chart">
-      {error ? <div className="hint">Chart failed to render: {error}</div> : <div ref={host} className="vega-host" />}
+      {error && <ChartError message={error} spec={spec} />}
+      <div ref={host} className="vega-host" hidden={!!error} />
       <div className="vega-actions">
         <button type="button" className={`btn ghost sm${panel === "data" ? " on" : ""}`} aria-pressed={panel === "data"} disabled={!table} onClick={() => setPanel(panel === "data" ? "none" : "data")} title="The exact rows this chart encodes">
           <Icon name="table" size={12} /> Show data{table ? ` (${table.rows.length})` : ""}

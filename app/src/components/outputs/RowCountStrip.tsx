@@ -26,10 +26,21 @@ export function RowCountStrip({ data }: { data: RowCountData }) {
               const src = o.from?.[0];
               const base = src !== undefined ? rowsOf(src) : undefined;
               const change = o.change; // from the core; the UI never computes deltas or fan-out
+              // A group-by or aggregate makes groups, not losses: neutral wording, no percentage (DA-r3-02).
+              if (o.kind === "aggregate")
+                return (
+                  <span key={o.name} className="rc-flow rc-agg" data-testid="rowcount-aggregate" title="An aggregation: fewer rows is expected, nothing was dropped">
+                    {src !== undefined && base !== undefined
+                      ? <><b>{src}</b> aggregated <span className="num">{fmt(base)}</span> rows</>
+                      : <>aggregated</>}
+                    <span className="rc-arrow" aria-label="into"> → </span>
+                    <b>{o.name}</b> <span className="num">{fmt(o.rows)}</span> group{o.rows === 1 ? "" : "s"}
+                  </span>
+                );
               return (
                 <span key={o.name} className="rc-flow">
                   {src !== undefined && base !== undefined ? (
-                    <><b>{src}</b>{o.from!.length > 1 && <span className="rc-meta"> +{o.from!.length - 1}</span>} <span className="num">{fmt(base)}</span><span className="rc-arrow" aria-label="becomes"> → </span></>
+                    <><b>{src}</b>{o.from!.length > 1 && <span className="rc-meta" title={`also reads ${o.from!.slice(1).join(", ")}`}> (+ {o.from!.slice(1).join(", ")})</span>} <span className="num">{fmt(base)}</span><span className="rc-arrow" aria-label="becomes"> → </span></>
                   ) : null}
                   <b>{o.name}</b> <span className="num">{fmt(o.rows)}</span>{" rows"}
                   {src === undefined || base === undefined
@@ -48,7 +59,7 @@ export function RowCountStrip({ data }: { data: RowCountData }) {
       </span>
       {f && (
         <span className="rc-warn" data-testid="fanout">
-          <Icon name="alert" size={12} /> fan-out {f.factor.toFixed(2)}× joining <b>{f.left}</b>{f.key?.length ? <> on <code>{f.key.join(", ")}</code></> : null}
+          <Icon name="alert" size={12} /> fan-out {f.factor < 1.1 ? f.factor.toFixed(3) : f.factor.toFixed(2)}× joining <b>{f.left}</b>{f.key?.length ? <> on <code>{f.key.join(", ")}</code></> : null}
           {f.duplicated_keys ? <>: {fmt(f.duplicated_keys)} duplicated key{f.duplicated_keys === 1 ? "" : "s"}{f.example ? <> (e.g. <code>{JSON.stringify(f.example)}</code>)</> : null}</> : null}
         </span>
       )}

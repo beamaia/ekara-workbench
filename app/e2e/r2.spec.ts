@@ -36,14 +36,14 @@ test("grid sorts the full frame (MLE-r1-01, DA-r1-04)", async ({ page }) => {
 
 test("images: gallery, lightbox, stored large image (CV-r1-01/02/03)", async ({ page }) => {
   await open(page, "img.py");
-  const g = await run(page, 0, 'from PIL import Image\nimport numpy as np\nrng = np.random.default_rng(1)\nfor i in range(12):\n    display(Image.fromarray((rng.random((32, 32, 3)) * 255).astype("uint8")))');
-  await expect(g.getByTestId("image-gallery")).toContainText("12 images");
-  await expect(g.getByTestId("gallery-toggle")).toHaveText("Show all 12");
+  const g = await run(page, 0, 'from PIL import Image\nimport numpy as np\nrng = np.random.default_rng(1)\nfor i in range(20):\n    display(Image.fromarray((rng.random((32, 32, 3)) * 255).astype("uint8")))');
+  await expect(g.getByTestId("image-gallery")).toContainText("20 images");
+  await expect(g.getByTestId("gallery-toggle")).toHaveText("Show all 20");
   await g.locator(".thumb").nth(2).click();
   const lb = page.getByTestId("lightbox");
-  await expect(lb).toContainText("3 of 12");
+  await expect(lb).toContainText("3 of 20");
   await page.keyboard.press("ArrowRight");
-  await expect(lb).toContainText("4 of 12");
+  await expect(lb).toContainText("4 of 20");
   await lb.getByRole("button", { name: "100%" }).click();
   await expect(lb.locator(".zoom-pct")).toHaveText("100%");
   await page.keyboard.press("Escape");

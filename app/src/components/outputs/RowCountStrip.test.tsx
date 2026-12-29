@@ -25,13 +25,20 @@ describe("RowCountStrip (v0.2)", () => {
       fanout: { output: "joined", left: "orders", factor: 1.0056, key: ["customer_id"], duplicated_keys: 3 },
     });
     expect(t).toContain("customers 201 rows (new)");
-    expect(t).toContain("orders +1 5,000 → joined 5,028 rows (+28, +0.6%)");
-    expect(t).toContain("fan-out 1.01× joining orders on customer_id: 3 duplicated keys");
+    expect(t).toContain("orders (+ customers) 5,000 → joined 5,028 rows (+28, +0.6%)");
+    expect(t).toContain("fan-out 1.006× joining orders on customer_id: 3 duplicated keys");
     expect(warn).toBe(true);
   });
   it("shows no fan-out for a reshape the core didn't flag (CV-r1-05)", async () => {
     const { t, warn } = await text({ inputs: [{ name: "cm", rows: 3 }], outputs: [{ name: "cmlong", rows: 9, from: ["cm"], change: 6 }], new_nulls: {} });
     expect(t).toContain("cm 3 → cmlong 9 rows (+6, +200.0%)");
+    expect(warn).toBe(false);
+  });
+  it("an aggregate reads as groups, with no loss percentage (DA-r3-02)", async () => {
+    const { t, warn } = await text({ inputs: [{ name: "joined", rows: 12000 }], outputs: [{ name: "by_region", rows: 9, from: ["joined"], change: -11991, kind: "aggregate" }], new_nulls: {} });
+    expect(t).toContain("joined aggregated 12,000 rows → by_region 9 groups");
+    expect(t).not.toContain("%");
+    expect(t).not.toContain("−11,991");
     expect(warn).toBe(false);
   });
   it("keeps the v0 shape readable", async () => {
