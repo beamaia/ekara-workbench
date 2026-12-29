@@ -7,7 +7,8 @@ import { sumUsage } from "../../lib/usage";
 import { formatTokens, formatUsd, clockTime } from "../../lib/format";
 import { extractPins, insertMention, mentionAt, mentionOptions, type MentionOption } from "../../lib/mentions";
 import type { Estimate } from "../../rpc/types";
-import { Icon } from "../common/Icon";
+import { Icon, type IconName } from "../common/Icon";
+import { MenuButton } from "../common/bits";
 import { ProposalView } from "./ProposalView";
 import { ContextMeter } from "./ContextMeter";
 
@@ -49,7 +50,16 @@ function Footer({ t }: { t: TurnData }) {
   );
 }
 
+/** True when a tool result in the turn reported image outputs (CV-r2-06). */
+function sawImages(t: TurnData): boolean {
+  return Object.values(t.tools).some((tc) => /image/i.test(tc.result_summary ?? ""));
+}
+
 const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean }) {
+  const visionOk = useApp((s) => {
+    const m = t.usage[0] ? t.usage[0].provider : s.settings?.model.split("/")[0];
+    return !!(m && s.settings?.providers[m]?.vision);
+  });
   const proposals = useApp((s) => s.proposals);
   const openDrawer = useApp((s) => s.openDrawer);
   const autoRun = useApp((s) => s.settings?.auto_run_accepted);
@@ -85,6 +95,9 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
           return <div key={i} className="prose answer streaming" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />;
         })}
         {finished && t.answer && lastTextIdx === -1 && <div className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
+        {finished && sawImages(t) && !visionOk && (
+          <div className="turn-note hint" data-testid="no-vision"><Icon name="eye" size={12} /> This model can't see images: it was told only how many there are and their sizes. Pick a vision-capable provider in Settings to ask about pictures.</div>
+        )}
         {finished && t.error && <div className="turn-error"><Icon name="alert" size={13} /> {t.error}</div>}
         {!finished && (
           <button type="button" className="btn ghost sm stop-btn" onClick={() => void interruptTurn(t.turn_id)}><Icon name="stop" size={9} /> Stop</button>
@@ -266,11 +279,17 @@ export function ChatPanel() {
       <div className="panel-head">
         <span className="panel-title">Agent</span>
         {threads.length > 0 ? (
-          <select className="select sm thread-select" value={activeThread ?? ""} aria-label="Thread"
-            onChange={(e) => useApp.setState((s) => ({ activeThread: { ...s.activeThread, [path!]: e.target.value || undefined } }))}>
-            {!activeThread && <option value="">New thread</option>}
-            {threads.map((t) => <option key={t.id} value={t.id} title={t.title}>{t.title.length > 48 ? t.title.slice(0, 47) + "…" : t.title} · {t.n} turn{t.n === 1 ? "" : "s"}</option>)}
-          </select>
+          <MenuButton className="btn ghost sm thread-btn" align="left" menuClassName="wrap thread-menu" testId="thread-picker"
+            title={activeThread ? threads.find((t) => t.id === activeThread)?.title : "New thread"}
+            label={`${activeThread ? threads.find((t) => t.id === activeThread)?.title ?? "Thread" : "New thread"}: choose thread`}
+            items={() => [
+              ...threads.map((t) => ({ label: `${t.title} (${t.n} turn${t.n === 1 ? "" : "s"})`, icon: (t.id === activeThread ? "check" : undefined) as IconName | undefined, onSelect: () => useApp.setState((s) => ({ activeThread: { ...s.activeThread, [path!]: t.id } })) })),
+              { separator: true, label: "" },
+              { label: "New thread", icon: "plus" as IconName, onSelect: newThread },
+            ]}>
+            <span className="thread-title">{activeThread ? threads.find((t) => t.id === activeThread)?.title : "New thread"}</span>
+            <Icon name="chevronDown" size={12} />
+          </MenuButton>
         ) : (
           <span className="panel-sub">{path ? `on ${path}` : ""}</span>
         )}

@@ -46,7 +46,7 @@ export interface MenuItem {
 }
 
 /** A popup menu anchored to an element; closes on outside click and Escape. */
-export function Menu({ anchor, items, onClose, align = "left" }: { anchor: HTMLElement; items: MenuItem[]; onClose: () => void; align?: "left" | "right" }) {
+export function Menu({ anchor, items, onClose, align = "left", className = "" }: { anchor: HTMLElement; items: MenuItem[]; onClose: () => void; align?: "left" | "right"; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -999, left: -999 });
   const [active, setActive] = useState(-1);
@@ -69,7 +69,7 @@ export function Menu({ anchor, items, onClose, align = "left" }: { anchor: HTMLE
   }, [anchor, onClose]);
   const selectable = items.map((it, i) => (!it.separator && !it.disabled ? i : -1)).filter((i) => i >= 0);
   return createPortal(
-    <div className="menu" ref={ref} role="menu" tabIndex={-1} style={pos}
+    <div className={`menu ${className}`} ref={ref} role="menu" tabIndex={-1} style={pos}
       onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); onClose(); anchor.focus(); }
         else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -95,15 +95,15 @@ export function Menu({ anchor, items, onClose, align = "left" }: { anchor: HTMLE
 }
 
 /** A button that opens a Menu. */
-export function MenuButton({ items, children, className = "icon-btn", title, align, label }: { items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; title?: string; align?: "left" | "right"; label?: string }) {
+export function MenuButton({ items, children, className = "icon-btn", title, align, label, menuClassName, testId }: { items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; title?: string; align?: "left" | "right"; label?: string; menuClassName?: string; testId?: string }) {
   const [el, setEl] = useState<HTMLElement | null>(null);
   return (
     <>
-      <button type="button" className={className} title={title} aria-label={label ?? title} aria-haspopup="menu" aria-expanded={!!el}
+      <button type="button" className={className} title={title} aria-label={label ?? title} aria-haspopup="menu" aria-expanded={!!el} data-testid={testId}
         onClick={(e) => { e.stopPropagation(); setEl(el ? null : e.currentTarget); }}>
         {children}
       </button>
-      {el && <Menu anchor={el} items={typeof items === "function" ? items() : items} onClose={() => setEl(null)} align={align} />}
+      {el && <Menu anchor={el} items={typeof items === "function" ? items() : items} onClose={() => setEl(null)} align={align} className={menuClassName} />}
     </>
   );
 }

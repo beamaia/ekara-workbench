@@ -58,7 +58,7 @@ describe("renderAnswer", () => {
 
 describe("citationSummary", () => {
   it("counts cited, invalid and uncited", () => {
-    expect(citationSummary([cite("a", true), cite("b", false)], ["3%"])).toBe("1 figure cited · 1 invalid · 1 uncited");
+    expect(citationSummary([cite("a", true), cite("b", false)], ["3%"])).toBe("1 number cited · 1 invalid · 1 uncited");
     expect(citationSummary([], [])).toBe("");
   });
 });

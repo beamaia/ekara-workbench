@@ -53,9 +53,9 @@ export function citationSummary(citations: Citation[], uncited: string[]): strin
   const valid = citations.filter((c) => c.valid).length;
   const invalid = citations.length - valid;
   const parts: string[] = [];
-  if (citations.length) parts.push(`${valid} figure${valid === 1 ? "" : "s"} cited`);
+  if (citations.length) parts.push(`${valid} number${valid === 1 ? "" : "s"} cited`);
   if (invalid) parts.push(`${invalid} invalid`);
-  if (uncited.length) parts.push(citations.length ? `${uncited.length} uncited` : `${uncited.length} uncited figure${uncited.length === 1 ? "" : "s"}`);
+  if (uncited.length) parts.push(citations.length ? `${uncited.length} uncited` : `${uncited.length} uncited number${uncited.length === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
 

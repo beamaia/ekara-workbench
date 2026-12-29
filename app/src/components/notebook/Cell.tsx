@@ -40,13 +40,15 @@ function SqlName({ cellId, value }: { cellId: string; value?: string }) {
     setErr(false);
     if (!(await setCellMeta(cellId, { as: v || null }))) setDraft(value ?? "");
   };
+  const reason = err ? (/^\d/.test(draft.trim()) ? "can't start with a digit" : "letters, digits and _ only") : null;
   return (
-    <label className={`sql-name${err ? " invalid" : ""}`} title="Name of the result DataFrame, usable in later cells (as=)">
+    <label className={`sql-name${err ? " invalid" : ""}`} title={reason ? `Not a valid name: ${reason}` : "Name of the result DataFrame, usable in later cells (as=)"}>
       <span>as</span>
       <input className="mono" value={draft} placeholder={`df_${cellId}`} spellCheck={false} aria-label="SQL result name" aria-invalid={err || undefined} data-testid="sql-name"
         onChange={(e) => { setDraft(e.target.value); setErr(!!e.target.value.trim() && !IDENT.test(e.target.value.trim())); }}
         onBlur={() => void commit()}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === "Escape") { setDraft(value ?? ""); setErr(false); (e.target as HTMLInputElement).blur(); } e.stopPropagation(); }} />
+      {reason && <span className="sql-name-err" role="alert" data-testid="sql-name-error">{reason}</span>}
     </label>
   );
 }
@@ -68,7 +70,7 @@ function CellWarnings({ warnings }: { warnings: string[] }) {
           const parts = w.split(/(\bc[0-9a-z]{6,}\b)/);
           return <div key={i}>{parts.map((p, k) => (/^c[0-9a-z]{6,}$/.test(p) ? <button key={k} type="button" className="link-btn mono" onClick={() => go(p)}>{p}</button> : p))}</div>;
         })}
-        <div className="hint">Run all goes top to bottom, so this cell sees the old value. Move the defining cell above, or run it first.</div>
+        <div className="hint">Run all goes top to bottom, so this cell runs before the name is set: it sees an old value, or fails with NameError after a restart. Move the defining cell above this one.</div>
       </div>
     </div>
   );

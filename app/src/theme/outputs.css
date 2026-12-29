@@ -158,3 +158,8 @@ a.btn { text-decoration: none; }
 .rc-flows { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .rc-flow { white-space: nowrap; }
 .gh-meta[data-sample] .spark rect { fill: var(--ek-stale-soft); stroke: var(--ek-stale); stroke-width: 0.5; }
+.grid-bar { white-space: nowrap; overflow: hidden; min-width: 0; }
+.grid-bar > * { flex: none; }
+.grid-bar .grid-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grid-problems { position: sticky; left: 0; padding: 3px 10px; font-size: var(--ek-fs-xs); color: var(--ek-error); background: var(--ek-error-soft); display: flex; }
+.grid-problems span { display: inline-flex; gap: 5px; align-items: center; }

@@ -42,24 +42,51 @@ export function makeFilter(expr: string, numeric: boolean): ((v: unknown) => boo
   return (v) => v !== null && v !== undefined && formatNumber(v).toLowerCase().includes(q);
 }
 
-/** Translates a filter expression into a data.slice filter; null when the core can't express it. */
-export function toSliceFilter(col: string, expr: string): SliceFilter | null | "invalid" {
+/** Why a filter can't be used, or null when it can (MLE-r2-07, DA-r2-06). */
+export function filterProblem(expr: string, numeric: boolean, server: boolean): string | null {
+  const e = expr.trim();
+  if (!e || e === "null" || e === "!null") return null;
+  const m = /^(>=|<=|!=|>|<|=)\s*(.*)$/.exec(e);
+  if (m) {
+    if (!m[2].trim()) return `“${m[1]}” needs a value, e.g. ${m[1]}5`;
+    if (server && (m[1] === ">=" || m[1] === "<=")) return "use > or < (≥ and ≤ aren't supported over the full frame)";
+    if (numeric && m[1] !== "=" && m[1] !== "!=" && Number.isNaN(Number(m[2]))) return `“${m[2].trim()}” is not a number`;
+    if (numeric && Number.isNaN(Number(m[2]))) return `“${m[2].trim()}” is not a number`;
+    return null;
+  }
+  if (numeric && Number.isNaN(Number(e))) return `“${e}” is not a number; try >5, <5, =5, null or !null`;
+  return null;
+}
+
+/** Translates a filter expression into a data.slice filter; null when empty, "invalid" when unusable. */
+export function toSliceFilter(col: string, expr: string, numeric = false): SliceFilter | null | "invalid" {
   const e = expr.trim();
   if (!e) return null;
+  if (filterProblem(e, numeric, true)) return "invalid";
   if (e === "null") return { col, op: "isnull" };
   if (e === "!null") return { col, op: "notnull" };
   const m = /^(>=|<=|!=|>|<|=)\s*(.+)$/.exec(e);
   if (!m) return { col, op: "contains", value: e };
   const [, op, raw] = m;
-  if (op === ">=" || op === "<=") return "invalid";
   const n = Number(raw);
   const value = raw.trim() !== "" && !Number.isNaN(n) ? n : raw;
   return { col, op: op === ">" ? "gt" : op === "<" ? "lt" : op === "=" ? "eq" : "ne", value };
 }
 
+/** "amount > 300, country is null" for the badge (DA-r2-07). */
+function describeFilters(filters: Record<number, string>, cols: { name: string }[]): string {
+  return Object.entries(filters).filter(([, e]) => e.trim()).map(([k, e]) => {
+    const name = cols[Number(k)]?.name ?? "?";
+    const t = e.trim();
+    if (t === "null") return `${name} is null`;
+    if (t === "!null") return `${name} is not null`;
+    return /^(>=|<=|!=|>|<|=)/.test(t) ? `${name} ${t.replace(/^(>=|<=|!=|>|<|=)\s*/, "$1 ")}` : `${name} contains “${t}”`;
+  }).join(", ");
+}
+
 function colWidth(name: string, dtype: string, rows: unknown[][], i: number) {
   // Room for the name plus a sort arrow, and for dtype + sparkline + null badge on the second line.
-  let w = Math.max(name.length * 7.4 + 44, dtype.length * 6.6 + 96);
+  let w = Math.max(name.length * 7.4 + 40, dtype.length * 6.2 + 70);
   for (let r = 0; r < Math.min(rows.length, 60); r++) w = Math.max(w, formatNumber(rows[r][i]).length * 7.3 + 20);
   return Math.round(Math.max(72, Math.min(w, 300)));
 }
@@ -159,13 +186,15 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
     const out: SliceFilter[] = [];
     const invalid: number[] = [];
     for (const [k, e] of Object.entries(filters)) {
-      const f = toSliceFilter(cols[Number(k)]?.name ?? "", e);
+      const f = toSliceFilter(cols[Number(k)]?.name ?? "", e, isNumeric(cols[Number(k)]?.dtype ?? ""));
       if (f === "invalid") invalid.push(Number(k));
       else if (f) out.push(f);
     }
     return { out, invalid };
   }, [filters, cols]);
-  const queryKey = JSON.stringify([sort, sliceFilters.out]);
+  // A kernel death or restart invalidates what the kernel answered before (MLE-r2-09): ask again.
+  const kernelEpoch = useApp((s) => (source ? s.kernelEpoch[source.path] ?? 0 : 0));
+  const queryKey = JSON.stringify([sort, sliceFilters.out, kernelEpoch]);
   const pristine = !sort && sliceFilters.out.length === 0;
   const [pages, setPages] = useState<Record<number, unknown[][]>>({});
   const [labels, setLabels] = useState<Record<number, unknown[] | undefined>>({});
@@ -216,7 +245,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const clientView = useMemo(() => {
     if (mode === "server") return null;
     let idx = rows.map((_, i) => i);
-    const fs = Object.entries(filters).map(([c, e]) => [Number(c), makeFilter(e, isNumeric(cols[Number(c)]?.dtype ?? ""))] as const).filter(([, f]) => f);
+    const fs = Object.entries(filters).filter(([c, e]) => !filterProblem(e, isNumeric(cols[Number(c)]?.dtype ?? ""), false)).map(([c, e]) => [Number(c), makeFilter(e, isNumeric(cols[Number(c)]?.dtype ?? ""))] as const).filter(([, f]) => f);
     if (fs.length) idx = idx.filter((r) => fs.every(([c, f]) => f!(rows[r][c])));
     if (sort) {
       const num = isNumeric(cols[sort.col].dtype);
@@ -259,7 +288,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const profileOf = (name: string) => profiles?.cols.find((p) => p.name === name);
   const headerH = compact ? 30 : 52;
   const filterH = filtersOpen ? 30 : 0;
-  const active = !!sort || Object.values(filters).some((f) => f.trim());
+  const problems = Object.entries(filters).map(([k, e]) => { const c = cols[Number(k)]; const pr = c ? filterProblem(e, isNumeric(c.dtype), mode === "server") : null; return pr ? `${c!.name}: ${pr}` : null; }).filter((x): x is string => !!x);
+  const active = !!sort || Object.entries(filters).some(([k, f]) => f.trim() && !filterProblem(f, isNumeric(cols[Number(k)]?.dtype ?? ""), mode === "server"));
+  const filterText = describeFilters(Object.fromEntries(Object.entries(filters).filter(([k, f]) => !filterProblem(f, isNumeric(cols[Number(k)]?.dtype ?? ""), mode === "server"))), cols);
   const n = (x: number) => x.toLocaleString("en-US");
   const sampleOnly = meta?.source === "output_sample" && !meta.complete;
 
@@ -268,10 +299,10 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   if (active && mode === "server" && meta)
     badge = sampleOnly
       ? { text: `sample only (${meta.reason ?? "kernel restarted"}): ${sliceFilters.out.length ? `${n(meta.filtered)} match in ` : ""}${n(meta.sampleRows ?? rows.length)} of ${n(meta.total)} rows`, cls: "s-stale", title: "The kernel can't give the full frame now, so sort and filter ran over the stored sample of the output. Re-run the cell to query every row." }
-      : { text: `${sort ? "sorted" : "filtered"} over ${meta.source === "output_sample" ? "all " : ""}${n(meta.total)} rows${sliceFilters.out.length ? ` · ${n(meta.filtered)} match` : ""}`, cls: "s-ok", title: meta.source === "kernel" ? "Sort and filter ran in the kernel over the full frame." : "The stored output holds every row, so sort and filter covered all of them." };
+      : { text: `${sort ? "sorted" : "filtered"} over ${meta.source === "output_sample" ? "all " : ""}${n(meta.total)} rows${sliceFilters.out.length ? ` · ${n(meta.filtered)} match` : ""}`, cls: "s-ok", title: `${meta.source === "kernel" ? "Sort and filter ran in the kernel over the full frame." : "The stored output holds every row, so sort and filter covered all of them."}${filterText ? ` Filter: ${filterText}.` : ""}` };
   else if (active && mode === "server") badge = { text: "querying the full frame…", cls: "s-running", title: "" };
   else if (active && mode === "partial") badge = { text: `only the ${n(rows.length)} rows shown, not all ${n(rowsTotal)}`, cls: "s-stale", title: "This core cannot sort or filter the full frame, so these results cover the rows sent with the output only." };
-  else if (active && clientView && clientView.length !== rows.length) badge = { text: `${n(clientView.length)} of ${n(rows.length)} match`, cls: "s-running", title: "" };
+  else if (active && clientView && clientView.length !== rows.length) badge = { text: `${n(clientView.length)} of ${n(rows.length)} match`, cls: "s-running", title: filterText ? `Filter: ${filterText}` : "" };
 
   const sampleProfile = profiles?.from === "sample" || (profiles?.from === "rows" && (table.truncated || rows.length < rowsTotal));
   const profileLabel = (() => {
@@ -289,11 +320,11 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
         <Icon name="table" size={13} />
         {table.name && <b className="mono">{table.name}</b>}
         <span className="num">{totalKnown ? n(rowsTotal) : `${n(rows.length)}+`} rows × {colsTotal} cols</span>
-        {(table.truncated || rows.length < rowsTotal) && !active && <span className="hint" title="Only the first rows travel with the output; sorting or filtering asks the kernel for the full frame.">· first {n(rows.length)} sent{mode === "server" ? ", scroll for more" : ""}</span>}
+        {(table.truncated || rows.length < rowsTotal) && !active && <span className="hint grid-hint" title={`The first ${n(rows.length)} rows travel with the output${mode === "server" ? "; scrolling, sorting and filtering ask the kernel for the rest" : ""}.`}>· {n(rows.length)} sent</span>}
         {badge && <span className={`pill ${badge.cls} num`} title={badge.title} data-testid="grid-badge">{badge.text}</span>}
         {loading && <Icon name="restart" size={12} className="spin" />}
         <span style={{ flex: 1 }} />
-        {profileLabel && <span className="hint" title={profileLabel.title}>{profileLabel.t}</span>}
+        {profileLabel && <span className="hint grid-hint" title={profileLabel.title}>{profileLabel.t}</span>}
         <button type="button" className={`icon-btn sm${filtersOpen ? " active" : ""}`} title="Filter rows (e.g. >100, =EMEA, null, !null, or text)" aria-label="Filter rows" aria-pressed={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}><Icon name="filter" size={13} /></button>
         {active && <button type="button" className="btn ghost sm" onClick={() => { setSort(null); setFilters({}); }}>Reset</button>}
       </div>
@@ -318,7 +349,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
                       data-sample={sampleProfile || undefined}
                       onClick={() => p && openDrawer({ kind: "profile", source, column: c.name, profile: p, tableName: table.name, sample: sampleProfile ? { rows: profiles!.sampleRows ?? rows.length, total: profiles!.totalRows } : undefined })}>
                       <span className="gh-dtype">{c.dtype}</span>
-                      <Sparkline p={p} width={Math.max(24, widths[i] - (p && p.nulls > 0 ? 112 : 76))} height={14} />
+                      <Sparkline p={p} width={Math.max(20, widths[i] - (p && p.nulls > 0 ? 104 : 70))} height={14} />
                       {p && p.nulls > 0 && <span className="gh-null" title={`${p.nulls} nulls`}>{fmtPct(p.null_pct)}∅</span>}
                     </button>
                   )}
@@ -330,14 +361,17 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
             <div className="grid-filter" style={{ gridTemplateColumns: gridCols }} role="row">
               {!ownIndex && <div role="gridcell" />}
               {cols.map((c, i) => {
-                const bad = mode === "server" && sliceFilters.invalid.includes(i);
+                const problem = filterProblem(filters[i] ?? "", isNumeric(c.dtype), mode === "server");
                 return (
-                  <div key={i} role="gridcell" className="gf-cell"><input className={`input sm${bad ? " invalid" : ""}`} aria-label={`Filter ${c.name}`} aria-invalid={bad || undefined}
-                    title={bad ? "Use > or < (≥ and ≤ are not supported over the full frame)" : undefined}
+                  <div key={i} role="gridcell" className="gf-cell"><input className={`input sm${problem ? " invalid" : ""}`} aria-label={`Filter ${c.name}`} aria-invalid={!!problem || undefined}
+                    title={problem ?? (isNumeric(c.dtype) ? ">5, <5, =5, !=5, null, !null" : "text to find, =exact, !=exact, null, !null")}
                     placeholder={isNumeric(c.dtype) ? ">0" : "contains"} value={filters[i] ?? ""} onChange={(e) => setFilters({ ...filters, [i]: e.target.value })} /></div>
                 );
               })}
             </div>
+          )}
+          {filtersOpen && problems.length > 0 && (
+            <div className="grid-problems" role="row" data-testid="filter-problem"><span role="gridcell"><Icon name="alert" size={12} /> {problems.join(" · ")} — this filter is not applied.</span></div>
           )}
           <div className="grid-body" style={{ height: virt.getTotalSize(), minHeight: count ? undefined : 32 }} role="rowgroup">
             {count === 0 && !(mode === "server" && !pristine && !meta) && <div className="grid-none" role="row"><span role="gridcell">No rows match the filters.</span></div>}

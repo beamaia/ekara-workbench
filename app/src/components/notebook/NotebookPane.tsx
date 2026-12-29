@@ -1,11 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../../store/app";
 import { ghostAnchors } from "../../store/reducers";
 import { Cell } from "./Cell";
 import { ProposalView } from "../chat/ProposalView";
 import { Icon } from "../common/Icon";
 import { Dialog } from "../common/bits";
-import type { CellKind } from "../../rpc/types";
+import type { CellKind, ScratchFile } from "../../rpc/types";
+import { errorText } from "../../store/app";
+import { formatBytes } from "../../lib/format";
 
 function AddBar({ after }: { after: string | null }) {
   const insertCell = useApp((s) => s.insertCell);
@@ -16,6 +18,54 @@ function AddBar({ after }: { after: string | null }) {
       <button type="button" className="btn ghost sm" onClick={() => add("sql")}><Icon name="plus" size={12} /> SQL</button>
       <button type="button" className="btn ghost sm" onClick={() => add("markdown")}><Icon name="plus" size={12} /> Markdown</button>
     </div>
+  );
+}
+
+type ScratchChoice = "keep" | "move" | "trash";
+
+/** Restart, with the FS-06 scratch cleanup: what to do with temp files before the kernel goes (T10). */
+function RestartDialog({ path, onClose, onRestart }: { path: string; onClose: () => void; onRestart: () => void }) {
+  const call = useApp((s) => s.call);
+  const toast = useApp((s) => s.toast);
+  const [files, setFiles] = useState<ScratchFile[] | null>(null);
+  const [choice, setChoice] = useState<ScratchChoice>("keep");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { call("files.scratch").then(setFiles, () => setFiles([])); }, [call]);
+  const go = async () => {
+    setBusy(true);
+    if (files?.length && choice !== "keep") {
+      let ok = 0;
+      for (const f of files) {
+        try {
+          if (choice === "trash") await call("files.delete", { path: f.path });
+          else await call("files.move", { src: f.path, dst: `scratch-kept/${f.path.replace(/^\.ekara\/scratch\//, "")}` });
+          ok++;
+        } catch (e) { toast(`${f.path}: ${errorText(e)}`, "error"); }
+      }
+      toast(choice === "trash" ? `Moved ${ok} scratch file${ok === 1 ? "" : "s"} to .ekara/trash` : `Moved ${ok} scratch file${ok === 1 ? "" : "s"} into scratch-kept/`, "ok");
+    }
+    onClose();
+    onRestart();
+  };
+  const total = files?.reduce((a, f) => a + (f.size ?? 0), 0) ?? 0;
+  return (
+    <Dialog title="Restart the kernel?" onClose={onClose}
+      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn primary" data-testid="confirm-restart" disabled={busy || files === null} onClick={() => void go()}>Restart</button></>}>
+      <span>All variables in <code>{path}</code>'s kernel are lost and every cell becomes <b>never run</b>. Outputs stay visible, and past runs stay citable.</span>
+      {files && files.length > 0 && (
+        <div className="scratch-cleanup" data-testid="scratch-cleanup">
+          <b>{files.length} temp file{files.length === 1 ? "" : "s"} in .ekara/scratch ({formatBytes(total)})</b>
+          <ul className="confirm-list mono">{files.slice(0, 6).map((f) => <li key={f.path} title={f.abs_path}>{f.path.replace(/^\.ekara\/scratch\//, "")}</li>)}{files.length > 6 && <li>… and {files.length - 6} more</li>}</ul>
+          <div className="seg" role="radiogroup" aria-label="What to do with scratch files">
+            {([["keep", "Keep in scratch"], ["move", "Move into project"], ["trash", "Move to trash"]] as const).map(([k, label]) => (
+              <button key={k} type="button" role="radio" aria-checked={choice === k} className={`seg-btn${choice === k ? " on" : ""}`} onClick={() => setChoice(k)} data-testid={`scratch-${k}`}>{label}</button>
+            ))}
+          </div>
+          <span className="hint">{choice === "move" ? "They go to scratch-kept/ in the project, keeping their folders." : choice === "trash" ? "Nothing is deleted permanently; you can restore them from the files panel." : "They stay where they are; the Scratch tab lists them."}</span>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -63,20 +113,14 @@ export function NotebookPane() {
         <span className="nb-saved hint" data-testid="save-state">{pending ? "saving…" : "saved"}</span>
         <span className="nb-counts">
           {(["dead", "error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k === "dead" ? "kernel died" : k.replace("_", " ")}</span> : null)}
-          {nWarn > 0 && <span className="pill s-stale" title="Cells that use a name defined further down"><Icon name="alert" size={10} /> {nWarn === 1 ? "1 cell uses a name defined below" : `${nWarn} cells use names defined below`}</span>}
+          {nWarn > 0 && <span className="pill s-stale" title={nWarn === 1 ? "1 cell uses a name that a cell further down defines" : `${nWarn} cells use names that cells further down define`}><Icon name="alert" size={10} /> {nWarn} defined below</span>}
         </span>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn sm" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom"><Icon name="play" size={11} /> Run all</button>
         <button type="button" className="btn sm" onClick={() => void interrupt()} disabled={!busy} title="Interrupt the running cell (keeps kernel state)" data-testid="interrupt"><Icon name="stop" size={10} /> Interrupt</button>
         <button type="button" className="btn sm" onClick={() => setConfirmRestart(true)} title="Restart the kernel" data-testid="restart"><Icon name="restart" size={12} /> Restart</button>
       </div>
-      {confirmRestart && (
-        <Dialog title="Restart the kernel?" onClose={() => setConfirmRestart(false)}
-          footer={<><button type="button" className="btn" onClick={() => setConfirmRestart(false)}>Cancel</button>
-            <button type="button" className="btn primary" data-testid="confirm-restart" onClick={() => { setConfirmRestart(false); void restart(); }}>Restart</button></>}>
-          <span>All variables in <code>{path}</code>'s kernel are lost and every cell becomes <b>never run</b>. Outputs stay visible, and past runs stay citable.</span>
-        </Dialog>
-      )}
+      {confirmRestart && <RestartDialog path={path} onClose={() => setConfirmRestart(false)} onRestart={() => void restart()} />}
       <div className="nb-scroll" id="nb-scroll">
         <div className="nb-cells">
           {nb.cells.length === 0 && <div className="empty"><strong>Empty notebook</strong><span>Add a cell to start.</span></div>}

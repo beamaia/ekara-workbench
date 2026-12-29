@@ -79,7 +79,7 @@ function Scratch() {
             <div className="file-line">
               <span className="file-op" aria-hidden>·</span>
               <button type="button" className="file-name" title={f.abs_path} onClick={() => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path })}>
-                <span className="file-dir">{f.path.slice(0, f.path.length - name.length).replace(/^\.ekara\/scratch\//, "")}</span><span className="file-base">{name}</span>
+                <PathLabel path={f.path.replace(/^\.ekara\/scratch\//, "")} />
               </button>
               <MenuButton className="icon-btn sm file-more" title="Scratch file actions" align="right" label={`Actions for ${f.path}`} items={[
                 { label: "Preview", icon: "eye", onSelect: () => openDrawer({ kind: "file", path: f.path, abs_path: f.abs_path }) },
@@ -118,13 +118,18 @@ const OP: Record<FileEvent["op"], { sym: string; label: string; cls: string }> =
 type GroupBy = "folder" | "cell" | "time";
 type ActorFilter = "all" | "user" | "agent" | "cells" | "external";
 
-/** Shows the end of a long path (the part that tells files apart), with the full path on hover. */
-function PathLabel({ path, strike }: { path: string; strike?: boolean }) {
-  const name = path.split("/").pop() ?? path;
-  const dir = path.slice(0, path.length - name.length);
+/**
+ * Middle ellipsis: the start of a long path gives way first, so the end that tells files apart (last
+ * folders and the filename) stays visible. The full path is on hover (MLE-r1-07).
+ */
+export function PathLabel({ path, strike }: { path: string; strike?: boolean }) {
+  const TAIL = 26;
+  const head = path.length > TAIL + 4 ? path.slice(0, path.length - TAIL) : "";
+  const tail = head ? path.slice(path.length - TAIL) : path;
   return (
     <span className={`path-label${strike ? " strike" : ""}`} title={path}>
-      {dir && <span className="file-dir">{dir}</span>}<span className="file-base">{name}</span>
+      {head && <span className="path-head">{head}</span>}
+      <span className="path-tail">{tail}</span>
     </span>
   );
 }
@@ -166,7 +171,7 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
       </div>
       <div className="file-meta">
         <Avatar actor={e.actor} />
-        <span title={e.count > 1 ? `${e.count} writes since ${new Date(e.first_ts).toLocaleString()}` : undefined}>{e.movedTo ? "moved away" : op.label}{e.count > 1 ? ` ×${e.count}` : ""}</span>
+        <span title={e.first_ts && e.first_ts !== e.ts ? `first seen ${new Date(e.first_ts).toLocaleString()}` : undefined}>{e.movedTo ? "moved away" : op.label}</span>
         {e.size !== undefined && !gone && <span className="num">{formatBytes(e.size)}</span>}
         <span title={new Date(e.ts).toLocaleString()}>{relativeTime(e.ts)}</span>
         {e.overlap && e.overlap.length > 1 && <span className="overlap" title={`Written while ${e.overlap.length} runs overlapped (${e.overlap.join(", ")}); attribution may be ambiguous`}>⚑ ambiguous</span>}
@@ -271,7 +276,8 @@ function Files() {
     if (ok) toast(`Moved ${ok} file${ok === 1 ? "" : "s"} to .ekara/trash`, "ok");
     setSel(new Set());
   };
-  const fileCount = all.filter((e) => !(hideScratch && isScratch(e.path))).length;
+  // Count files that exist, not events or removed paths (MLE-r2-05, CV-r2-03).
+  const fileCount = all.filter((e) => !(hideScratch && isScratch(e.path)) && e.op !== "delete" && !e.movedTo).length;
   const scratchCount = all.filter((e) => isScratch(e.path) && e.op !== "delete").length;
   return (
     <section className="files" aria-label="Files">
@@ -330,7 +336,9 @@ function Files() {
                       <Icon name={isFolded ? "chevronRight" : "chevronDown"} size={11} />
                       <span className="fg-title" title={g.title}>{g.title}</span>
                     </button>
-                    <span className="fg-count" data-testid="group-count">{g.entries.length} file{g.entries.length === 1 ? "" : "s"}{bytes ? ` · ${formatBytes(bytes)}` : ""}</span>
+                    <span className="fg-count" data-testid="group-count" title={g.entries.length > liveEs.length ? `${g.entries.length - liveEs.length} deleted or moved away` : undefined}>
+                      {liveEs.length} file{liveEs.length === 1 ? "" : "s"}{bytes ? ` · ${formatBytes(bytes)}` : ""}{g.entries.length > liveEs.length ? ` · ${g.entries.length - liveEs.length} removed` : ""}
+                    </span>
                     {groupBy === "folder" && liveEs.length > 0 && (
                       <MenuButton className="icon-btn sm" title="Folder actions" label={`Actions for ${g.title}`} align="right" items={[
                         { label: `Select all ${liveEs.length}`, icon: "check", onSelect: () => setSel((cur) => new Set([...cur, ...liveEs.map((x) => x.path)])) },

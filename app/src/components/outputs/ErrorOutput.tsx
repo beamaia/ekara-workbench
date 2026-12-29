@@ -16,7 +16,7 @@ export function ErrorOutput({ ename, evalue, traceback, onAskAgent }: { ename: s
           <span className="err-name">{dead ? "Kernel died" : "Interrupted"}</span>
         </div>
         <div className="err-msg">{stripAnsi(evalue) || (dead ? "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel." : "You stopped this run. Output above is partial.")}</div>
-        {dead && <div className="hint">Other cells now show <b>never run</b> because their variables went with the kernel. Their old outputs stay visible and citable. Run all to rebuild state.</div>}
+        {dead && <div className="hint">Other cells now show <b>never run</b> because their variables went with the kernel. Their old outputs stay visible and citable. Run all to rebuild state. Output printed just before the crash may be missing if it wasn't flushed (use <code>print(..., flush=True)</code>).</div>}
       </div>
     );
   }

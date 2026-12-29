@@ -143,3 +143,5 @@
 .proposal.done.edited { border-color: color-mix(in srgb, var(--ek-running) 40%, var(--ek-border)); }
 .proposal.is-editing { border-style: solid; }
 .trunc-tag { color: var(--ek-stale); font-weight: 700; }
+.scratch-cleanup { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-surface-2); }
+.sql-name-err { color: var(--ek-error); font-weight: 600; white-space: nowrap; }

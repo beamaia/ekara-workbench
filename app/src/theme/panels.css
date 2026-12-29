@@ -100,7 +100,17 @@
 .hbar-track { height: 8px; background: var(--ek-surface-2); border-radius: 3px; overflow: hidden; }
 .hbar-track span { display: block; height: 100%; background: var(--ek-chart-1); }
 .hbar-v { text-align: right; color: var(--ek-text); }
-.rec-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 11.5px; }
+/* Four columns that fit the right column without horizontal scroll (DA-r1-10). */
+.rec-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11.5px; }
+.rec-table th:nth-child(1) { width: 64px; }
+.rec-table th:nth-child(3) { width: 34%; }
+.rec-table th:nth-child(4) { width: 92px; }
+.rec-table td { overflow: hidden; text-overflow: ellipsis; }
+.rec-table .nowrap { white-space: nowrap; }
+.rec-call { display: grid; line-height: 1.3; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
+.rec-feature { font-weight: 600; }
+.rec-model { font-size: 10.5px; color: var(--ek-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-table th { white-space: normal; }
 .rec-table th { position: sticky; top: 0; background: var(--ek-surface-2); text-align: left; font-weight: 600; color: var(--ek-text-muted); padding: 4px 8px; border-bottom: 1px solid var(--ek-border); white-space: nowrap; }
 .rec-table td { padding: 3px 8px; border-bottom: 1px solid var(--ek-border); white-space: nowrap; }
 .rec-table .r { text-align: right; }
@@ -124,9 +134,9 @@
 .file-row:hover .file-check, .file-row.selected .file-check, .file-group-head .file-check, .file-check:focus-visible, .files:has(.sel-bar) .file-check { opacity: 1; }
 .file-row.selected { background: var(--ek-accent-soft); }
 .path-label { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
-.path-label .file-dir { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 2ch; }
-.path-label .file-base { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.path-label.strike .file-base { text-decoration: line-through; }
+.path-label .path-head { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 1ch; color: var(--ek-text-faint); }
+.path-label .path-tail { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ek-text); }
+.path-label.strike .path-tail { text-decoration: line-through; color: var(--ek-text-muted); }
 .file-meta { font-family: var(--ek-font-sans); padding-left: 38px; }
 .file-meta > * { flex: none; }
 .file-meta > span:nth-child(2) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }

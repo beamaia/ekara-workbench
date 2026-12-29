@@ -51,6 +51,8 @@ export interface AppState extends Data {
   pendingEdits: Record<string, { source?: string; kind?: CellKind }>;
   /** Notebooks whose kernel died since the user last ran something (MLE-r1-03). */
   kernelLost: Record<string, boolean>;
+  /** Bumped when a notebook's kernel dies or restarts: answers from the old kernel are void. */
+  kernelEpoch: Record<string, number>;
   dismissKernelLost(path: string): void;
 
   init(client: RpcClient): () => void;
@@ -195,6 +197,7 @@ export const useApp = create<AppState>((set, get) => {
     toasts: [],
     pendingEdits: {},
     kernelLost: {},
+    kernelEpoch: {},
     dismissKernelLost(path) {
       set((s) => ({ kernelLost: { ...s.kernelLost, [path]: false } }));
     },
@@ -206,6 +209,15 @@ export const useApp = create<AppState>((set, get) => {
         set((s) => reduce(s, method as EventName, params as Events[EventName]));
         if (method === "kernel.status") {
           const e = params as Events["kernel.status"];
+          if (e.status === "dead" || e.status === "starting") set((s) => ({ kernelEpoch: { ...s.kernelEpoch, [e.path]: (s.kernelEpoch[e.path] ?? 0) + 1 } }));
+          // MLE-r2-04: other cells' variables are gone with the kernel; don't leave them green "ok".
+          if (e.status === "dead") set((s) => {
+            const nb = s.notebooks[e.path];
+            if (!nb) return {};
+            const states = { ...nb.states };
+            for (const c of nb.cells) if (c.kind !== "markdown" && (states[c.id] === "ok" || states[c.id] === "stale")) states[c.id] = "never_run";
+            return { notebooks: { ...s.notebooks, [e.path]: { ...nb, states } } };
+          });
           if (e.status === "dead" && !get().kernelLost[e.path]) {
             set((s) => ({ kernelLost: { ...s.kernelLost, [e.path]: true } }));
             get().toast(`The kernel for ${e.path} died. All variables are lost; it restarts fresh, so run the cells you need again.`, "error");

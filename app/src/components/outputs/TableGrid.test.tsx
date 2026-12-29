@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { TableGrid, makeFilter, toSliceFilter } from "./TableGrid";
+import { TableGrid, filterProblem, makeFilter, toSliceFilter } from "./TableGrid";
 import { FakeBackend } from "../../rpc/fake";
 import { RpcClient } from "../../rpc/client";
 import { useApp } from "../../store/app";
@@ -117,5 +117,18 @@ describe("filters", () => {
     expect(toSliceFilter("a", "fr")).toEqual({ col: "a", op: "contains", value: "fr" });
     expect(toSliceFilter("a", ">=5")).toBe("invalid");
     expect(toSliceFilter("a", " ")).toBeNull();
+  });
+});
+
+describe("filterProblem (MLE-r2-07, DA-r2-06)", () => {
+  it("explains unusable filters instead of matching nothing", () => {
+    expect(filterProblem("abc", true, true)).toContain("not a number");
+    expect(filterProblem(">abc", true, true)).toContain("not a number");
+    expect(filterProblem(">", true, true)).toContain("needs a value");
+    expect(filterProblem(">=5", true, true)).toContain("use > or <");
+    expect(filterProblem(">=5", true, false)).toBeNull();
+    expect(filterProblem("fr", false, true)).toBeNull();
+    expect(filterProblem("null", true, true)).toBeNull();
+    expect(toSliceFilter("f0", "abc", true)).toBe("invalid");
   });
 });

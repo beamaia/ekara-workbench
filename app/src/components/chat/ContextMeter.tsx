@@ -28,7 +28,7 @@ export function ContextMeter({ records, model }: { records: UsageRecord[]; model
         <circle cx="9" cy="9" r={r} className="ring-bg" />
         {c.window && <circle cx="9" cy="9" r={r} className="ring-fg" strokeDasharray={`${pct * len} ${len}`} transform="rotate(-90 9 9)" />}
       </svg>
-      <span className="num">{formatTokens(c.used)}{c.window ? ` / ${formatTokens(c.window)}` : ""}</span>
+      <span className="num">{formatTokens(c.used)}{c.window ? ` / ${formatTokens(c.window)}` : ""} tokens</span>
     </span>
   );
 }
