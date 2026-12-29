@@ -100,3 +100,42 @@ def test_export_is_visible_and_preview_shape(project, tmp_path):
         prev = rpc.call("files.preview", {"path": "big.csv"})
         assert prev["table"]["shape"] == [250, 2] and prev["table"]["truncated"] is True
         assert len(prev["table"]["rows"]) == 100
+
+
+STREAM_NB = """# %% id=c0000d1
+import os, time
+with open("big.bin", "wb") as f:
+    for k in range(10):
+        f.write(os.urandom(300_000))
+        f.flush()
+        time.sleep(0.03)
+with open("small.txt", "w") as f:
+    f.write("x" * 100)
+"""
+
+
+def test_one_event_per_write_with_final_size(tmp_path):
+    """T5 / CV-r2-03: one event per path per run, final size re-sent when the run ends."""
+    (tmp_path / "s.py").write_text(STREAM_NB)
+    svc = ProjectService(tmp_path)
+    assert svc.files.ready.wait(10)
+    time.sleep(0.2)
+    try:
+        with Connected(svc) as rpc:
+            rpc.call("notebook.open", {"path": "s.py"})
+            rpc.call("cell.run", {"path": "s.py", "ids": ["c0000d1"]})
+            run_id = rpc.wait_for("cell.finished", lambda p: p["id"] == "c0000d1")["run"]["run_id"]
+            final = rpc.wait_for("file.changed", lambda p: p.get("final")
+                                 and p["event"]["path"] == "big.bin", timeout=10)["event"]
+            assert final["size"] == 3_000_000 and final["run_id"] == run_id
+            assert final["op"] == "create" and final["first_op"] == "create"
+            evs = rpc.call("files.list", {})
+            big = [e for e in evs if e["path"] == "big.bin"]
+            assert len(big) == 1 and big[0]["size"] == 3_000_000
+            assert big[0]["sha256"] == final["sha256"]
+            small = [e for e in evs if e["path"] == "small.txt"]
+            assert len(small) == 1 and small[0]["op"] == "create" and small[0]["size"] == 100
+            collapsed = rpc.call("files.list", {"collapse": True})
+            assert next(e for e in collapsed if e["path"] == "big.bin")["first_op"] == "create"
+    finally:
+        svc.close()

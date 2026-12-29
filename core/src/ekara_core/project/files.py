@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 WINDOW_GRACE_S = 0.5
+FINALIZE_DELAY_S = 0.9  # after a run ends: grace + watcher debounce
 OWN_WRITE_S = 3.0
 SHA_MAX_BYTES = 50 * 1024 * 1024
 DIFF_MAX_BYTES = 1024 * 1024
@@ -125,6 +126,10 @@ class FileActivity:
             w = self._windows.get(run_id)
             if w is not None:
                 w["end"] = time.time()
+                # Watcher events land within the grace period plus its debounce.
+                t = threading.Timer(FINALIZE_DELAY_S, self._finalize_run, args=(run_id,))
+                t.daemon = True
+                t.start()
             # Forget windows that closed long ago.
             cutoff = time.time() - 600
             for rid in [r for r, w in self._windows.items() if w["end"] and w["end"] < cutoff]:
@@ -172,26 +177,63 @@ class FileActivity:
     # ---- the event log ---------------------------------------------------------------------
 
     def _merge_repeat(self, event: dict[str, Any]) -> dict[str, Any] | None:
-        """A modification of a path the same run already created or modified becomes
-        that event again, with `count` + 1 (CV-r1-04). The updated event is appended
-        with the same id; readers keep the last line per id."""
+        """All watcher events for one path within one run become one event (T5): the
+        first one, with `count` (raw events), `first_op`, and the latest size, sha256
+        and diff. A file created and then written stays a `create`; one that ends up
+        deleted becomes a `delete`. The updated event is appended with the same id;
+        readers keep the last line per id."""
         run_id = event.get("run_id")
-        if event.get("op") != "modify" or not run_id:
+        if not run_id or event.get("op") not in ("create", "modify", "delete"):
             return None
         with self._lock:
-            for i in range(len(self._events) - 1, max(-1, len(self._events) - 500), -1):
+            for i in range(len(self._events) - 1, max(-1, len(self._events) - 2000), -1):
                 prev = self._events[i]
-                if prev.get("run_id") != run_id:
+                if prev.get("run_id") != run_id or prev.get("path") != event["path"]:
                     continue
-                if prev.get("path") == event["path"] and prev.get("op") in ("create", "modify"):
-                    merged = {**prev, **{k: v for k, v in event.items()
-                                         if k in ("size", "sha256", "diff", "abs_path")},
-                              "count": int(prev.get("count", 1)) + 1, "ts": _now_iso(),
-                              "first_ts": prev.get("first_ts", prev.get("ts"))}
-                    self._events[i] = merged
-                    append_jsonl(self.log_path, merged)
-                    return merged
+                if prev.get("op") not in ("create", "modify", "delete"):
+                    return None
+                first_op = prev.get("first_op", prev.get("op"))
+                op = event["op"]
+                if op != "delete" and first_op == "create":
+                    op = "create"
+                merged = {**prev, "op": op, "first_op": first_op,
+                          "count": int(prev.get("count", 1)) + 1, "ts": _now_iso(),
+                          "first_ts": prev.get("first_ts", prev.get("ts"))}
+                for k in ("size", "sha256", "diff", "abs_path"):
+                    if k in event:
+                        merged[k] = event[k]
+                if op == "delete":
+                    merged.pop("size", None)
+                    merged.pop("sha256", None)
+                self._events[i] = merged
+                append_jsonl(self.log_path, merged)
+                return merged
         return None
+
+    def _finalize_run(self, run_id: str) -> None:
+        """After a run's window closed: re-read size and sha256 of each path it wrote
+        and re-send its event with `final: true` (T5)."""
+        with self._lock:
+            idx = [i for i, e in enumerate(self._events) if e.get("run_id") == run_id]
+        for i in idx:
+            with self._lock:
+                ev = self._events[i]
+            p = Path(ev.get("abs_path", ""))
+            updated = dict(ev)
+            if ev.get("op") != "delete" and p.is_file():
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    continue
+                updated["size"] = size
+                sha = _sha256(p, size)
+                if sha:
+                    updated["sha256"] = sha
+            if updated != ev:
+                with self._lock:
+                    self._events[i] = updated
+                    append_jsonl(self.log_path, updated)
+            self.service.bus.emit("file.changed", {"event": updated, "final": True})
 
     def _record(self, event: dict[str, Any]) -> dict[str, Any]:
         event = {k: v for k, v in event.items() if v is not None and v != []}
@@ -201,6 +243,7 @@ class FileActivity:
             return merged
         event = {"v": 1, "file_event_id": ulid(), "ts": _now_iso(), **event}
         event = {k: v for k, v in event.items() if v is not None and v != []}
+        event.setdefault("first_op", event.get("op"))
         with self._lock:
             append_jsonl(self.log_path, event)
             self._events.append(event)
@@ -232,12 +275,15 @@ class FileActivity:
                 p = e.get("path", "")
                 n = int(e.get("count", 1))
                 first = e.get("first_ts", e.get("ts"))
+                first_op = e.get("first_op", e.get("op"))
                 if p not in by_path:
-                    by_path[p] = {**e, "count": n, "first_ts": first}
+                    by_path[p] = {**e, "count": n, "first_ts": first, "first_op": first_op}
                 else:
                     agg = by_path[p]
                     agg["count"] += n
-                    agg["first_ts"] = min(str(agg["first_ts"]), str(first))
+                    if str(first) <= str(agg["first_ts"]):
+                        agg["first_ts"] = first
+                        agg["first_op"] = first_op
             evs = list(by_path.values())
         return evs[:limit] if limit is not None else evs
 
