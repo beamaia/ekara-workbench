@@ -110,3 +110,17 @@ def test_run_all_leaves_every_cell_ok(tmp_path, src):
             assert view["warnings"] == {}
     finally:
         svc.close()
+
+
+def test_sql_reads_tables_not_aliases():
+    """DA-r3-03: a column alias that matches a frame name is not an input."""
+    from ekara_core.graph import used_names
+    from ekara_core.notebook.model import Cell
+
+    known = {"invoices", "joined", "x"}
+    sql = Cell("c1", "sql", "SELECT month, count(*) AS invoices FROM joined GROUP BY 1")
+    assert used_names(sql, known) == {"joined"}
+    cte = Cell("c2", "sql", "WITH t AS (SELECT * FROM x) SELECT * FROM t JOIN joined USING (k)")
+    assert used_names(cte, known) == {"x", "joined"}
+    broken = Cell("c3", "sql", "SELEC * FROM joined")  # unparsable: identifiers as before
+    assert used_names(broken, known) == {"joined"}

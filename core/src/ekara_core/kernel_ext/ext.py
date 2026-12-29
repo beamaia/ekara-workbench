@@ -146,9 +146,12 @@ def _shape_nulls(df):
 
 
 def _loads_in_order(node):
+    """Names read in an expression, in source order (not ast.walk's breadth-first order)."""
+    names = [n for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    names.sort(key=lambda n: (n.lineno, n.col_offset))
     seen = []
-    for n in ast.walk(node):
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in seen:
+    for n in names:
+        if n.id not in seen:
             seen.append(n.id)
     return seen
 
@@ -321,7 +324,11 @@ def _post_run_cell(result):
                 entry["kind"] = "aggregate"  # fewer rows by design, not data loss
             merge = merges.get(name)
             primary = merge["left"] if merge and merge["left"] in before else (src[0] if src else None)
+            if primary is not None and primary in src:
+                # The base comes first, and is named, so nobody has to guess it (DA-r3-01).
+                entry["from"] = [primary] + [n for n in src if n != primary]
             if primary is not None:
+                entry["base"] = primary
                 change = info["rows"] - before[primary]["rows"]
                 entry["change"] = change
                 ref = before[primary]["nulls"]
@@ -500,6 +507,10 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None, **e
             {"mark": base_mark, "encoding": {k: v for k, v in enc.items() if k not in ("x", "y")}},
             {"mark": {"type": "text", "baseline": "middle"}, "encoding": text_layer_enc},
         ]
+        if "color" in text_layer_enc:
+            # The label colours are literal values (scale: null); a colour scale shared
+            # with the marks would not compile (CV-r3-01).
+            spec["resolve"] = {"scale": {"color": "independent"}}
     else:
         spec["mark"] = base_mark
         spec["encoding"] = enc

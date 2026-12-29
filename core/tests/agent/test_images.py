@@ -90,3 +90,30 @@ def test_openai_images_follow_tool_messages():
     assert wire[1] == {"role": "tool", "tool_call_id": "t1", "content": "{}"}
     assert wire[2]["role"] == "user"
     assert wire[2]["content"][1]["image_url"]["url"] == "data:image/png;base64,QUJD"
+
+
+def test_tool_call_event_says_model_cannot_see_images(tmp_path):
+    """CV-r2-06: a non-vision model's cell_read_output carries a visible note."""
+    from ekara_core.events import Recorder
+
+    svc, _run_id = _project(tmp_path)
+    try:
+        rec = Recorder(svc.bus)
+        rt = type("RT", (), {"vision": False, "stop": None, "waiting_job": None})()
+        turn = {"turn_id": "t-x", "notebook": "nb.py", "thread_id": "th-x", "tool_calls": [],
+                "context": []}
+        svc.agent._run_tool(turn, rt, {"id": "toolu_1", "name": "cell_read_output",
+                                       "input": {"cell_id": "c000001"}})
+        done = next(e for e in rec.of("agent.tool_call") if e["status"] == "done")
+        assert done["images"] == {"count": 2, "seen": False,
+                                  "note": "This model can't see images; it got their size and type only."}
+        assert "2 image(s) not visible to this model" in done["result_summary"]
+        assert turn["tool_calls"][0]["images"]["seen"] is False
+
+        rt.vision = True
+        svc.agent._run_tool(turn, rt, {"id": "toolu_2", "name": "cell_read_output",
+                                       "input": {"cell_id": "c000001"}})
+        done = [e for e in rec.of("agent.tool_call") if e["status"] == "done"][1]
+        assert done["images"] == {"count": 2, "seen": True}
+    finally:
+        svc.close()

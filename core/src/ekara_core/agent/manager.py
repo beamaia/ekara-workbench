@@ -589,6 +589,7 @@ class AgentManager:
         fn = getattr(self, f"_tool_{name}", None)
         is_error = False
         images: list[dict] = []
+        images_info = None
         try:
             if fn is None or name not in {t.name for t in TOOLS}:
                 raise ToolError(f"unknown tool {name!r}")
@@ -597,6 +598,7 @@ class AgentManager:
             result = fn(turn, rt, args)
             summary = result.pop("_summary", None) if isinstance(result, dict) else None
             images = result.pop("_images", []) if isinstance(result, dict) else []
+            images_info = result.pop("_images_info", None) if isinstance(result, dict) else None
             text = json.dumps(result, default=str, ensure_ascii=False)
         except (ToolError, KeyError, EkaraError) as e:
             is_error = True
@@ -606,9 +608,12 @@ class AgentManager:
             text = text[:TOOL_RESULT_LIMIT] + "… [truncated]"
         call.update(status="error" if is_error else "done", result_summary=summary or "",
                     result=text, finished_at=_now())
-        self._emit("agent.tool_call", {"turn_id": tid, "tool_call_id": call["tool_call_id"],
-                                       "name": name, "input": args, "status": call["status"],
-                                       "result_summary": call["result_summary"]})
+        done = {"turn_id": tid, "tool_call_id": call["tool_call_id"], "name": name,
+                "input": args, "status": call["status"], "result_summary": call["result_summary"]}
+        if images_info:  # CV-r2-06: the UI says when the model could not see the images
+            call["images"] = images_info
+            done["images"] = images_info
+        self._emit("agent.tool_call", done)
         # DA-r1-11: what the model saw from each tool, in the context inspector.
         turn["context"].append({"label": f"Tool result: {name}", "kind": "tool_result",
                                 "tokens": _tokens(text), "text": text[:4000]})
@@ -680,11 +685,16 @@ class AgentManager:
             if images:
                 out["_images"] = images
                 out["images_attached"] = len(images)
+                out["_images_info"] = {"count": len(images) + left_out, "seen": True}
                 out["_summary"] += f", {len(images)} image(s)"
             if left_out:
                 out["images_not_attached"] = left_out
         elif out["digest"].get("images"):
+            n = out["digest"]["images"]
             out["images_note"] = "this model cannot see images; only their count is shown"
+            out["_summary"] += f", {n} image(s) not visible to this model"
+            out["_images_info"] = {"count": n, "seen": False,
+                                   "note": "This model can't see images; it got their size and type only."}
         return out
 
     def _tool_propose_cells(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:

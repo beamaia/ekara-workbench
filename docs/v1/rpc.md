@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.3)
+# Ekara v1 RPC contract (v0.4)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -104,7 +104,7 @@ interface UsageRecord { ts; feature; turn_id?; provider; model; context: {used: 
 | `kernel.status` | `{path, status: "starting"\|"idle"\|"busy"\|"dead"}` |
 | `agent.turn_started` | `{turn_id, thread_id, path, kind: "user"\|"continuation", message, continuation_of?}` |
 | `agent.delta` | `{turn_id, text}` |
-| `agent.tool_call` | `{turn_id, tool_call_id, name, input, status: "running"\|"done"\|"error", result_summary?}` |
+| `agent.tool_call` | `{turn_id, tool_call_id, name, input, status: "running"\|"done"\|"error", result_summary?, images?: {count, seen: boolean, note?}}` (v0.4 `images`: the tool read image outputs; `seen: false` means the model got only their size and type, show `note`) |
 | `agent.proposal` | `{turn_id, proposal_id, path, cells: [{kind, source, after?}], rationale}` |
 | `proposal.updated` | `{proposal_id, status: "accepted"\|"rejected", cell_ids?}` |
 | `agent.turn_finished` | `{turn_id, thread_id, answer, citations: [{marker, run_id, figure, valid, reason?}], uncited: string[], usage: UsageRecord[], status: "ok"\|"error"\|"interrupted"\|"refused", error?}` |
@@ -143,6 +143,7 @@ interface RowCount {
   outputs: {name: string; rows: number;
             from: string[];                              // inputs it derives from ([] = a new frame, e.g. read_csv)
             change?: number                              // rows minus its primary input (the left input of a merge)
+            base?: string                                // v0.4: that primary input; also first in `from`
             kind?: "aggregate"}[]                        // v0.3: a group-by/aggregate (pivot, value_counts, describe,
                                                          // crosstab, resample; SQL GROUP BY or aggregate functions):
                                                          // fewer rows by design, not data loss
@@ -192,7 +193,8 @@ interface Proposal {
 }
 
 interface ToolCallSummary { tool_call_id: string; name: string; input: unknown;
-  status: "running" | "done" | "error"; result_summary?: string; started_at: string; finished_at?: string }
+  status: "running" | "done" | "error"; result_summary?: string; started_at: string; finished_at?: string
+  images?: {count: number; seen: boolean; note?: string} }   // v0.4
 
 interface TurnSummary {
   turn_id: string; kind: "user" | "continuation"; message: string
@@ -212,6 +214,13 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.4 (backend round 4, release candidate)
+
+- **Charts (CV-r3-01):** a labelled chart (`text=True` with a numeric colour) now carries `"resolve": {"scale": {"color": "independent"}}`, so it compiles in vega-lite. Every spec `ekara.chart` can emit is compiled with the app's vega-lite in the backend suite.
+- **RowCount (DA-r3-01):** outputs carry `base` (the input `change` is measured against: the left frame of a merge or join, else the first input read), and `from` lists `base` first, then the other inputs in source order.
+- **SQL inputs (DA-r3-03):** a SQL cell's inputs and dependencies are the tables DuckDB's parser finds in the query (column aliases are not tables). Unparsable SQL falls back to matching identifiers.
+- **Images the model can't see (CV-r2-06):** `agent.tool_call` (status `done`) and `TurnSummary.tool_calls[]` carry `images: {count, seen, note?}` when a tool read image outputs; for a model without vision `seen` is false and `note` is "This model can't see images; it got their size and type only." The `result_summary` also says "N image(s) not visible to this model".
 
 ## Changes in v0.3 (backend round 3)
 

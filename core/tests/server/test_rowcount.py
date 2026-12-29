@@ -42,6 +42,12 @@ by_customer = orders.groupby("customer_id", as_index=False)["amount"].sum()
 
 # %% [sql] id=c000009 as=per_customer
 # SELECT customer_id, sum(amount) AS s FROM orders GROUP BY customer_id
+
+# %% id=c000010
+joined2 = orders.merge(customers, on="customer_id", how="left")
+
+# %% [sql] id=c000011 as=counts
+# SELECT customer_id, count(*) AS cm FROM orders GROUP BY 1
 """
 
 
@@ -52,7 +58,7 @@ def fin(tmp_path):
     with Connected(svc) as rpc:
         rpc.call("notebook.open", {"path": "nb.py"})
         rpc.call("notebook.run_all", {"path": "nb.py"})
-        rpc.wait_for("cell.finished", lambda p: p["id"] == "c000009")
+        rpc.wait_for("cell.finished", lambda p: p["id"] == "c000011")
         first = {e["id"]: e for e in rpc.events("cell.finished")}
         # re-run the join cell: the old `joined` and `customers` must not count as inputs
         rpc.call("cell.run", {"path": "nb.py", "ids": ["c000002"]})
@@ -74,7 +80,8 @@ def test_join_fanout_compares_to_left_input(fin):
         assert s["inputs"] == [{"name": "orders", "rows": 6}]
         out = {o["name"]: o for o in s["outputs"]}
         assert out["customers"]["from"] == [] and "change" not in out["customers"]
-        assert out["joined"] == {"name": "joined", "rows": 8, "from": ["orders"], "change": 2}
+        assert out["joined"] == {"name": "joined", "rows": 8, "from": ["orders"], "change": 2,
+                                  "base": "orders"}
         assert s["fanout"]["left"] == "orders" and s["fanout"]["output"] == "joined"
         assert s["fanout"]["key"] == ["customer_id"]
         assert s["fanout"]["duplicated_keys"] == 1 and s["fanout"]["example"] == [7]
@@ -83,13 +90,15 @@ def test_join_fanout_compares_to_left_input(fin):
 def test_reshape_is_not_a_fanout(fin):
     s = _strip(fin[0]["c000003"])
     out = {o["name"]: o for o in s["outputs"]}
-    assert out["cmlong"] == {"name": "cmlong", "rows": 9, "from": ["cm"], "change": 6}
+    assert out["cmlong"] == {"name": "cmlong", "rows": 9, "from": ["cm"], "change": 6,
+                              "base": "cm"}
     assert "fanout" not in s
 
 
 def test_filter_and_sql(fin):
     s = _strip(fin[0]["c000004"])
-    assert s["outputs"] == [{"name": "clean", "rows": 5, "from": ["orders"], "change": -1}]
+    assert s["outputs"] == [{"name": "clean", "rows": 5, "from": ["orders"], "change": -1,
+                             "base": "orders"}]
     sql = _strip(fin[0]["c000006"])
     assert sql["outputs"][0]["from"] == ["orders"] and sql["outputs"][0]["change"] == -3
     assert "kind" not in s["outputs"][0] and "kind" not in sql["outputs"][0]
@@ -98,7 +107,7 @@ def test_filter_and_sql(fin):
 def test_aggregate_is_labelled(fin):
     s = _strip(fin[0]["c000008"])
     assert s["outputs"] == [{"name": "by_customer", "rows": 5, "from": ["orders"], "change": -1,
-                             "kind": "aggregate"}]
+                             "kind": "aggregate", "base": "orders"}]
     sql = _strip(fin[0]["c000009"])
     assert sql["outputs"][0]["kind"] == "aggregate" and sql["outputs"][0]["change"] == -1
 
@@ -118,3 +127,19 @@ def test_heatmap_text_layer(fin):
     assert text["encoding"]["color"]["field"] == "__ekara_text_color"
     colors = {row["count"]: row["__ekara_text_color"] for row in spec["data"]["values"]}
     assert colors[0] == "white" and colors[4] == "black"
+
+
+def test_join_base_is_the_left_frame_when_both_preexist(fin):
+    """DA-r3-01: both frames exist before the join cell."""
+    s = _strip(fin[0]["c000010"])
+    out = s["outputs"][0]
+    assert out["from"] == ["orders", "customers"] and out["base"] == "orders"
+    assert out["change"] == 2 and s["fanout"]["left"] == "orders"
+    assert {i["name"] for i in s["inputs"]} == {"orders", "customers"}
+
+
+def test_sql_alias_is_not_an_input(fin):
+    """DA-r3-03: `count(*) AS cm` does not read the frame `cm`."""
+    s = _strip(fin[0]["c000011"])
+    assert s["inputs"] == [{"name": "orders", "rows": 6}]
+    assert s["outputs"][0]["from"] == ["orders"] and s["outputs"][0]["kind"] == "aggregate"

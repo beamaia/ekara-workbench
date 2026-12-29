@@ -58,7 +58,8 @@ def test_table_rowcount_chart_sql(project):
 
         rc = fin["c000002"]["outputs"][0]["data"][ROWS]
         assert rc == {"inputs": [{"name": "orders", "rows": 4}],
-                      "outputs": [{"name": "big", "rows": 2, "from": ["orders"], "change": -2}],
+                      "outputs": [{"name": "big", "rows": 2, "from": ["orders"], "change": -2,
+                                   "base": "orders"}],
                       "new_nulls": {"extra": 1}}
         # x = 1 is not a frame transformation
         assert fin["c000006"]["outputs"] == []

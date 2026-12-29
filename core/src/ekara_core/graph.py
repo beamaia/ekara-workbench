@@ -78,9 +78,23 @@ def defined_names(cell: Cell) -> set[str]:
     return names
 
 
+def sql_tables(source: str) -> set[str] | None:
+    """Tables a SQL query reads, by DuckDB's parser; None if it cannot parse it.
+    Column aliases (`count(*) AS invoices`) are not tables (DA-r3-03)."""
+    try:
+        import duckdb
+
+        return {t.split(".")[-1] for t in duckdb.get_table_names(source)}
+    except Exception:  # noqa: BLE001 - unparsable SQL: fall back to identifiers
+        return None
+
+
 def used_names(cell: Cell, known: set[str]) -> set[str]:
     if cell.kind == "sql":
-        return set(_IDENT.findall(cell.source)) & known
+        tables = sql_tables(cell.source)
+        if tables is None:
+            return set(_IDENT.findall(cell.source)) & known
+        return tables & known
     if cell.kind != "python":
         return set()
     tree = _parse(cell)
