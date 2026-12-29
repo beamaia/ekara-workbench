@@ -6,7 +6,8 @@ import { citationSummary } from "../../lib/citations";
 import { sumUsage } from "../../lib/usage";
 import { formatTokens, formatUsd, clockTime } from "../../lib/format";
 import { extractPins, insertMention, mentionAt, mentionOptions, type MentionOption } from "../../lib/mentions";
-import type { Estimate } from "../../rpc/types";
+import type { Estimate, Output } from "../../rpc/types";
+import { imageOf } from "../outputs/OutputArea";
 import { Icon, type IconName } from "../common/Icon";
 import { MenuButton } from "../common/bits";
 import { ProposalView } from "./ProposalView";
@@ -50,16 +51,33 @@ function Footer({ t }: { t: TurnData }) {
   );
 }
 
-/** True when a tool result in the turn reported image outputs (CV-r2-06). */
-function sawImages(t: TurnData): boolean {
-  return Object.values(t.tools).some((tc) => /image/i.test(tc.result_summary ?? ""));
+/**
+ * True when the agent read a cell whose outputs hold images (CV-r2-06, CV-r3-02). Decided from the cell's
+ * outputs in the notebook, not from the tool's summary text, which only mentions images when they were sent.
+ */
+export function readImages(t: TurnData, outputsOf: (cellId: string) => Output[] | undefined): boolean {
+  return Object.values(t.tools).some((tc) => {
+    if (tc.name !== "cell_read_output") return false;
+    const note = (tc as { images_note?: string }).images_note ?? "";
+    if (/cannot see images|can't see images/i.test(`${note} ${tc.result_summary ?? ""}`)) return true;
+    const id = (tc.input as { cell_id?: string } | undefined)?.cell_id;
+    return !!id && (outputsOf(id) ?? []).some((o, i) => !!imageOf(o, i));
+  });
+}
+
+/** Whether the provider is sent images (rpc.md v0.3: Anthropic always; OpenAI-compatible unless deepseek/ollama or vision: false; mock never). */
+export function providerSeesImages(provider: string | undefined, providers: Record<string, { vision?: boolean }> = {}): boolean {
+  if (!provider || provider === "mock") return false;
+  if (provider === "anthropic") return true;
+  return providers[provider]?.vision ?? !(provider === "deepseek" || provider === "ollama");
 }
 
 const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean }) {
-  const visionOk = useApp((s) => {
-    const m = t.usage[0] ? t.usage[0].provider : s.settings?.model.split("/")[0];
-    return !!(m && s.settings?.providers[m]?.vision);
-  });
+  const visionOk = useApp((s) => providerSeesImages(t.usage[0] ? t.usage[0].provider : s.settings?.model.split("/")[0], s.settings?.providers));
+  const sawImages = useApp((s) => readImages(t, (id) => {
+    for (const n of Object.values(s.notebooks)) if (n.outputs[id]) return n.outputs[id];
+    return undefined;
+  }));
   const proposals = useApp((s) => s.proposals);
   const openDrawer = useApp((s) => s.openDrawer);
   const autoRun = useApp((s) => s.settings?.auto_run_accepted);
@@ -95,8 +113,8 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
           return <div key={i} className="prose answer streaming" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />;
         })}
         {finished && t.answer && lastTextIdx === -1 && <div className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
-        {finished && sawImages(t) && !visionOk && (
-          <div className="turn-note hint" data-testid="no-vision"><Icon name="eye" size={12} /> This model can't see images: it was told only how many there are and their sizes. Pick a vision-capable provider in Settings to ask about pictures.</div>
+        {sawImages && !visionOk && (
+          <div className="turn-note" data-testid="no-vision" role="note"><Icon name="eye" size={12} /> This model can't see images; it got their size and type only. Pick a vision-capable model in Settings to ask about pictures.</div>
         )}
         {finished && t.error && <div className="turn-error"><Icon name="alert" size={13} /> {t.error}</div>}
         {!finished && (

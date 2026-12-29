@@ -98,5 +98,5 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .thread-btn .thread-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .menu.wrap { max-width: 420px; }
 .menu.wrap .menu-item { height: auto; min-height: 28px; padding: 5px 8px; white-space: normal; line-height: 1.35; }
-.turn-note { display: flex; gap: 6px; align-items: flex-start; font-size: var(--ek-fs-xs); }
+.turn-note { display: flex; gap: 6px; align-items: flex-start; font-size: var(--ek-fs-sm); padding: 5px 9px; border-radius: var(--ek-radius); background: var(--ek-surface-2); border: 1px solid var(--ek-border); color: var(--ek-text); }
 .turn-note svg { flex: none; margin-top: 2px; }
