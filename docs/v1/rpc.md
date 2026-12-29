@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.2)
+# Ekara v1 RPC contract (v0.3)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -27,11 +27,13 @@ Extra output MIME types, produced by the kernel extension:
   `{name?: string, shape: [rows, cols], columns: [{name, dtype}], rows: any[][] (first ≤ 500), truncated: bool}`
 - `application/vnd.vegalite.v5+json`: a Vega-Lite spec with inline `data.values`.
 - `application/vnd.ekara.rowcount+json` (TR-06): `RowCount` below. **v0.2:** each output says which input it derives from and its change against that input; `fanout` appears only for a join or merge whose output has more rows than its left input.
-- `application/vnd.ekara.image-ref+json` (v0.2): `ImageRef` below. An image over 1 MB is stored as `.ekara/runs/<run_id>/media/<n>.<ext>` and the output's `data` becomes `{"application/vnd.ekara.image-ref+json": ImageRef, "text/plain": "<image WxH, N MB, stored at …>"}`. Fetch it from `GET /media/<run_id>/<n>.<ext>?token=<token>` (same token; served with a sandboxing CSP).
+- `application/vnd.ekara.image-ref+json` (v0.2; threshold 64 KB since v0.3): `ImageRef` below. An image over 64 KB is stored as `.ekara/runs/<run_id>/media/<n>.<ext>` and the output's `data` becomes `{"application/vnd.ekara.image-ref+json": ImageRef, "text/plain": "<image WxH, N MB, stored at …>"}`. Fetch it from `GET /media/<run_id>/<n>.<ext>?token=<token>` (same token; served with a sandboxing CSP).
 
-**Outputs are never dropped silently (v0.2).** When a run's outputs exceed the budget (1 MB of non-image data), the run has `truncated: true` and a stream marker `[ekara] output truncated after N bytes: M more bytes in K more output(s) were not kept` is the last non-error output. Error outputs are always kept, after the marker.
+**Outputs are never dropped silently (v0.2, v0.3).** Text and images have separate budgets:
+- Text and other non-image outputs: 1 MB per run. Beyond it, the run has `truncated: true` and a stream marker `[ekara] output truncated after N bytes: M more bytes in K more output(s) were not kept` stands where text stopped. Later images and every error output are still kept.
+- Images (v0.3): they never count against the text budget. Up to 500 images or 200 MB per run are kept (each over 64 KB as an image-ref). Beyond that, the run has `truncated: true` and one stream marker `[ekara] N more image(s) (X MB) were not kept: the limit is 500 images or 200 MB per run` stands where the first image was dropped.
 
-**Interruption and kernel death (v0.2).** A run with status `died` ends with an error output `{ename: "KernelDied", evalue: "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel."}`; output printed before the crash is kept. An `interrupted` run ends with `{ename: "Interrupted", evalue: "Interrupted by the user. …"}` (or "Stopped after the time limit.") carrying the KeyboardInterrupt traceback. `kernel.status` goes `dead`, then `starting` and `idle` when the next run restarts the kernel. The cell whose run killed the kernel shows `dead` until it runs again or the user restarts the kernel.
+**Interruption and kernel death (v0.2).** A run with status `died` ends with an error output `{ename: "KernelDied", evalue: "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel. Output that was not flushed before the crash may be missing."}`. The core reads iopub for up to 1 s after the death, and `os._exit` in a kernel flushes stdout and stderr first, so output printed before the exit is kept (v0.3). While the kernel is dead, every other cell reads `never_run` (v0.3). An `interrupted` run ends with `{ename: "Interrupted", evalue: "Interrupted by the user. …"}` (or "Stopped after the time limit.") carrying the KeyboardInterrupt traceback. `kernel.status` goes `dead`, then `starting` and `idle` when the next run restarts the kernel. The cell whose run killed the kernel shows `dead` until it runs again or the user restarts the kernel.
 
 ## Methods
 
@@ -86,7 +88,7 @@ interface Settings {
 }
 interface FileEvent { file_event_id: string; ts: string; op: "create"|"modify"|"move"|"delete"|"restore";
   path: string; abs_path: string; size?: number; actor: Actor; run_id?: string; turn_id?: string; diff?: string }
-interface UsageRecord { ts; feature; turn_id?; provider; model;
+interface UsageRecord { ts; feature; turn_id?; provider; model; context: {used: number|null, window: number|null};
   tokens: {input, cache_read, cache_write, output, thinking}; cost: {usd, source: "reported"|"computed"|"unpriced"|"local"} }
 ```
 
@@ -107,7 +109,7 @@ interface UsageRecord { ts; feature; turn_id?; provider; model;
 | `proposal.updated` | `{proposal_id, status: "accepted"\|"rejected", cell_ids?}` |
 | `agent.turn_finished` | `{turn_id, thread_id, answer, citations: [{marker, run_id, figure, valid, reason?}], uncited: string[], usage: UsageRecord[], status: "ok"\|"error"\|"interrupted"\|"refused", error?}` |
 | `review.finished` | `{proposal_id, review: ReviewSummary}` |
-| `file.changed` | `{event: FileEvent}` |
+| `file.changed` | `{event: FileEvent, final?: true}` (v0.3: `final` when a run's window closed and size/sha256 were re-read; same `file_event_id`, so replace) |
 | `usage.recorded` | `{record: UsageRecord}` |
 
 ## Mock provider behaviour (deterministic, for tests and demos)
@@ -155,6 +157,8 @@ interface DataSlice {
   reason?: "kernel restarted" | "kernel busy" | "variable reassigned or gone" | "variable not available"
   sample_rows?: number; complete?: true   // output_sample only; complete: the stored output has every row
   name?: string
+  index: unknown[]            // v0.3: original index labels of the returned rows (positions for a default index)
+  index_name: string | null   // v0.3: the index's name(s), " / "-joined for a MultiIndex
 }
 
 interface Profile {
@@ -170,7 +174,8 @@ interface Profile {
 interface FileEvent { file_event_id: string; ts: string; op: "create"|"modify"|"move"|"delete"|"restore";
   path: string; abs_path: string; size?: number; sha256?: string; actor: Actor; run_id?: string; turn_id?: string;
   diff?: string; src?: string; trash_path?: string; overlap?: string[]; restored_from?: string;
-  count?: number; first_ts?: string }   // v0.2: repeated modifications in one run are one event
+  count?: number; first_ts?: string    // v0.2: repeated writes in one run are one event
+  first_op?: "create"|"modify"|"move"|"delete"|"restore" }   // v0.3: op of the first raw event
 
 interface Citation { marker: string; run_id: string; figure: string; valid: boolean; reason?: string }
 
@@ -204,6 +209,20 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.3 (backend round 3)
+
+- **Dependency analysis (T1):** a cell's uses are its free variables. Loop targets, `with … as`, `except … as`, comprehension targets, lambda and function parameters and locals, and names the cell binds before reading are not uses. This changes `states`, `warnings` and RowCount `inputs`; no shape changed.
+- **Images (T2):** threshold 64 KB, a separate image budget of 500 images or 200 MB per run, one marker for dropped images; text and errors are never dropped because of images.
+- **`data.slice` (T3)** adds `index` and `index_name`, from the kernel and from the stored sample.
+- **`data.profile` (T4):** uses the live kernel variable whenever it exists and is still the cell's output (same shape), waiting behind running cells (up to 300 s) instead of answering from the sample. Only `kernel` and complete `output` results are cached, per (cell run, column), and a cell's cached profiles are dropped whenever it runs. `source` is always present.
+- **File events (T5):** all watcher events for one path within one run are one event: `count` (raw events), `first_op`, latest `size`/`sha256`/`diff`. A created file that is then written stays `op: "create"`; one that ends deleted is `op: "delete"`. When a run's window closes, its events are re-read and re-sent as `file.changed {event, final: true}`. `files.list {collapse}` entries carry `first_op`.
+- **Kernel death (T6):** see "Interruption and kernel death". The KernelDied message gains "Output that was not flushed before the crash may be missing."
+- **New route (T7):** `GET /raw/<project-relative path>?token=<token>` serves a project file. Images, PDF and text are `Content-Disposition: inline`, everything else `attachment`. Paths that escape the project (`..`, symlinks out) are 404. Responses carry a sandboxing CSP, so an HTML or SVG file never runs script in the app's origin.
+- **Usage (T10):** every `UsageRecord` carries `context: {used, window}`: tokens sent (input + cache read + cache write) against the model's context window from `prices.toml` (`context_window`; `null` when unknown).
+- **Charts (T10):** with `text=True` and a numeric colour field, the colour scale is fixed to `viridis` in the spec and each label is black or white by its cell's luminance (data field `__ekara_text_color`). Errors list the available columns.
+- **Scratch (T10):** ipykernel's own `ipykernel_*` folders and empty session folders are removed when a kernel stops and at start-up; `files.scratch` lists files, so only non-empty sessions appear.
+- Run all skips empty cells. Mock tool-call ids are unique across turns (`toolu_mock_<ulid>`).
 
 ## Changes in v0.2 (backend round 2)
 
