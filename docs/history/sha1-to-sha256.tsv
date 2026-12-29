@@ -1,0 +1,101 @@
+sha1	sha256	subject
+91b483c85403190f0f615ba493a03d51aaac1eab	e4b9dff2fd0e3fe8b5ac47b04fc6f5fdfd937cc4a9cc9a630bb182976d55cada	QA r1: ML engineer persona report
+c9d8affc075745cfe21058b82a476a5a2663681a	ff8acfe9c248cf4c2c285714b3a76eb6236908d34789523713013db2bb8fac38	QA r2: ML engineer persona report
+b82f16eb35c7c4bf4f401dc67023a4a3d3a90440	9302ded1cc45a99aae7feaa2c9964ba8bfb4f59a110d40d09126ba34a8d52920	QA r3: ML engineer persona report
+44bdefe26671e2a93aa5fbe614ecbdc54076f782	c0ac30197ae3274851fe250041b9e682c2f286547e01fe2851a041bd23069f0c	QA round 1: data analyst persona report
+6b1aae6a30e5a007a1562760a6c72c9d4179904a	1998268352c1f9fadd1b937e194dd9f90475eb2fcbaaf88426fec10c3d20455e	QA round 2: data analyst persona report
+0028fe94ba8946d68af3904550d2f9fdfb053c93	769f59e6dc6abf946d21407e100c7b42697f3f1e4a009d2cb1104ee11d180dbd	QA round 3: data analyst release report
+5cf4bb7223f9310f79c427b91578949d64df2da1	cc3549c441fb08b684a8f4c32068bf3aaf8a179931df017747c7e268f820f878	chore: scaffold ekara-core, CI and license check
+08f8d740d0e2c884a9bc1fe4775cb576b5a4ba77	91fa66a923a48d412a1fc2af3725ada0844798c552057d9d2bc06c265c097afd	chore: ship LICENSE and README in the wheel, CI timeout, install docs
+33c514c7a7332d1aff8e7f1e626e3328492a0aba	9c18f7f4bfdf192dbe3b46e6133998d011ca3ee8316f2e2b795f925094f221fe	docs(qa): round 1 computer vision engineer persona report
+991ca9e91afa4ef2f9d69823af24c213651a58ca	fd2aa910c8c4405da35d259d8f380d2d3e2b65ba47ec8060db9318e2a920eb54	docs(qa): round 2 computer vision engineer persona report
+1dce0ab2bd914a062881525a5c40294f23bad957	41edb14746c7bd6d9b391ad390505553da33ce4184fc00f0caecc35dcb1cf2e9	docs(qa): round 3 computer vision engineer persona report
+c1587ce354c754a74b2e4eaa0d48c871c8e3b8ff	211e6aad7964cd6efe714170dccd0f8fd5e478be1a97f5866b9f88d5af8eda45	docs(roadmap): schedule usage and cost work; note T3 Code as reference
+fe7c095334dae452ff95b6d9188b1f259267251e	835c04335915ec0e295a7c33095fdd84e4c4fc13147f5096aa6ccff4e67537e6	docs(spec): add Claude Code integration requirements (CC-01..08), schedule in M6
+afc57b8d46fb0dff70c1a3d688cacc940942fddc	eba4856b62bae8d9a6cc91597ee248e89257ee539619286b309bb14e92d962af	docs(spec): add cross-model review and spec-to-code consistency requirements
+21f89f5d614a3daccc26179aa12df29359adfbea	c405748831a22e792c8f1fb452e7f730539f183f303170c28ce631597fdd65b5	docs(spec): add file activity and scratch requirements (FS-01..08)
+e543d43622001d445d7036491c5de928e55d4a80	060745bad42a9401fa0df7180ec80344df3189a53e544cdf219ee716e626db6e	docs(spec): add usage and cost requirements (UC-01..08); align Claude Code integration with Agent SDK pattern
+beff176551bc1c920d8b0fd1cefcfe1dc0c9a7c8	81d654eec9f2f3c773260fb582f4b96f070447d193ad8af74b2c293c7d6821ce	docs(spec): format v0.1 rules for headers, escaping, guards and versions
+c72342ea01189af8797e48f4f83e23befef9715b	6575d7258f2f1a5266c52a3bf641ea225fe2f87b6c242be0cbdfb9f7ee076600	docs(v1): persona QA plan
+f3b48a4539bfa1988945b50ac02c7e0c583459ff	159c53802e681cc01c23851b1b137b8a23420682e59ff01acef1dd142851ce30	docs(v1): round 1 UI report
+a10ab48c84eb6fd5b333504f1a9e48fbba3bd9ae	298d40683b7d77f8e8162857520b5cf4857613fcb6b0657c4b8487bbfa840ae4	docs(v1): round 1 backend report
+9c53776c438559e7a7585c8cb5ff97b57fc8456a	ad8b6fea235b30afdd0f35e1b47a9f66f128a714e424c8b8db742da5ddb4ec7c	docs(v1): round 2 UI report
+127452c5658c02ba1ebfcff25c0e9697d4da7002	b62397db7a228893cc2d4be9f58191665a78960e6ecc5499fbbbef0efb27c2f9	docs(v1): round 2 backend report
+720fc6046e68b4f12d98e93fee9185a1e369ef19	235a530cdca8af25e3549fd327f18030cf4baa36bd97ddd67c4b214082fcefaf	docs(v1): round 2 triage of persona QA findings, contract v0.2 additions
+44941a2f425f7a732753bf53d064929698962e92	868317977bfbd7e00340bbb2f142448384844942884f85188dc28c6f08acf3a3	docs(v1): round 3 UI report
+0c9f8c3f355a953ce5b254c2b6c3d8cdcf5f2f43	0c7cd622951e5394483e9d6b4e8f3810ae99e5640cb702177ebe423256fce86a	docs(v1): round 3 backend report
+012939f0e846067981492c4279d646bd723f1438	c39e82004ac58644aae11947000722eb1167e7ea6f7bb732cb19d38b34687694	docs(v1): round 3 triage, contract v0.3 additions
+89dd6f23812ac657829c964d98b90761fe4f2c4c	eac0801e80f7f12c333ea98f4223347294a12043dce05c6808350b817ff6acf0	docs(v1): round 4 (release candidate) triage
+3f4ce2c771aebdf4c3e7ed6bc222e6a7748b2bd4	16c614f11a9cdb288b480fb7f4e8789b1afc70965416fa04be6ca3b65ed762f3	docs(v1): round 4 UI report
+1579c8308c2660d4cb6f91dcc99fe1dc4cb4d71e	1b1b66aa80c5b7fdd1e893479c32d4c0c224323d801eaf1fdf80f614fd1891cd	docs(v1): round 4 backend report
+287531c1294e8ed6c0c1e477c251393a33af007a	366c9d90133adb7f51d2299a3d5bb0574d4df47d3414973aeacd15600b0739b3	docs(v1): rpc.md v0.3 (index on slices, image budget, file events, /raw, usage context)
+f14eddbdf76627fd402805c1c4eb8d91d9060380	60e3640f7a4180fb9859acbba095348d55699677fa97a4d37f7465ff1a676d68	docs(v1): team brief and RPC contract for the first app version
+2b666c6474fdfdc52447b72ee00b17ca7fb57f6d	26a767570856953e60343a227df6a1ef02fadd927f9c34571d895520ce4d1fa3	docs: initial design for every feature area and a generated issue tracker
+9605cfd3e2f757de1f88d9bf45b72d2cbb7a905a	7f91ecc82296ce1772a15f20de08f37091ce4c63ba07809349516e60c740fb50	docs: record M1 rulings and deferred follow-ups
+eecb9c605c5cd16e1a8e3e885160ca4e7755f1c2	1d527eb42ce3416b1c0b822eae8c8426e5b1f290f542e0425148ecea3504821f	docs: requirements spec, roadmap and M1 plan
+a2c868586472fdf9c2cd90ae82c78df9afb63f43	09c08fdfce34becf2a8af1689f5d5f04384739b66df640883932c7b7c961a9ce	feat(app): axe-clean panels in both themes, v0.2 row counts, chart code, usage room
+399455202de753dec027bb12f720d1b857d21aab	ee50a668260faa790adbc72f84bb0187e29f862a59a0049d3b1be9fe2e4c4b45	feat(app): chart failures get an error card; aggregates read as groups (round 4)
+abe0e03181101a839ac2b5a04bd6ee1278564e78	d035cb90d900f2d87166e86752b18d82cf51f4a0720a343821c4b0f60600fc3e	feat(app): contract v0.1 support, Playwright smoke test against ekara serve
+d8b4603d08ac2685b7cc5cb80a8ff34a0462b1c9	bc220201b7722e6ebeb22448890ebb9d78f33cffb8e6e86fb5d907be67d9c9ac	feat(app): grid sorts and filters the full frame through data.slice (MLE-r1-01, DA-r1-04)
+b9b6da63e7207c3e1b97d0d0fb86e8992173ec32	923e9c799118c213f879a33807b3afb08c85589253ffe723df1ff9174d0fef21	feat(app): honest profiles, truncated badge, true-colour stale outputs, open via /raw (T4, T2, T7)
+ace2ecdd487727455e21b90b9cbe2e7379d6ea41	1f01d33458512f993813bd9bed62aa772c789c7b1134893e578356ca7dd911a4	feat(app): image viewer and gallery, kernel death, files grouped by file, theme selector
+05694a9ae2933e54f77862a4502fc543df542b9e	33bcecbec27f37c45aad21dd59b76b6a82193b25f60616af2b675077f87301de	feat(app): review badges, pre-send estimate, collapsible columns
+1c0076b296503150c854866c45c0b550162e9118	928809c3a336c326e7d5d001421d5fb56e8376c17b1f82803561252fbf096cba	feat(app): scaffold, theme tokens, typed RPC client, fake backend and store
+21a91727eada72b95ca85aa25565ce33e9c1c09a	494057f28cadedd34f360424b01b424d166a626dcfc89a3f2ccddbf74b3a8829	feat(app): scratch cleanup on restart, usage table fits, thread titles, honest file counts, clearer inputs (T10)
+e18a284bdadcebfce783f84756d265e136999f89	f18c706274b5a5c4851c123b80e401a9fb69dd70a5e489091b6fee35abd9a09e	feat(app): theme-aware colour ramp for heatmaps; shorter write counts
+078cef64a5c99c5e7490a0b33c37438a0c0b0a36	54d057638f971a9b2b1f4a3f8cb04464f25c0fe7f7ae65b52bebfa746ccf622c	feat(app): three-column shell, notebook, outputs, chat, inspector tabs and files panel
+822785451bed6fa4c813b32d217c2241cb8342a6	8fa09f48e586e54758d37dc590c08f32ddb393524b8d5d32083603ca6c38504b	feat(app): use v0.4 images and base; strict labelled-heatmap e2e
+410be7dfc21a1885fb9c480283e5a1ba9fce2105	7c46a8dc5186fbf2a52b1ee54a4ab3a1cd6fb82bf80efd99aca75b2be3fff9eb	feat(core): /raw for project files, dark-safe heatmap labels, context on usage, tidy scratch (T7, T9, T10)
+c330b1bdae5e138a2bbc027eee12258c0bea48b5	d062b7f2d343bb987ec733d2ee97669f4b45a9708eb66a86429a6588f2384c76	feat(core): SQL cells on DuckDB
+7aa7946aa90054bfc87022d526400996d3efcb2a	50708df914a2c4567ec637b2f0127aa5938fe64a2368dd7dc2950f948b3b919b	feat(core): agent with mock, Anthropic and OpenAI-compatible providers; usage ledger
+e98c559db7365f3a382dae67c28bfb263fea4bee	ae6e311b5267df33707162aed146cb71fd79d98f73d1050113a3ef67915dd4a3	feat(core): cell dependency graph and input hashes
+345cf88541c26ea6d8a65a6187365b51c57f2300	8d6a05b2ac4b70d7d6ccc316952910820580526bcda9d9c5eb092d7428af6810	feat(core): contract v0.2: data.slice, profile record and cache, cell meta, proposal edits, vision
+640f46fa6c9687809c0c8a9cba1fd83287f6e1ed	4b335cc8b6ed0bfb6874e922c0418c542738f7f2699727f7ebd8fe806d75cce4	feat(core): cross-model review of proposals; reliable kernel interrupt
+f0f0cbc3a07a16ae03ee00702d33d177c3670641	732a466c515477e3ed1830e4ed4c099c657841fa6d53c4e930f7775c21da932e	feat(core): ekara run and ekara convert
+ef0eba65d1fd1e400054133eacf9dd8ea179339e	28a43f22bd264ac15180eb07486ab97abb1436b5ef85d0204f1d0fc681c5bd92	feat(core): ekara serve with JSON-RPC over WebSocket, notebook editing and cell runs
+6b5ebc8bb58746cf4224ef46ba0cedb34a96b971	6b6496f6d094c19e0e0ac1414712f9f1e7a7a4f69f792d506b63e7cfe53ab59e	feat(core): file activity watcher, trash and restore, scratch TMPDIR, external notebook reload
+159a88e17f0fd51e21a985fedc570b4d46417bab	08d400abbc803a1a75a1c9292a2c799f6a7a4618ad78cf5bf5f014137829790d	feat(core): ipynb import/export and notebook file I/O
+ad71ec6cf28841094fdf77438b26383ad0b69d32	3c512bbea273ca205da431849a8d6e1ab39e50fae591fa63506be8acc8727d94	feat(core): keep .ipynb outputs on save; agent.estimate pre-send estimate
+58c966a156d75e61e8773b1a6a8c3aa6b4c9e026	37b81ac836d113c541015df881cd12057b11e90aa8fa7d3db50a2a6d3775f3b0	feat(core): kernel extension for tables, charts, row counts and profiles
+5a159099f7fcc55b097eeec5dade512fbb9d9f19	87a87c02f5d595e754aad8191f89265496e6eb9b4cc3145413377c9dc1674661	feat(core): kernel session with interrupt, death detection and output cap
+25570fc18fe44684c598f1a628ba55332df69952	d2f63c59230a60e1f763b860d9b55ef06f737545050d66c772a8e48a3160f5e8	feat(core): live, diagnosable ekara run output
+61498e2e4f2df8da25028eb34a7c01d2b804ee67	b20e9d1132d70fc242087b21654734d87684a929d03b68de3241e5ed707ebcf7	feat(core): notebook model and percent format v0.1
+4ae39eb8e90d133d8cd2329226ed199c5219d374	5b546a68a2bb2e0f9303469c9d106c073d81715ec57ac77a69156229e78c9500	feat(core): notebook runner with staleness tracking
+55d1222fde19f161a1d2309a050bec40016ff4d2	fcd2a36a74afb08d68962d6f021af06ac48aeb610ded0e0eed67971375f8a2ac	feat(core): output store and append-only run log
+ba3928b125338d6cac55920060f529f707ac9e80	3963b641da86097f38d0845a18c89fed87c41e3f37b2ba8ab87347a951ee8c01	feat(core): row-count outputs say when they are aggregates (DA-r2-07)
+34c65251e8df79751c76340aa19d30a2310b50a8	26a6c22ab442e460ba8d18d2ea009aac40ce11004eebbfd256c1be57c0faef77	fix(app): boot file lists merge with live events instead of replacing them
+13181bd5146b9af0e40a3287695b45635932fa00	91a9f22daa50c37c2fe9c22d876f64e91a99a4b7bcb49969c3b7326035e8dd84	fix(app): no Continue flicker after Accept & run; turn.get note; vision tag; core-only row deltas
+4c845c5a250ad1a3a6b47ca76c584c560611baeb	dec578ba4662c6f88377bb7b0bd3c9aaa2155861b4ad944685968b08505d4dd7	fix(app): one draft per proposal; grid keeps the original index (T8, T3)
+cf4f0ab127ce35a323e03d7989acd61c45d82ee1	fa198f6e3df5322bfea80f34304da33658b22f45a3f3d520aaa2fb8380f58555	fix(app): resilient renderers, profile caching, Escape to command mode
+cc26ae93d6561b0cd078b7bd747c837563c10ac6	e0c4c80500a59732a820751c745f432245604104fd57b81d8e854471fb66f8c9	fix(app): run log includes agent history of every notebook (T9)
+a00710ff91c2021c9417e403933e445f5b1caa99	35eecdf97c938dea3c18ff85b31bc60a90251f4389a9abbc65e8308084da59dc	fix(app): run log shows each tool call once, in time order (DA-r2-02, T9)
+d9889fc6e7fc1d88be139888f2c7a0bb94bbc426	8bc65a6593e8d70c476f58ee6012d19dce49673579412b0ab213cba57507aac8	fix(app): the no-vision note appears when the agent reads an image cell (CV-r2-06, CV-r3-02)
+7298d5b34449568d0f7292d6a63e56a12220f2b8	c7614179b2a124d798a4fc1b93e763df1e24c15db9060b5e31e805731490b01f	fix(core): Jupytext header grammar for kind tokens and JSON values
+87606157521315783e84dc63c67e963e5295e7c2	b1784ebe6e6c958410417d6c804603e9d3009c0191ad1bc2845259921b52a57c	fix(core): SQL result name in hash, empty SQL results, ipynb kernelspec
+a11b1d85c45d164fee14c04c7694ea81d60b877c	7f4c8771c619d271da8f444132f4d44d76380294626ce5cff61ab88b62fe1446	fix(core): attribute file writes to the executing run; collapse repeated writes
+3912c78feb4b7dc3d02b47bd3f3bc2cdb810b562	7dfe8716815c77ca65c38a1d15b45e50e6958cb3ae58ec5a4a2d75801f08ea67	fix(core): cap every output type and honour clear_output
+16fb619b4e563c48eb9c271a295449ea46ff6f80	a2e0a37c5483952e24a4931367080a992b200f7c71a5d75e2647dd51fbf953cd	fix(core): check kernel timeout and liveness after every message
+c4e0b67fdd46b24b89ba57f738b589be9417df22	dcf9e5d46eb83eab0dd75502225b9fad312129e4b061e6f1012cabd1a152ff32	fix(core): data.slice returns original index labels; profiles use the live frame (T3, T4)
+842d704f2ab18298944e8ffc791ef3cc40651abb	a05c3b3818dd4803eff08ae5738f898461b6ce482bb875381b712fd3a8ff9f07	fix(core): dependency analysis uses each cell's free variables (T1)
+72ed32b6cde88914e3d53113ae55f2c4f5cfe0ef	1e464c1bdfd0d627f325ccf6399dd918f72cc06d8ba47dec201491b35cc14923	fix(core): detect #%% headers and escape header-like body lines
+fcf004a3fa10bccbc1aad266338a99fd96a8399c	18ba11d0ff188760c0a23bc3eec91cae3944720a8445d07e04598bbf73243117	fix(core): ekara convert exports only outputs of the current inputs
+d0ee63721bc6ced8a6dce5886e36ad7a472dc1e1	612b3f619a9fa86d1ada09f67bc0979312f3e4a951ccfb7ed5f75453ff59e4f3	fix(core): forward-compatible run log scoped per notebook
+ef544e9925a0f4cbdbc239312eedefcc3459c117	fa8b51114eafde0015b320a9448c4909d32b07d8ff1e3076ff5422e248a0e34b	fix(core): images have their own budget and go to media over 64 KB; keep pre-crash output (T2, T6)
+02fcea7359c706426cd2ad404985fcaa039ace2a	409dd396540639f0f18d549a5b2299f2da48bfae46ffd07291951a657582635e	fix(core): keep outputs when converting .ipynb to .py
+fffe9181f97355b50bd008ccde5225e057cc2c2d	b9f342ea5cc831a8cb90c3893a98236b8ab28defdafbceba4793cfa7ba28b685	fix(core): labelled heatmaps compile; join base is the left frame; SQL aliases are not inputs; image note (v0.4)
+da2750e261098659a77d1f8aa0e5dbfc08259b02	5fcc25f57e220f1ab96f431d3172c0e5a8d79201923e1965edcb32d4ae35525d	fix(core): large images as media refs, legible kernel death and interrupt, honest row counts
+1859bd387219a7375391ba2fb18d53098a114920	ac78199438e66612c3584a6b680e2c1eac9d57ccf544ded6763307b65e9df242	fix(core): one file event per path per run, with first_op and a final size (T5)
+e261cc30faea78f5e4e0a44bfef5a25c9b774a81	cc0b83655fe966a2bd6f153e9f43707f41c7da58d8bb10c48a183dd2c5a9fa01	fix(core): persist generated cell ids for .py notebooks
+8f2e91e64635266d53f6785119694af0bcfca5d9	3644fbab64eea9b5aa5eef609217e89bf85c93a28a17ff9d3cb9fa7ff5c7fb32	fix(core): preserve ipynb cell metadata and attachments; wrap ipynb read errors
+f20a4fa19af371d4be932612854433f072115cc7	6d0dae81cd26266efd260447163fa62da85713d9bb7661ac420eb7a9c3c0c7b3	fix(core): reject meta and preambles that would inject cell headers
+5fd5eff6f6a58de8f25c4a86acc5d8edda0fe75a	59b100a6d01b9d6b8768d45feea2dbf00c9aaec0d0d5550b6af1389272e02667	fix(core): start a new line when appending after a torn run-log line
+caa54fb0739e09c8786fa45975351c9be266b423	20d1ad0904c1287545538cb3370474829ea12456ba3d763f0f172555afe82e11	fix(core): tolerant percent header tokenizer
+6a29939336ca50231eee1f942e3e19d165e19ad8	a169dbcb36c2aabc4d5a1eedfc47765f7562268d721a810fe9a1f34e62624f28	fix(core): treat augmented-assign targets and del as uses
+6958aa4b5c9d854092375353af7531cc257b8608	4af92b1ff279ceebbf2a75439be32ee11072fc26eb9e1a77d62f27fb3eaa623a	fix(core): understand IPython syntax when building the cell graph
+f212018dc1955588d3b84b9f8018705d2ef5f18c	595d05ae445e010f77e33142313e8fe474c58e27aed7ab8742477fa6b5e20263	test(app): don't assert pre-crash stdout in the UI suite (core race, reported)
+d7f8d2500601d138b0fbf529fc3088bdec0d9411	35be92e1f6459beb600afde91d2299d5c03dfbebe10641ba759b463b9588e23b	test(app): round 2 majors end to end; viewer, gallery and chip fixes
+20c2b986bc9cc74fd7a727ba08a08e6df80ebf66	c79ce8d21ef8898bdaf9b85039e32a2fca9f7450370a46236fcbcbe4df391f81	test(app): round 3 end to end: shared proposal draft, run log once, 200 images, original index, scratch cleanup, /raw
+f70bfdc4ce2fd9caccee21b670da324fe4566c4a	0419aed2d8bb2e8654424807579d206d1ade95aed9a03615880ea9d8b477685b	test(core): bound the threaded interrupt test and check timeout latency
+af6c780eeb9f3e075194da2b9a67296be7ddfab8	c390966b6547b7538e92c7dd3101abc55a67501cb68bb1529f4270d5997413dc	test(core): build invalid-id notebook without nbformat validation
+9666380bbbd491d92cd53574b7db792e4c8a6655	e2f014ee559fabbfca9371a961b7b5a48d96dfc3e30c83364e720b65df4281c7	test(core): contract drift check, settings RPC and agent interrupt
+e7a500793cff12007badb62a67debed92d7d6293	a7b757a26f5aeaf034c3cfc9317c3ad498dfe8551e9b70d5a38059f31da4b9e2	test(core): run all, interrupt, restart, run storage and autosave over RPC
