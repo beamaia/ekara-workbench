@@ -509,12 +509,34 @@ class FileActivity:
         self.service.bus.emit("file.changed", {"event": event})
         return event
 
+    def preserve(self, abs_path: Path, reason: str) -> dict[str, Any]:
+        """Copy a file's current contents to `.ekara/trash/` before Ekara overwrites
+        it, and log a file event with `trash_path`, so it can be restored."""
+        rel = to_rel(self.root, abs_path)
+        event_id = ulid()
+        dest_dir = self.trash_dir / event_id
+        dest_dir.mkdir(parents=True)
+        dest = dest_dir / abs_path.name
+        shutil.copy2(abs_path, dest)
+        (dest_dir / "meta.json").write_text(json.dumps(
+            {"original_path": rel, "kept_at": _now_iso(), "file_event_id": event_id,
+             "reason": reason}))
+        event = {"v": 1, "file_event_id": event_id, "ts": _now_iso(), "op": "modify",
+                 "first_op": "modify", "path": rel, "abs_path": str(abs_path),
+                 "size": dest.stat().st_size, "actor": dict(USER),
+                 "trash_path": to_rel(self.root, dest), "reason": reason}
+        with self._lock:
+            append_jsonl(self.log_path, event)
+            self._events.append(event)
+        self.service.bus.emit("file.changed", {"event": event})
+        return event
+
     def restore(self, file_event_id: str) -> dict[str, Any]:
         ev = self.event(file_event_id)
         if ev is None:
             raise not_found("file event", file_event_id)
-        if ev.get("op") != "delete" or not ev.get("trash_path"):
-            raise EkaraError("not_restorable", "only deletions made through Ekara can be restored")
+        if not ev.get("trash_path"):
+            raise EkaraError("not_restorable", "only files Ekara put in its trash can be restored")
         src = self.root / ev["trash_path"]
         if not src.exists() and not src.is_symlink():
             raise EkaraError("not_restorable", "the trashed file is gone (already restored?)")

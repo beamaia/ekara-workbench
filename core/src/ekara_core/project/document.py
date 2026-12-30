@@ -39,34 +39,51 @@ class NotebookDocument:
         self.revision = 0
         self.dirty = False
         self.file_outputs: dict[str, list[dict]] = {}  # outputs stored in an .ipynb
+        # .ipynb files are read-only (MLE-rc-01): Ekara never rewrites them.
+        self.read_only = abs_path.suffix == ".ipynb"
+        self.import_hint = Path(rel).with_suffix(".py").as_posix() if self.read_only else None
         self.notebook, self.base = self._read()
         self.saved_hash = _file_hash(abs_path)
 
     # ---- loading -------------------------------------------------------------------
 
     def _read(self) -> tuple[Notebook, Notebook]:
-        try:
-            nb = load_notebook(self.abs_path)
-        except FormatError as e:
-            raise EkaraError("format_error", str(e), path=self.rel) from e
-        if self.abs_path.suffix == ".ipynb":
+        if self.read_only:
+            # One parse gives both the cells and their saved outputs, so ids match
+            # even for cells the file stores without an id.
             import nbformat
 
             from ekara_core.notebook.ipynb import ipynb_to_notebook
 
             try:
                 node = nbformat.reads(self.abs_path.read_text(encoding="utf-8"), as_version=4)
-                parsed, outputs = ipynb_to_notebook(node)
-                # Same parse twice gives the same ids only for cells that have ids.
-                if [c.id for c in parsed.cells] == [c.id for c in nb.cells]:
-                    self.file_outputs = outputs
-            except Exception:  # noqa: BLE001 - outputs are a bonus; the cells loaded
-                self.file_outputs = {}
-        if self.abs_path.suffix == ".py" and nb.generated_ids:
+                nbformat.validate(node)
+                nb, outputs = ipynb_to_notebook(node)
+            except Exception as e:
+                raise EkaraError("format_error", f"{self.rel}: {e}", path=self.rel) from e
+            self.file_outputs = outputs
+            nb.generated_ids.clear()
+            return nb, copy.deepcopy(nb)
+        try:
+            nb = load_notebook(self.abs_path)
+        except FormatError as e:
+            raise EkaraError("format_error", str(e), path=self.rel) from e
+        if nb.generated_ids:
             # Same rule as the runner: persist generated ids right away.
             nb.generated_ids.clear()
             save_notebook(nb, self.abs_path)
         return nb, copy.deepcopy(nb)
+
+    def _check_writable(self) -> None:
+        if self.read_only:
+            raise EkaraError(
+                "read_only",
+                f"{self.rel} is read-only in Ekara: .ipynb files are never rewritten, so "
+                f"their saved outputs and metadata stay intact. Import it as a .py with "
+                f"notebook.import to edit it.",
+                path=self.rel,
+                import_hint=self.import_hint,
+            )
 
     # ---- queries -------------------------------------------------------------------
 
@@ -114,6 +131,7 @@ class NotebookDocument:
         source: str,
         meta: dict[str, str] | None = None,
     ) -> Cell:
+        self._check_writable()
         kind = self._check_kind(kind)
         source = self._check_source(source)
         meta = dict(meta or {})
@@ -138,6 +156,7 @@ class NotebookDocument:
     ) -> int:
         """Change a cell. `meta` sets keys (a `None` value deletes the key), validated
         with the notebook format's rules; `id` cannot be set this way."""
+        self._check_writable()
         new_meta = None
         with self.lock:
             cell = self.cell(cell_id)
@@ -174,6 +193,7 @@ class NotebookDocument:
             return self._bump()
 
     def set_meta(self, cell_id: str, key: str, value: str | None) -> int:
+        self._check_writable()
         with self.lock:
             cell = self.cell(cell_id)
             new = dict(cell.meta)
@@ -189,11 +209,13 @@ class NotebookDocument:
             return self._bump()
 
     def delete_cell(self, cell_id: str) -> int:
+        self._check_writable()
         with self.lock:
             self.notebook.cells.remove(self.cell(cell_id))
             return self._bump()
 
     def move_cell(self, cell_id: str, index: int) -> int:
+        self._check_writable()
         if not isinstance(index, int) or isinstance(index, bool):
             raise InvalidParams("index must be an integer")
         with self.lock:
@@ -211,9 +233,10 @@ class NotebookDocument:
         self, force: bool = False, outputs: dict[str, list[dict]] | None = None
     ) -> bool:
         """Write the notebook atomically if it changed. Returns True if written.
-        `outputs` (cell id -> outputs) go into an `.ipynb`, on top of the outputs the
-        file already had, so saving never drops them."""
+        A read-only `.ipynb` is never written."""
         with self.lock:
+            if self.read_only:
+                return False
             if not self.dirty and not force:
                 return False
             merged = {**self.file_outputs, **(outputs or {})}
@@ -243,6 +266,14 @@ class NotebookDocument:
         with self.lock:
             if not self.file_changed_externally():
                 return None
+            if self.read_only:  # nothing local to keep: take the file as it is
+                try:
+                    self.notebook, self.base = self._read()
+                except EkaraError:
+                    return None
+                self.saved_hash = _file_hash(self.abs_path)
+                self.revision += 1
+                return []
             try:
                 remote = load_notebook(self.abs_path)
             except (FormatError, OSError):

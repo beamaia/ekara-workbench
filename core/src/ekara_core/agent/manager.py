@@ -705,6 +705,9 @@ class AgentManager:
         if not isinstance(rationale, str):
             raise ToolError("rationale must be a string")
         doc = self.service.document(turn["notebook"])
+        if doc.read_only:
+            raise ToolError(f"{doc.rel} is a read-only .ipynb: ask the user to import it as "
+                            f"{doc.import_hint} (notebook.import) before proposing cells")
         clean = []
         for c in cells:
             if not isinstance(c, dict) or c.get("kind") not in KINDS or not isinstance(c.get("source"), str):

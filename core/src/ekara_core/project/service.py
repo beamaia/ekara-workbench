@@ -299,13 +299,23 @@ class ProjectService:
             log.exception("autosave failed for %s", doc.rel)
 
     def save_document(self, doc: NotebookDocument, force: bool = False) -> bool:
-        if self.files is not None:
-            self.files.expect_own_write(doc.abs_path)
-        outputs = None
-        if doc.abs_path.suffix == ".ipynb":
-            last = self.runs.last_by_cell(doc.rel)
-            outputs = {cid: self.runs.outputs(m["run_id"]) for cid, m in last.items()}
-        return doc.save(force=force, outputs=outputs)
+        if doc.read_only:
+            return False  # an .ipynb is never written (MLE-rc-01)
+        with doc.lock:
+            if not doc.dirty and not force:
+                return False
+            self.preserve_external_version(doc.abs_path, doc.file_changed_externally())
+            if self.files is not None:
+                self.files.expect_own_write(doc.abs_path)
+            return doc.save(force=force)
+
+    def preserve_external_version(self, abs_path: Path, changed: bool) -> None:
+        """Defence in depth: before Ekara overwrites a notebook whose contents on disk
+        differ from what it last loaded or wrote, the version on disk goes to
+        `.ekara/trash/` with a file event, so no external change is lost silently."""
+        if not changed or self.files is None or not abs_path.is_file():
+            return
+        self.files.preserve(abs_path, "changed outside Ekara; overwritten by Ekara's save")
 
     def notebook_view(self, doc: NotebookDocument) -> dict[str, Any]:
         ex = self.executor(doc.rel)
@@ -322,6 +332,8 @@ class ProjectService:
         return {
             "path": doc.rel,
             "revision": revision,
+            "read_only": doc.read_only,
+            "import_hint": doc.import_hint,
             "cells": cells,
             "states": ex.states(),
             "warnings": ex.warnings(),
@@ -426,6 +438,8 @@ class ProjectService:
         except Exception as e:
             raise EkaraError("format_error", f"{src_rel}: not a valid notebook: {e}", path=src_rel) from e
         self.forget_document(dst_rel)
+        if existed:  # the replaced .py goes to trash first
+            self.files.preserve(dst_abs, "replaced by notebook.import (overwrite)")
         dst_abs.parent.mkdir(parents=True, exist_ok=True)
         if self.files is not None:
             self.files.expect_own_write(dst_abs)
@@ -450,6 +464,7 @@ class ProjectService:
 
     def rpc_notebook_save(self, path: str) -> dict[str, Any]:
         doc = self.document(path)
+        doc._check_writable()
         self.save_document(doc)
         return {"revision": doc.revision}
 

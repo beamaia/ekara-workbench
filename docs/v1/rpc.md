@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.5)
+# Ekara v1 RPC contract (v0.6)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -43,7 +43,7 @@ Extra output MIME types, produced by the kernel extension:
 | `project.notebooks` | – | `string[]` |
 | `notebook.create` | `{path}` | `NotebookView` |
 | `notebook.import` | `{path: "<x>.ipynb", dst?: "<x>.py", overwrite?: boolean}` | `NotebookView` of the new `.py` (v0.5; see below) |
-| `notebook.open` | `{path}` | `NotebookView = {path, revision, cells: Cell[], states: {[id]: CellState}, warnings: {[id]: string[]}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}, kernel}` |
+| `notebook.open` | `{path}` | `NotebookView = {path, revision, read_only: boolean, import_hint: string\|null, cells: Cell[], states: {[id]: CellState}, warnings: {[id]: string[]}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}, kernel}` (v0.6 `read_only`, `import_hint`: see below) |
 | `cell.insert` | `{path, after: string\|null, kind, source}` | `{cell: Cell, revision}` |
 | `cell.update` | `{path, id, source?, kind?, meta?: {[key]: string\|null}}` | `{revision}` (v0.2 `meta`: `null` deletes a key; F4 rules; `id` cannot be set; a SQL `as` must be a valid identifier) |
 | `cell.delete` | `{path, id}` | `{revision}` |
@@ -217,6 +217,14 @@ interface Review extends ReviewSummary {
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
 
+## Changes in v0.6 (backend round 8, release fixes)
+
+- **`.ipynb` files are read-only in Ekara (MLE-rc-01).** `NotebookView.read_only` is `true` for an `.ipynb`, and `import_hint` names the `.py` that `notebook.import` would create (`null` for `.py` notebooks).
+  - Every mutation of a read-only notebook (`cell.insert`, `cell.update` including `meta`, `cell.delete`, `cell.move`, `notebook.save`, and `proposal.accept` into it) fails with `-32000`, `data.kind: "read_only"`, `data.import_hint`, and a message pointing to `notebook.import`. The agent's `propose_cells` refuses too.
+  - Autosave never writes an `.ipynb`. Running its cells is allowed; outputs go only to Ekara's run store, never into the file. Its saved outputs are shown in `outputs` (cells without ids in the file get stable ids for the session).
+- **No external change is lost silently.** Before the core overwrites a notebook whose contents on disk differ from what it last loaded or wrote (an external edit it has not merged), or replaces a `.py` with `notebook.import {overwrite: true}`, the version on disk is copied to `.ekara/trash/<file_event_id>/` and a `file.changed` event is logged: `{op: "modify", trash_path, reason}`. `files.restore` restores any event with a `trash_path` (it refuses with `exists` while a file is at the path).
+- **Bar sort (DA-rc-02).** The default value sort applies only to unordered categories. Dates and periods (`2026-01`, `2026-Q1`, `2026-01-15`, `2026-W05`), month and weekday names or abbreviations, numeric strings, ordered Categoricals, categories already in order, and frames already sorted by value keep the data order, emitted as `sort: null`. With 2 or fewer categories the data order is kept. `sort=` overrides either way; `sort=None` now emits `sort: null` (the data order), where before it left Vega-Lite's alphabetical default.
+
 ## Changes in v0.5 (backend round 6)
 
 - **`notebook.import {path, dst?, overwrite?}`** converts an `.ipynb` in the project to a percent-format `.py` (default `dst`: the same path with `.py`) and returns its `NotebookView`.
@@ -228,7 +236,7 @@ interface Review extends ReviewSummary {
 
 ## Round 5 notes (no shape changes; still v0.4)
 
-- `ekara.chart` bar specs on a nominal axis carry `sort: "-y"` (or `"-x"` for horizontal bars) unless the caller passes `sort` (`sort=None` keeps the data order).
+- `ekara.chart` bar specs on a nominal axis carry `sort: "-y"` (or `"-x"` for horizontal bars) unless the caller passes `sort`. Narrowed in v0.6 to unordered categories (DA-rc-02).
 - Kernels apply a transparent, theme-neutral matplotlib style unless the user configured matplotlib, so matplotlib PNGs are RGBA with a transparent background by default.
 - One kernel death is exactly one `kernel.status {status: "dead"}` event and one `cell.finished` with `run.status: "died"` (for the cell that was running). `cell.states` may follow several times as states settle; it is state, not an announcement. The UI should announce a death once, from `kernel.status: "dead"`.
 - `ekara serve --project DIR` creates DIR when it does not exist.
