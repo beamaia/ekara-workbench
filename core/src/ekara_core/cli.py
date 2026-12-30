@@ -112,6 +112,20 @@ def _free_port(preferred: int) -> int:
     raise OSError("no free port")
 
 
+def prepare_project(path: Path) -> Path:
+    """The project folder for `ekara serve`: created (with its parents) if it does
+    not exist yet, so a first run with a new folder just works. A path that exists
+    but is not a folder is an error."""
+    project = path.expanduser().resolve()
+    if project.exists():
+        if not project.is_dir():
+            raise OSError(f"not a folder: {project} (pass a folder to --project)")
+        return project
+    project.mkdir(parents=True)
+    print(f"Created project folder {project}", flush=True)
+    return project
+
+
 def _serve(args: argparse.Namespace) -> int:
     import json
     import logging
@@ -124,9 +138,7 @@ def _serve(args: argparse.Namespace) -> int:
     from ekara_core.server.app import create_app
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    project = Path(args.project).resolve()
-    if not project.is_dir():
-        raise OSError(f"project folder not found: {project}")
+    project = prepare_project(Path(args.project))
     token = args.token or secrets.token_urlsafe(24)
     port = _free_port(args.port)
     service = ProjectService(project)

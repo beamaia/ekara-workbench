@@ -1,20 +1,39 @@
 # Ekara
 
-Ekara is an open-source notebook engine for Python. Notebooks are plain percent-format `.py` files, executed on a Jupyter kernel with DuckDB built in.
-The core engine lives in `core/` as the `ekara-core` package (Apache-2.0).
+Ekara is an open-source, local-first notebook and AI-agent workspace for data and ML work. Notebooks are plain percent-format `.py` files, executed on a Jupyter kernel with DuckDB built in. The agent proposes cells, runs only what you accept, and cites the run behind every number it states; every file a cell writes is listed, and token use and cost are shown.
+The core engine and server live in `core/` as the `ekara-core` package (Apache-2.0); the web UI source is in `app/`.
 
-## Install
+## Quick start
+
+**Prerequisites:** Python 3.11 or later, and [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`). Node is not needed: the built web UI is committed.
+
+```sh
+git clone -b v1-app https://github.com/beamaia/ekara-workbench
+cd ekara-workbench
+uv run --project core ekara serve --project ~/my-analysis
+```
+
+- The first `uv run` creates `core/.venv` and installs the dependencies.
+- `--project` takes a new or an existing folder. A folder that does not exist yet is created ("Created project folder …"); an existing folder with notebooks or data is opened as is.
+- The server prints a URL (`http://127.0.0.1:8765/?token=…`) and opens it in your browser. Use `--no-browser` to skip that, `--port N` for another port, and Ctrl-C to stop.
+- No API key is needed to try it: the default model is the built-in `mock` agent. Add a key for Anthropic, OpenAI, OpenRouter, DeepSeek or Gemini in Settings, or point it at a local Ollama.
+
+Everything Ekara records for a project (runs, outputs, file activity, usage, agent turns) lives in `.ekara/` inside the project folder. API keys are stored outside it.
+
+## Install as a package
 
 From a checkout of this repository, with Python 3.11 or later:
 
 ```sh
 pip install -e core/
+ekara serve --project ~/my-analysis
 ```
 
-## Usage
+## Command line
 
 ```sh
-ekara run analysis.py
+ekara serve --project DIR       # the app (see Quick start)
+ekara run analysis.py           # run a notebook headless
 ```
 
 Runs every code cell in order and prints one status line per cell as it finishes. It stops at the first failing cell and prints the error to stderr. Use `--continue-on-error` to keep going, and `--timeout SECONDS` to interrupt any cell that runs longer. Outputs and a run log are kept in `.ekara/` next to the notebook. Cells without an id get one, written back to the file. The exit code is 0 if every cell succeeded, 1 if one failed, and 2 for a usage or file error.

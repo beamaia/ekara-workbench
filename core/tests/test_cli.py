@@ -186,3 +186,21 @@ def test_convert_ipynb_to_ipynb_keeps_imported_outputs(tmp_path):
     assert main(["convert", str(first), str(tmp_path / "b.ipynb")]) == 0
     node = nbformat.read(tmp_path / "b.ipynb", as_version=4)
     assert node.cells[1].outputs[0]["text"] == "hi\n"
+
+
+def test_serve_creates_a_missing_project_folder(tmp_path, capsys):
+    from ekara_core.cli import prepare_project
+
+    new = tmp_path / "my-analysis" / "nested"
+    assert prepare_project(new) == new.resolve() and new.is_dir()
+    assert f"Created project folder {new.resolve()}" in capsys.readouterr().out
+    # an existing folder is used as is, silently
+    assert prepare_project(new) == new.resolve()
+    assert capsys.readouterr().out == ""
+
+
+def test_serve_refuses_a_file_as_project(tmp_path, capsys):
+    f = tmp_path / "notes.txt"
+    f.write_text("x")
+    assert main(["serve", "--project", str(f), "--no-browser"]) == 2
+    assert "not a folder" in capsys.readouterr().err
