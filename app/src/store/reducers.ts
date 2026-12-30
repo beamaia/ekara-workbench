@@ -17,6 +17,9 @@ export interface NotebookData {
   currentRun: Record<string, string>;
   /** When each cell started running (client clock), for a live timer */
   startedAt: Record<string, number>;
+  /** v0.6: an .ipynb is read-only in Ekara (MLE-rc-01); importHint is the .py notebook.import would create */
+  readOnly?: boolean;
+  importHint?: string | null;
 }
 
 export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string };
@@ -85,7 +88,9 @@ export function runState(status: RunSummary["status"]): CellState {
 }
 
 export function notebookFromView(v: NotebookView, kernel: KernelStatus = "idle"): NotebookData {
-  return { path: v.path, revision: v.revision, cells: v.cells, states: v.states, warnings: v.warnings ?? {}, outputs: v.outputs, lastRuns: v.last_runs, kernel: v.kernel ?? kernel, currentRun: {}, startedAt: {} };
+  return { path: v.path, revision: v.revision, cells: v.cells, states: v.states, warnings: v.warnings ?? {}, outputs: v.outputs, lastRuns: v.last_runs, kernel: v.kernel ?? kernel, currentRun: {}, startedAt: {},
+    // Older cores don't send read_only; an .ipynb is still treated as read-only, never rewritten from here.
+    readOnly: v.read_only ?? /\.ipynb$/i.test(v.path), importHint: v.import_hint ?? (/\.ipynb$/i.test(v.path) ? v.path.replace(/\.ipynb$/i, ".py") : null) };
 }
 
 /** Rebuilds a finished turn from agent.threads history (tool calls, proposals, answer). */

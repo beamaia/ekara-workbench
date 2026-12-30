@@ -98,6 +98,9 @@ export interface RowCountData {
 export interface NotebookView {
   kernel?: KernelStatus;
   path: string;
+  /** v0.6 (MLE-rc-01): true for an .ipynb; mutations then fail with kind "read_only" */
+  read_only?: boolean;
+  import_hint?: string | null;
   revision: number;
   cells: Cell[];
   states: Record<string, CellState>;

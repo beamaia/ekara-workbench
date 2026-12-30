@@ -3,7 +3,7 @@ import { applyCarriageReturns, parseAnsi, stripAnsi } from "./ansi";
 import { diffLines, parseUnified } from "./diff";
 import { extractPins, insertMention, mentionAt, mentionOptions } from "./mentions";
 import { sumUsage, usageCsv } from "./usage";
-import { columnGroups, formatBytes, formatDateTime, formatDuration, formatGridValue, formatNumber, formatStat, formatTokens, formatUsd } from "./format";
+import { columnFormat, columnGroups, isDescribeIndex, formatBytes, formatDateTime, formatDuration, formatGridValue, formatNumber, formatStat, formatTokens, formatUsd } from "./format";
 
 describe("ansi", () => {
   it("parses colours, bold and resets", () => {
@@ -73,23 +73,38 @@ describe("format", () => {
     expect(formatNumber("2024-02-26T13:45:00.000")).toBe("2024-02-26 13:45:00");
     expect(formatNumber("2024-02-26T13:45:00.250Z")).toBe("2024-02-26 13:45:00.250 UTC");
     expect(formatNumber("not a date")).toBe("not a date");
-    // One convention per column (DES-r2-04).
-    expect(formatGridValue(1142)).toBe("1142");
-    expect(formatGridValue(1142, { group: true })).toBe("1,142");
-    expect(formatGridValue(120431, { group: true })).toBe("120,431");
-    expect(formatGridValue(12345.678, { group: true })).toBe("12,345.678");
-    expect(formatGridValue(100023, { id: true, group: true })).toBe("100023");
-    expect(formatGridValue(85.28106, { summary: true })).toBe("85.28");
-    expect(formatGridValue(100001, { summary: true, group: true })).toBe("100,001");
-    expect(formatGridValue(4800, { summary: true, group: true })).toBe("4,800");
-    expect(formatGridValue(102400.5, { summary: true, group: true })).toBe("102,400");
-    expect(formatGridValue(2707, { summary: true })).toBe("2707");
+    // One convention per column (DES-r2-04), at natural precision (DA-rc-01).
+    const g = columnFormat([1142, 120431]);
+    expect(g).toEqual({ group: true, decimals: 0, exp: false });
+    expect(formatGridValue(1142, { fmt: g })).toBe("1,142");
+    expect(formatGridValue(1142, { fmt: columnFormat([1142, 9]) })).toBe("1142");
+    expect(formatGridValue(100023, { id: true, fmt: g })).toBe("100023");
+    const money = columnFormat([0.1, 0.05, 0]);
+    expect([0.1, 0.05, 0].map((v) => formatGridValue(v, { fmt: money }))).toEqual(["0.10", "0.05", "0.00"]);
     expect(formatGridValue(85.28106)).toBe("85.28106");
+    expect(formatGridValue(12345.678, { fmt: columnFormat([12345.678, 3]) })).toBe("12,345.678");
+    expect(columnFormat([1e-7, 2]).exp).toBe(true);
+    expect(formatGridValue(1e-7, { fmt: columnFormat([1e-7, 2]) })).toBe("1.000e-7");
+    // describe() frames: compact, but never fewer integer digits.
+    const d = columnFormat([4800, 102400.5, 100001, 1385.7934]);
+    expect(formatGridValue(4800, { describe: true, fmt: d })).toBe("4,800");
+    expect(formatGridValue(100001, { describe: true, fmt: d })).toBe("100,001");
+    expect(formatGridValue(102400.5, { describe: true, fmt: d })).toBe("102,401");
+    expect(formatGridValue(1385.7934, { describe: true, fmt: d })).toBe("1,386");
+    expect(formatGridValue(85.28106, { describe: true, fmt: columnFormat([85.28106]) })).toBe("85.28");
+    expect(isDescribeIndex(["count", "mean", "std", "min", "25%", "50%", "75%", "max"])).toBe(true);
+    expect(isDescribeIndex(["count", "unique", "top", "freq"])).toBe(true);
+    expect(isDescribeIndex(["DE", "FR", "IT"])).toBe(false);
+    expect(isDescribeIndex(["min", "max", "mean"])).toBe(false);
     expect(columnGroups([1, 2, 9999])).toBe(false);
     expect(columnGroups([1, "x", 10000])).toBe(true);
+    // Profile tiles keep every integer digit (DA-rc-05).
     expect(formatStat(66.178583)).toBe("66.18");
     expect(formatStat(4105)).toBe("4105");
-    expect(formatStat(12345.678)).toBe("12,350");
+    expect(formatStat(12345.678)).toBe("12,345.68");
+    expect(formatStat(1234567.89)).toBe("1,234,567.89");
+    expect(formatStat(5.78341)).toBe("5.783");
+    expect(formatStat(0.000123456)).toBe("0.0001235");
     expect(formatDateTime("2026-12-29T20:20:44")).toBe("2026-12-29 20:20:44");
   });
 });

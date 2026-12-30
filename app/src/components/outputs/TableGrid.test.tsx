@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { TableGrid, filterProblem, makeFilter, toSliceFilter } from "./TableGrid";
+import { TableGrid, filterProblem, gridFormatter, makeFilter, toSliceFilter } from "./TableGrid";
 import { FakeBackend } from "../../rpc/fake";
 import { RpcClient } from "../../rpc/client";
 import { useApp } from "../../store/app";
@@ -142,5 +142,29 @@ describe("pngHasAlpha (DES-r1-04)", () => {
     expect(pngHasAlpha(rgba)).toBe(true);
     expect(pngHasAlpha(rgb)).toBe(false);
     expect(pngHasAlpha("not base64!")).toBe(false);
+  });
+});
+
+describe("text index: values are never rounded (DA-rc-01)", () => {
+  const texts = (t: TableData) => { const f = gridFormatter(t.columns, t.rows); return t.rows.map((r) => f.cell(r[1], 1)); };
+  it("shows 236,473.74 under a country index, and full figures for large sums", () => {
+    const table: TableData = {
+      shape: [3, 2],
+      columns: [{ name: "country", dtype: "object", index: true }, { name: "amount", dtype: "float64" }],
+      rows: [["DE", 236473.74], ["FR", 258146.84], ["IT", 1234567.89]],
+      truncated: false,
+    };
+    expect(gridFormatter(table.columns, table.rows).summary).toBe(false);
+    expect(texts(table)).toEqual(["236,473.74", "258,146.84", "1,234,567.89"]);
+  });
+  it("keeps the compact style for a real describe() frame, without dropping integer digits", () => {
+    const table: TableData = {
+      shape: [4, 2],
+      columns: [{ name: "index", dtype: "object", index: true }, { name: "order_id", dtype: "float64" }],
+      rows: [["count", 4800], ["mean", 102400.5], ["min", 100001], ["max", 104800]],
+      truncated: false,
+    };
+    expect(gridFormatter(table.columns, table.rows).summary).toBe(true);
+    expect(texts(table)).toEqual(["4,800", "102,401", "100,001", "104,800"]);
   });
 });

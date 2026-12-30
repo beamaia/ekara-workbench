@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useOverlay } from "./components/common/overlay";
 import { getClient } from "./rpc";
 import { applyTheme, useApp } from "./store/app";
 import { TitleBar } from "./components/shell/TitleBar";
@@ -51,22 +52,10 @@ export function App() {
   const importOpen = useApp((s) => s.importOpen);
   const leftOpen = useApp((s) => s.leftOpen);
   const overlay = narrow && leftOpen;
-  useEffect(() => {
-    if (!overlay) return;
-    const panel = document.querySelector<HTMLElement>(".col-left");
-    const toggle = () => document.querySelector<HTMLElement>('[aria-label="Toggle files column"]');
-    panel?.querySelector<HTMLElement>("button, input, select, [tabindex]")?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      // A dialog or menu opened from the panel handles its own Escape first.
-      if (document.querySelector(".overlay, .menu, .drawer-wrap")) return;
-      e.preventDefault();
-      toggleColumn("left");
-      setTimeout(() => toggle()?.focus(), 0);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [overlay, toggleColumn]);
+  // Below 1180 px the files column is a modal panel on the overlay stack: Escape closes it, focus stays in it
+  // and returns to the title-bar toggle (DES-r2-03, CV-rc-01).
+  const leftRef = useRef<HTMLDivElement>(null);
+  useOverlay(leftRef, () => toggleColumn("left"), { open: overlay, restore: typeof document !== "undefined" ? document.querySelector<HTMLElement>('[aria-label="Toggle files column"]') : null });
   const rightOpen = useApp((s) => s.rightOpen);
   const bottomMax = useApp((s) => s.bottomMax);
 
@@ -123,7 +112,7 @@ export function App() {
             {narrow && <button type="button" className="left-scrim" aria-label="Close the files column" onClick={() => toggleColumn("left")} />}
             {/* Overlay mode has its own width (DES-r2-02) and behaves as a modal panel: Escape closes it
                 and focus goes back to the title-bar toggle (DES-r2-03). */}
-            <div className="col col-left" style={narrow ? undefined : { width: left }}
+            <div className="col col-left" ref={leftRef} style={narrow ? undefined : { width: left }}
               {...(narrow ? { role: "dialog", "aria-modal": true, "aria-label": "Notebooks and files" } : {})}>
               <ErrorBoundary label="The files column"><LeftColumn /></ErrorBoundary>
             </div>

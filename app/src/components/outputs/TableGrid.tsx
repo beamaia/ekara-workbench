@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ColumnProfile, SliceFilter, SliceResult, TableData } from "../../rpc/types";
 import { RpcError } from "../../rpc/client";
-import { columnGroups, formatGridValue, formatNumber } from "../../lib/format";
+import { columnFormat, formatGridValue, formatNumber, isDescribeIndex } from "../../lib/format";
 import { profileTable } from "../../lib/profile";
 import { Icon } from "../common/Icon";
 import { useApp } from "../../store/app";
@@ -84,6 +84,22 @@ function describeFilters(filters: Record<number, string>, cols: { name: string }
   }).join(", ");
 }
 
+/**
+ * How a grid shows each cell, decided per column (DES-r2-04, DA-rc-01): the column's natural decimals and
+ * grouping, identifier columns raw, and the compact style only for a real describe() frame. The profile's min and
+ * max cover the whole frame, so sorted or filtered slices keep the same convention.
+ */
+export function gridFormatter(cols: TableData["columns"], rows: unknown[][], profiles?: ColumnProfile[]) {
+  const ix = cols.findIndex((c) => c.index && !isNumeric(c.dtype));
+  const summary = ix >= 0 && isDescribeIndex(rows.map((r) => r?.[ix]));
+  const ids = cols.map((c) => /(^|_)id$|^id_|Id$/.test(c.name));
+  const fmts = cols.map((c, i) => {
+    const pr = profiles?.find((p) => p.name === c.name);
+    return columnFormat([...rows.map((r) => r?.[i]), pr?.min, pr?.max]);
+  });
+  return { summary, cell: (v: unknown, i: number) => formatGridValue(v, { id: ids[i] && !summary, describe: summary, fmt: fmts[i] }) };
+}
+
 function colWidth(name: string, dtype: string, rows: unknown[][], i: number) {
   // Room for the name plus a sort arrow, and for dtype + sparkline + null badge on the second line.
   let w = Math.max(name.length * 7.4 + 40, dtype.length * 6.2 + 90);
@@ -159,15 +175,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const [mode, setMode] = useState<Mode>(canServer ? "server" : "client");
   const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, rows, i)), [cols, rows]);
   const ownIndex = cols.some((c) => c.index);
-  // Identifier columns stay raw; a summary frame (string index such as describe()) shows 4 significant figures.
-  const idCols = useMemo(() => cols.map((c) => /(^|_)id$|^id_|Id$/.test(c.name)), [cols]);
-  const summary = cols.some((c) => c.index && !isNumeric(c.dtype));
-  // Grouping is decided per column from the rows in hand, so a column never mixes 100,001 and 100001.
-  // The profile's min and max cover the whole frame (sorted or filtered slices show rows beyond the head).
-  const groupCols = useMemo(() => cols.map((c, i) => {
-    const pr = profiles?.cols.find((p) => p.name === c.name);
-    return columnGroups([...rows.map((r) => r?.[i]), pr?.min, pr?.max]);
-  }), [cols, rows, profiles]);
+  // Numbers show at the column's natural precision, never rounded to significant figures (DA-rc-01). Only a
+  // real describe() frame (its index labels are count, mean, std, …) gets the compact describe style.
+  const { summary, cell: cellText } = useMemo(() => gridFormatter(cols, rows, profiles?.cols), [cols, rows, profiles]);
 
   // ----- profiles. A sample profile is never cached while the frame may be live: it is asked again when the
   // kernel goes idle (after Run all), so stats come from the full frame whenever it exists (T4, DA-r2-01).
@@ -395,7 +405,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
                     const nul = v === null || v === undefined || (typeof v === "number" && Number.isNaN(v));
                     return (
                       <div key={i} role="gridcell" className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}${c.index ? " ixc" : ""}`} title={nul ? "null" : formatNumber(v)}>
-                        {nul ? "null" : formatGridValue(v, { id: idCols[i] && !summary, summary, group: groupCols[i] })}
+                        {nul ? "null" : cellText(v, i)}
                       </div>
                     );
                   })}

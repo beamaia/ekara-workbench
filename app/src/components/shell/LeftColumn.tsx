@@ -42,6 +42,7 @@ function Notebooks() {
             <button key={p} type="button" className={`nb-item${p === active ? " active" : ""}`} onClick={() => void open(p)} aria-current={p === active ? "page" : undefined} data-testid="notebook-item">
               <Icon name="notebook" size={14} />
               <span className="nb-item-name">{p}</span>
+              {/\.ipynb$/i.test(p) && <span className="tag k-ipynb" title="Jupyter notebook: read-only in Ekara, import as .py to edit">ipynb</span>}
               {n?.kernel === "busy" && <span className="kdot-sm busy" title="running" />}
               {err > 0 && <span className="mini s-error" title={`${err} with errors`}>{err}</span>}
               {stale > 0 && <span className="mini s-stale" title={`${stale} stale`}>{stale}</span>}

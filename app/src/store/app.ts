@@ -20,7 +20,12 @@ export interface Toast {
   id: number;
   text: string;
   kind: "info" | "error" | "ok";
+  /** one action button, e.g. "Undo" after a delete (CV-rc-01) */
+  action?: { label: string; run: () => void };
 }
+
+/** What Undo needs to put a deleted cell back. */
+export interface DeletedCell { path: string; index: number; after: string | null; kind: CellKind; source: string; meta: Record<string, unknown> }
 
 export interface AppState extends Data {
   client: RpcClient | null;
@@ -87,12 +92,20 @@ export interface AppState extends Data {
   setPalette(open: boolean): void;
   setSettingsOpen(open: boolean): void;
   importOpen: boolean;
-  setImportOpen(open: boolean): void;
+  /** open the import dialog; `confirm` starts at the overwrite question for `src` */
+  setImportOpen(open: boolean, preset?: { src: string; confirm?: boolean }): void;
+  importPreset: { src: string; confirm?: boolean } | null;
   /** Make a notebook view the active notebook (after create or import). */
   adoptNotebook(path: string, view: NotebookView, edit?: boolean): void;
   setComposerDraft(s: string): void;
   setContextTurn(id: string | null): void;
-  toast(text: string, kind?: Toast["kind"]): void;
+  toast(text: string, kind?: Toast["kind"], opts?: { action?: Toast["action"]; ttl?: number }): void;
+  /** Put a deleted cell back where it was (cell.insert with its kind and source, then its meta). */
+  restoreCell(snap: DeletedCell): Promise<void>;
+  /** MLE-rc-01: true (and says so) when the notebook is a read-only .ipynb. */
+  refuseReadOnly(path?: string | null): boolean;
+  /** Import the given .ipynb as .py and open it; an existing .py goes through the import dialog's confirm. */
+  importIpynb(path: string): Promise<void>;
   dismissToast(id: number): void;
   refreshUsage(): Promise<UsageSummary | null>;
   call: RpcClient["call"];
@@ -204,6 +217,7 @@ export const useApp = create<AppState>((set, get) => {
     paletteOpen: false,
     settingsOpen: false,
     importOpen: false,
+    importPreset: null,
     composerDraft: "",
     toasts: [],
     pendingEdits: {},
@@ -330,6 +344,7 @@ export const useApp = create<AppState>((set, get) => {
     async insertCell(after, kind = "python", source = "", edit = true) {
       const n = nb();
       if (!n) return null;
+      if (get().refuseReadOnly(n.path)) return null;
       await get().flushEdits();
       const r = await guard(get().call("cell.insert", { path: n.path, after, kind, source }), "Insert failed");
       if (!r) return null;
@@ -346,6 +361,7 @@ export const useApp = create<AppState>((set, get) => {
     editSource(id, source) {
       const n = nb();
       if (!n) return;
+      if (n.readOnly) return; // the editor is read-only too; never queue an autosave into an .ipynb
       const path = n.path;
       patchNb(path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === id ? { ...c, source } : c)) }));
       set((s) => ({ pendingEdits: { ...s.pendingEdits, [id]: { ...s.pendingEdits[id], source } } }));
@@ -357,6 +373,7 @@ export const useApp = create<AppState>((set, get) => {
     async setKind(id, kind) {
       const n = nb();
       if (!n) return;
+      if (get().refuseReadOnly(n.path)) return;
       patchNb(n.path, (x) => ({ ...x, cells: x.cells.map((c) => (c.id === id ? { ...c, kind } : c)) }));
       const r = await guard(get().call("cell.update", { path: n.path, id, kind }), "Could not change cell kind");
       if (r) patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
@@ -365,6 +382,7 @@ export const useApp = create<AppState>((set, get) => {
     async setCellMeta(id, meta) {
       const n = nb();
       if (!n) return false;
+      if (get().refuseReadOnly(n.path)) return false;
       const before = n.cells.find((c) => c.id === id)?.meta ?? {};
       const next = { ...before };
       for (const [k, v] of Object.entries(meta)) { if (v === null) delete next[k]; else next[k] = v; }
@@ -378,19 +396,71 @@ export const useApp = create<AppState>((set, get) => {
     async deleteCell(id) {
       const n = nb();
       if (!n) return;
+      if (get().refuseReadOnly(n.path)) return;
       const idx = n.cells.findIndex((c) => c.id === id);
+      if (idx < 0) return;
       const before = n.cells;
+      const cell = before[idx];
+      // Snapshot with any unsaved edit, so Undo brings back what the user saw.
+      const pending = get().pendingEdits[id];
+      const snap: DeletedCell = { path: n.path, index: idx, after: before[idx - 1]?.id ?? null, kind: pending?.kind ?? cell.kind, source: pending?.source ?? cell.source, meta: { ...(cell.meta ?? {}) } };
+      set((s) => { const pe = { ...s.pendingEdits }; delete pe[id]; return { pendingEdits: pe }; });
       patchNb(n.path, (x) => ({ ...x, cells: x.cells.filter((c) => c.id !== id) }));
       const next = before[idx + 1]?.id ?? before[idx - 1]?.id ?? null;
       set({ selectedCell: next, editingCell: null });
       const r = await guard(get().call("cell.delete", { path: n.path, id }), "Delete failed");
-      if (!r) patchNb(n.path, (x) => ({ ...x, cells: before }));
-      else patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
+      if (!r) { patchNb(n.path, (x) => ({ ...x, cells: before })); return; }
+      patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
+      // Destructive shortcuts are undoable (CV-rc-01).
+      get().toast("Cell deleted", "info", { ttl: 8000, action: { label: "Undo", run: () => void get().restoreCell(snap) } });
+    },
+
+    refuseReadOnly(path) {
+      const n = path ? get().notebooks[path] : null;
+      if (!n?.readOnly) return false;
+      get().toast(`${n.path} is a Jupyter notebook, read-only in Ekara. Import it as .py to edit.`, "info", { ttl: 8000, action: { label: "Import as .py", run: () => void get().importIpynb(n.path) } });
+      return true;
+    },
+
+    async importIpynb(path) {
+      try {
+        const view = await get().call("notebook.import", { path });
+        get().adoptNotebook(view.path, view, false);
+        get().toast(`Imported ${path} as ${view.path}`, "ok");
+      } catch (e) {
+        // An existing .py: the dialog asks before overwriting it (it starts with the active .ipynb).
+        if (e instanceof RpcError && e.data?.kind === "exists") get().setImportOpen(true, { src: path, confirm: true });
+        else get().toast(`Import failed: ${errorText(e)}`, "error");
+      }
+    },
+
+    async restoreCell(snap) {
+      const n = get().notebooks[snap.path];
+      if (!n) return;
+      // The cell that was above it, if it is still there; else whatever now sits at that position.
+      const after = snap.after && n.cells.some((c) => c.id === snap.after) ? snap.after : snap.index > 0 ? n.cells[Math.min(snap.index, n.cells.length) - 1]?.id ?? null : null;
+      const r = await guard(get().call("cell.insert", { path: snap.path, after, kind: snap.kind, source: snap.source }), "Undo failed");
+      if (!r) return;
+      let revision = r.revision;
+      const meta = Object.fromEntries(Object.entries(snap.meta).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+      if (Object.keys(meta).length) {
+        const u = await guard(get().call("cell.update", { path: snap.path, id: r.cell.id, meta }), "Undo could not restore the cell's settings");
+        if (u) revision = u.revision;
+      }
+      patchNb(snap.path, (x) => {
+        const cells = x.cells.filter((c) => c.id !== r.cell.id);
+        const at = after === null ? 0 : cells.findIndex((c) => c.id === after) + 1;
+        cells.splice(at, 0, { ...r.cell, meta: { ...(r.cell.meta ?? {}), ...meta } });
+        return { ...x, cells, revision, states: { ...x.states, [r.cell.id]: x.states[r.cell.id] ?? (snap.kind === "markdown" ? "ok" : "never_run") } };
+      });
+      if (get().activePath === snap.path) set({ selectedCell: r.cell.id, editingCell: null });
+      get().toast("Cell restored", "ok");
     },
 
     async moveCell(id, delta) {
       const n = nb();
       if (!n) return;
+      if (get().refuseReadOnly(n.path)) return;
       const i = n.cells.findIndex((c) => c.id === id);
       const j = i + delta;
       if (i < 0 || j < 0 || j >= n.cells.length) return;
@@ -583,8 +653,8 @@ export const useApp = create<AppState>((set, get) => {
     setSettingsOpen(open) {
       set({ settingsOpen: open });
     },
-    setImportOpen(open) {
-      set({ importOpen: open });
+    setImportOpen(open, preset) {
+      set({ importOpen: open, importPreset: open ? preset ?? null : null });
     },
     setComposerDraft(s) {
       set({ composerDraft: s });
@@ -592,10 +662,12 @@ export const useApp = create<AppState>((set, get) => {
     setContextTurn(id) {
       set({ contextTurn: id });
     },
-    toast(text, kind = "info") {
+    toast(text, kind = "info", opts = {}) {
+      // The same message twice in a row is one toast (e.g. d d and Ctrl+S on a read-only notebook).
+      if (get().toasts.some((t) => t.text === text && t.kind === kind)) return;
       const id = ++toastId;
-      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, kind }] }));
-      setTimeout(() => get().dismissToast(id), kind === "error" ? 8000 : 4000);
+      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, kind, action: opts.action }] }));
+      setTimeout(() => get().dismissToast(id), opts.ttl ?? (kind === "error" ? 8000 : 4000));
     },
     dismissToast(id) {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));

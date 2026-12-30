@@ -299,8 +299,17 @@ export class FakeBackend {
     return nb;
   }
 
+  /** v0.6 (MLE-rc-01): an .ipynb is read-only in Ekara; every mutation is refused with kind "read_only". */
+  private writable(path: string) {
+    if (/\.ipynb$/i.test(path)) {
+      const hint = path.replace(/\.ipynb$/i, ".py");
+      throw Object.assign(new Error(`${path} is a Jupyter notebook and read-only in Ekara; import it as ${hint} to edit`), { kind: "read_only", import_hint: hint });
+    }
+  }
+
   private view(nb: NB) {
-    return { path: nb.path, revision: nb.revision, cells: structuredClone(nb.cells), states: { ...nb.states }, warnings: this.warnings(nb), outputs: structuredClone(nb.outputs), last_runs: structuredClone(nb.lastRuns), kernel: this.kernel.get(nb.path) ?? "idle" };
+    const ro = /\.ipynb$/i.test(nb.path);
+    return { path: nb.path, read_only: ro, import_hint: ro ? nb.path.replace(/\.ipynb$/i, ".py") : null, revision: nb.revision, cells: structuredClone(nb.cells), states: { ...nb.states }, warnings: this.warnings(nb), outputs: structuredClone(nb.outputs), last_runs: structuredClone(nb.lastRuns), kernel: this.kernel.get(nb.path) ?? "idle" };
   }
 
   /** v0.2 uses-before-definition: a cell reading a name that only a later cell assigns. */
@@ -656,6 +665,7 @@ export class FakeBackend {
     },
     "notebook.open": ({ path }) => this.view(this.nb(path)),
     "cell.insert": ({ path, after, kind, source }) => {
+      this.writable(path);
       const nb = this.nb(path);
       const cell: Cell = { id: newCellId(), kind, source, meta: {} };
       const idx = after === null ? 0 : nb.cells.findIndex((c) => c.id === after) + 1;
@@ -664,6 +674,7 @@ export class FakeBackend {
       return { cell: structuredClone(cell), revision: this.bump(nb) };
     },
     "cell.update": ({ path, id, source, kind, meta }) => {
+      this.writable(path);
       const nb = this.nb(path);
       const c = nb.cells.find((x) => x.id === id);
       if (!c) throw Object.assign(new Error(`no such cell: ${id}`), { kind: "not_found" });
@@ -687,19 +698,21 @@ export class FakeBackend {
       return { revision: this.bump(nb) };
     },
     "cell.delete": ({ path, id }) => {
+      this.writable(path);
       const nb = this.nb(path);
       nb.cells = nb.cells.filter((c) => c.id !== id);
       delete nb.states[id];
       return { revision: this.bump(nb) };
     },
     "cell.move": ({ path, id, index }) => {
+      this.writable(path);
       const nb = this.nb(path);
       const i = nb.cells.findIndex((c) => c.id === id);
       const [c] = nb.cells.splice(i, 1);
       nb.cells.splice(index, 0, c);
       return { revision: this.bump(nb) };
     },
-    "notebook.save": ({ path }) => ({ revision: this.nb(path).revision }),
+    "notebook.save": ({ path }) => { this.writable(path); return { revision: this.nb(path).revision }; },
     "cell.run": ({ path, ids }) => this.enqueue(path, ids, { kind: "user" }),
     "notebook.run_all": ({ path }) => this.enqueue(path, this.nb(path).cells.filter((c) => c.kind !== "markdown").map((c) => c.id), { kind: "user" }),
     "kernel.interrupt": ({ path }) => {
@@ -777,6 +790,7 @@ export class FakeBackend {
       const p = this.proposals.get(proposal_id);
       if (!p) throw Object.assign(new Error(`no such proposal: ${proposal_id}`), { kind: "not_found" });
       if (p.status !== "pending") throw Object.assign(new Error(`proposal already ${p.status}`), { kind: "conflict" });
+      this.writable(p.path);
       const nb = this.nb(p.path);
       const cells: Cell[] = [];
       let after: string | null | undefined;

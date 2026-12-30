@@ -51,6 +51,8 @@ test("notebook, agent proposal, cited answer, themes", async ({ page }) => {
   await page.getByTestId("open-settings").click();
   await page.getByLabel(/Review model/).fill("mock/ekara-mock");
   await page.getByTestId("settings-save").click();
+  // Settings is modal (CV-rc-01): the composer takes input once it has closed.
+  await expect(page.locator(".dialog")).toHaveCount(0);
 
   // 3. Ask the mock agent and accept its proposal. The pre-send estimate shows first.
   await page.getByTestId("composer").fill("What is in df?");

@@ -163,3 +163,7 @@
 .nb-empty h2 { margin: 0; font-size: 18px; font-weight: 650; color: var(--ek-text); }
 .nb-empty p { margin: 0 0 6px; max-width: 420px; color: var(--ek-text-muted); line-height: 1.5; }
 .nb-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+/* MLE-rc-01: read-only .ipynb */
+.ro-banner { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--ek-border); background: var(--ek-surface-2); color: var(--ek-text-muted); font-size: var(--ek-fs-sm); flex: none; }
+.ro-banner b { color: var(--ek-text); font-weight: 600; }
+.tag.k-ipynb { font-size: 10px; color: var(--ek-text-muted); background: var(--ek-surface-3); }

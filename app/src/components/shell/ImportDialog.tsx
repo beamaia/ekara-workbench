@@ -32,11 +32,12 @@ export function ImportDialog() {
   const active = useApp((s) => s.activePath);
   // The core lists every .ipynb in the project as a notebook; file events add ones it has seen written.
   const known = useMemo(() => [...new Set([...notebookList, ...Object.keys(fileIndex)])].filter((p) => /\.ipynb$/i.test(p) && !p.startsWith(".ekara/")).sort(), [fileIndex, notebookList]);
-  const [src, setSrc] = useState(active && /\.ipynb$/i.test(active) ? active : known.length === 1 ? known[0] : "");
+  const preset = useApp((s) => s.importPreset);
+  const [src, setSrc] = useState(preset?.src ?? (active && /\.ipynb$/i.test(active) ? active : known.length === 1 ? known[0] : ""));
   const [dst, setDst] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(preset?.confirm ? defaultImportDst(preset.src) : null);
   const close = () => setOpen(false);
   const target = dst.trim() || defaultImportDst(src);
   const srcProblem = importPathProblem(src);

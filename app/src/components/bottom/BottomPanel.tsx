@@ -22,7 +22,8 @@ function RunLog() {
   const [kinds, setKinds] = useState({ run: true, tool: true, file: false, profile: false });
   const cellIndex = useMemo(() => {
     const m: Record<string, string> = {};
-    for (const n of Object.values(nbs)) n.cells.forEach((c, i) => (m[c.id] = `${n.path} · cell ${i + 1}`));
+    // Keyed by notebook and cell: an imported .py shares cell ids with its .ipynb (DA-rc-03).
+    for (const n of Object.values(nbs)) n.cells.forEach((c, i) => (m[`${n.path}\u0000${c.id}`] = `${n.path} · cell ${i + 1}`));
     return m;
   }, [nbs]);
   const items = useMemo<Row[]>(() => {
@@ -32,7 +33,8 @@ function RunLog() {
       .map((i): Row => {
         if (i.kind === "run") {
           const r = i.run!;
-          const where = cellIndex[r.cell_id] ?? (r.notebook ? `${r.notebook}` : "");
+          // Each run names its own notebook; a cell id alone is ambiguous after an import.
+          const where = (r.notebook && cellIndex[`${r.notebook}\u0000${r.cell_id}`]) ?? (r.notebook ?? "");
           return { ...i, title: `${r.kind === "profile" ? "profiled" : "ran"} ${r.cell_id}`, detail: `${where} · ${formatDuration(r.duration_s)}${r.error_name ? ` · ${r.error_name}` : ""}`, status: r.truncated && r.status === "ok" ? "ok · truncated" : r.status, onClick: () => openDrawer({ kind: "run", run_id: r.run_id }) };
         }
         if (i.kind === "tool") return { ...i, detail: i.tool!.result_summary ?? "" };

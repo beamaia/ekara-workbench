@@ -252,3 +252,4 @@ pre.code-block {
 /* One-line absolute path that keeps its tail (the file name) visible (DES-r1-17). */
 .abs-path { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; font-size: var(--ek-fs-xs); }
 .abs-path bdi { direction: ltr; unicode-bidi: isolate; }
+.toast-action { margin-left: 4px; color: var(--ek-accent-text); font-weight: 600; }

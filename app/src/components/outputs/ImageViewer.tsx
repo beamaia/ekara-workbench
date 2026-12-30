@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { contained, containEvents, useOverlay } from "../common/overlay";
 import { Icon } from "../common/Icon";
 import { formatBytes } from "../../lib/format";
 
@@ -126,15 +127,12 @@ export function Lightbox({ images, index, onClose, onOpenFile }: { images: Viewe
   const wrap = useRef<HTMLDivElement>(null);
   const img = images[i];
   const surface = () => wrap.current?.querySelector<HTMLElement>(".zoom-surface") ?? null;
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    wrap.current?.focus();
-    return () => prev?.focus?.();
-  }, []);
+  // The lightbox root holds focus (clicks and drags on the image land on it), so its keys keep working, and
+  // nothing it receives reaches the cell it was opened from (CV-rc-01).
+  useOverlay(wrap, onClose, { initial: ".lightbox" });
   const onKey = (e: React.KeyboardEvent) => {
     const send = (a: string) => surface()?.dispatchEvent(new CustomEvent("ek-zoom", { detail: a }));
-    if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-    else if (e.key === "ArrowRight" && i < images.length - 1) setI(i + 1);
+    if (e.key === "ArrowRight" && i < images.length - 1) setI(i + 1);
     else if (e.key === "ArrowLeft" && i > 0) setI(i - 1);
     else if (e.key === "+" || e.key === "=") send("in");
     else if (e.key === "-") send("out");
@@ -144,7 +142,7 @@ export function Lightbox({ images, index, onClose, onOpenFile }: { images: Viewe
     e.preventDefault();
   };
   return createPortal(
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label={`Image viewer: ${img.alt}`} ref={wrap} tabIndex={-1} onKeyDown={onKey} data-testid="lightbox">
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={`Image viewer: ${img.alt}`} ref={wrap} tabIndex={-1} {...containEvents} onKeyDown={contained(onKey)} data-testid="lightbox">
       <div className="lightbox-head">
         <span className="lightbox-title">{images.length > 1 ? `Image ${i + 1} of ${images.length}` : img.alt}</span>
         {info.w > 0 && <span className="zoom-meta num">{info.w} × {info.h} px</span>}

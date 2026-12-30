@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { contained, containEvents, useOverlay } from "../common/overlay";
 import { useApp, resolvedTheme } from "../../store/app";
 import { Icon, type IconName } from "../common/Icon";
 
@@ -11,6 +12,8 @@ export function CommandPalette() {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const close = () => s.setPalette(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useOverlay(ref, close, { initial: "input" });
   const cmds = useMemo<Command[]>(() => {
     const sel = s.selectedCell;
     const nb = s.activePath ? s.notebooks[s.activePath] : undefined;
@@ -51,15 +54,14 @@ export function CommandPalette() {
     setTimeout(c.run, 0);
   };
   return createPortal(
-    <div className="overlay palette-overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="palette" role="dialog" aria-label="Command palette">
+    <div className="overlay palette-overlay" {...containEvents} onMouseDown={contained((e) => { if (e.target === e.currentTarget) close(); })}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" ref={ref} tabIndex={-1}>
         <div className="palette-input">
           <Icon name="search" size={15} />
           <input autoFocus value={q} placeholder="Type a command or notebook…" aria-label="Command"
             onChange={(e) => { setQ(e.target.value); setActive(0); }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") { e.preventDefault(); close(); }
-              else if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, shown.length - 1)); }
+              if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, shown.length - 1)); }
               else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
               else if (e.key === "Enter") { e.preventDefault(); run(shown[active]); }
             }} />

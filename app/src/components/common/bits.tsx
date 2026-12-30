@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { contained, containEvents, useOverlay } from "./overlay";
 import type { Actor, CellState } from "../../rpc/types";
 import { actorTitle } from "../../lib/format";
 import { Icon } from "./Icon";
@@ -70,18 +71,18 @@ export function Menu({ anchor, items, onClose, align = "left", className = "" }:
     document.addEventListener("mousedown", down);
     return () => document.removeEventListener("mousedown", down);
   }, [anchor, onClose]);
+  useOverlay(ref, onClose, { trap: false, focus: false, restore: anchor });
   const selectable = items.map((it, i) => (!it.separator && !it.disabled ? i : -1)).filter((i) => i >= 0);
   return createPortal(
-    <div className={`menu ${className}`} ref={ref} role="menu" tabIndex={-1} style={pos}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") { e.stopPropagation(); onClose(); anchor.focus(); }
-        else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    <div className={`menu ${className}`} ref={ref} role="menu" tabIndex={-1} style={pos} {...containEvents}
+      onKeyDown={contained((e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
           const k = selectable.indexOf(active);
           const next = e.key === "ArrowDown" ? selectable[(k + 1) % selectable.length] : selectable[(k - 1 + selectable.length) % selectable.length];
           setActive(next);
         } else if ((e.key === "Enter" || e.key === " ") && active >= 0) { e.preventDefault(); items[active].onSelect?.(); if (items[active].checked === undefined) onClose(); }
-      }}>
+      })}>
       {items.map((it, i) =>
         it.separator ? <div key={i} className="menu-sep" /> : (
           <button key={i} role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked} type="button" disabled={it.disabled} className={`menu-item${it.danger ? " danger" : ""}${i === active ? " active" : ""}`}
@@ -114,20 +115,11 @@ export function MenuButton({ items, children, className = "icon-btn", title, ali
 
 export function Dialog({ title, onClose, children, footer, width }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    const node = ref.current;
-    const first = node?.querySelector<HTMLElement>("input, select, textarea, button:not(.dialog-close)");
-    first?.focus();
-    // Give focus back only if it is still in the dialog or was lost; never steal it from where the user went.
-    return () => {
-      const now = document.activeElement;
-      if (!now || now === document.body || node?.contains(now)) prev?.focus?.();
-    };
-  }, []);
+  // Focus, Escape, trap and restore belong to the overlay stack (CV-rc-01).
+  useOverlay(ref, onClose, { initial: "input, select, textarea, button:not(.dialog-close)" });
   return createPortal(
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref} style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}>
+    <div className="overlay" {...containEvents} onMouseDown={contained((e) => { if (e.target === e.currentTarget) onClose(); })}>
+      <div className="dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} ref={ref} style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}>
         <div className="dialog-head">
           <h2>{title}</h2>
           <span style={{ flex: 1 }} />
@@ -142,21 +134,18 @@ export function Dialog({ title, onClose, children, footer, width }: { title: str
 }
 
 export function DrawerShell({ title, subtitle, onClose, children, actions, className = "" }: { title: ReactNode; subtitle?: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode; className?: string }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  const ref = useRef<HTMLElement>(null);
+  useOverlay(ref, onClose, { initial: ".drawer-close" });
   return createPortal(
-    <div className="drawer-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className={`drawer ${className}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
+    <div className="drawer-wrap" {...containEvents} onMouseDown={contained((e) => { if (e.target === e.currentTarget) onClose(); })}>
+      <aside className={`drawer ${className}`} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
         <div className="drawer-head">
           <div style={{ minWidth: 0, flex: 1 }}>
             <h2>{title}</h2>
             {subtitle && <div className="hint">{subtitle}</div>}
           </div>
           {actions}
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close" autoFocus><Icon name="x" /></button>
+          <button type="button" className="icon-btn drawer-close" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
         </div>
         <div className="drawer-body">{children}</div>
       </aside>

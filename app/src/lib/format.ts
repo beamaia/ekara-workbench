@@ -103,38 +103,84 @@ export function formatDateTime(iso: string): string {
 }
 
 const GROUP = new Intl.NumberFormat("en-US", { useGrouping: "min2" } as Intl.NumberFormatOptions);
-const SIG4 = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: "min2" } as Intl.NumberFormatOptions);
-const SIG4_G = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: true });
-const SIG4_RAW = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: false });
-const FULL_G = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6, useGrouping: true });
 
 /** True when a column's numbers should be grouped: some value has five or more integer digits. */
 export function columnGroups(values: unknown[]): boolean {
   return values.some((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) >= 10_000);
 }
 
-/**
- * Grid cells (DES-r1-22, DES-r2-04). The convention is decided once per column, never per value:
- * - identifier columns (`id: true`) stay raw, so ids read and copy exactly;
- * - summary (describe-style) frames show 4 significant figures, the full value is in the cell's title;
- * - a column is grouped (`group: true`, see columnGroups) when any value reaches 10,000, and then every
- *   number in it is grouped; otherwise none is.
- */
-export function formatGridValue(v: unknown, opts: { id?: boolean; summary?: boolean; group?: boolean } = {}): string {
-  if (typeof v === "number" && Number.isFinite(v)) {
-    if (opts.id) return formatNumber(v);
-    const a = Math.abs(v);
-    if (a !== 0 && (a < 0.0001 || a >= 1e15)) return formatNumber(v);
-    // Summary frames: integers in full (count, min, max of ids), other values to 4 significant figures.
-    if (opts.summary) return Number.isInteger(v) ? (opts.group ? FULL_G.format(v) : String(v)) : (opts.group ? SIG4_G : SIG4_RAW).format(v);
-    if (opts.group) return FULL_G.format(v);
-  }
-  return formatNumber(v);
+/** How a grid column shows its numbers, decided once per column (DES-r2-04, DA-rc-01). */
+export interface ColumnFormat {
+  /** digit grouping for every number in the column */
+  group: boolean;
+  /** shared decimals, like pandas: the most any value needs, up to 6 */
+  decimals: number;
+  /** some value needs scientific notation: each value is then shown as formatNumber shows it */
+  exp: boolean;
 }
 
-/** Statistics (profile drawer): 4 significant figures, grouped. */
+const decimalsOf = (v: number) => {
+  const t = String(Math.round(v * 1e6) / 1e6);
+  const dot = t.indexOf(".");
+  return dot < 0 || t.includes("e") ? 0 : t.length - dot - 1;
+};
+
+export function columnFormat(values: unknown[]): ColumnFormat {
+  let decimals = 0, group = false, exp = false;
+  for (const v of values) {
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    const a = Math.abs(v);
+    if (a !== 0 && (a < 0.0001 || a >= 1e15)) exp = true;
+    if (a >= 10_000) group = true;
+    if (!Number.isInteger(v)) decimals = Math.max(decimals, decimalsOf(v));
+  }
+  return { group, decimals: Math.min(decimals, 6), exp };
+}
+
+const fmtCache = new Map<string, Intl.NumberFormat>();
+const nf = (o: Intl.NumberFormatOptions) => {
+  const k = JSON.stringify(o);
+  let f = fmtCache.get(k);
+  if (!f) fmtCache.set(k, (f = new Intl.NumberFormat("en-US", o)));
+  return f;
+};
+const intDigits = (v: number) => (Math.abs(v) < 1 ? 0 : Math.floor(Math.log10(Math.abs(v))) + 1);
+
+/**
+ * A grid cell (DES-r1-22, DES-r2-04, DA-rc-01). Ekara never shows a rounded number as if it were the value:
+ * - every number in a column has the column's decimals and grouping (`fmt`, from columnFormat);
+ * - identifier columns (`id`) stay raw, so ids read and copy exactly;
+ * - only a real describe() frame (`describe`) is compact: fewer decimals for large values (4 significant
+ *   figures where that keeps every integer digit), never fewer integer digits. Its title has the full value.
+ */
+export function formatGridValue(v: unknown, opts: { id?: boolean; describe?: boolean; fmt?: ColumnFormat } = {}): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return formatNumber(v);
+  const fmt = opts.fmt ?? columnFormat([v]);
+  if (opts.id || fmt.exp) return formatNumber(v);
+  if (opts.describe) {
+    if (Number.isInteger(v)) return nf({ useGrouping: fmt.group, maximumFractionDigits: 0 }).format(v);
+    if (Math.abs(v) < 1) return nf({ useGrouping: fmt.group, maximumSignificantDigits: 4 }).format(v);
+    return nf({ useGrouping: fmt.group, maximumFractionDigits: Math.max(0, Math.min(fmt.decimals, 4 - intDigits(v))) }).format(v);
+  }
+  return nf({ useGrouping: fmt.group, minimumFractionDigits: fmt.decimals, maximumFractionDigits: fmt.decimals }).format(v);
+}
+
+/** The index labels of DataFrame.describe(); only such frames get the compact describe style. */
+const DESCRIBE_LABELS = new Set(["count", "mean", "std", "min", "25%", "50%", "75%", "max", "unique", "top", "freq"]);
+export function isDescribeIndex(labels: unknown[]): boolean {
+  return labels.length >= 3 && labels.includes("count") && labels.every((l) => typeof l === "string" && (DESCRIBE_LABELS.has(l) || /^\d+(\.\d+)?%$/.test(l)));
+}
+
+/**
+ * Statistics (profile drawer, histogram axis). Integer digits are never dropped (DA-rc-05): 1,234,567.89 reads in
+ * full; smaller values keep at least 2 decimals and up to 4 significant figures.
+ */
 export function formatStat(v: unknown): string {
-  if (typeof v === "number" && Number.isFinite(v)) return Number.isInteger(v) ? GROUP.format(v) : SIG4.format(v);
+  if (typeof v === "number" && Number.isFinite(v)) {
+    if (Number.isInteger(v)) return GROUP.format(v);
+    if (Math.abs(v) < 1) return nf({ maximumSignificantDigits: 4 }).format(v);
+    return nf({ useGrouping: "min2", maximumFractionDigits: Math.max(2, 4 - intDigits(v)) } as Intl.NumberFormatOptions).format(v);
+  }
   return v === null || v === undefined ? "—" : formatNumber(v);
 }
 

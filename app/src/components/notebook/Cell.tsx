@@ -23,6 +23,8 @@ export interface CellProps {
   selected: boolean;
   editing: boolean;
   warnings?: string[];
+  /** MLE-rc-01: an .ipynb is read-only in Ekara */
+  readOnly?: boolean;
 }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -76,7 +78,7 @@ function CellWarnings({ warnings }: { warnings: string[] }) {
   );
 }
 
-export const Cell = memo(function Cell({ cell, index, count, path, state, outputs, lastRun, startedAt, selected, editing, warnings }: CellProps) {
+export const Cell = memo(function Cell({ cell, index, count, path, state, outputs, lastRun, startedAt, selected, editing, warnings, readOnly = false }: CellProps) {
   const select = useApp((s) => s.select);
   const editSource = useApp((s) => s.editSource);
   const runCells = useApp((s) => s.runCells);
@@ -90,17 +92,19 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
   const ref = useRef<HTMLDivElement>(null);
   const elapsed = useElapsed(state === "running" ? startedAt ?? Date.now() : undefined);
   const isMd = cell.kind === "markdown";
-  const showEditor = !isMd || editing || !cell.source.trim();
+  // MLE-rc-01: an .ipynb opens read-only; markdown stays rendered, code shows in a read-only editor.
+  const showEditor = !isMd || (editing && !readOnly) || !cell.source.trim();
   const mdHtml = useMemo(() => (isMd && !showEditor ? renderMarkdown(cell.source) : ""), [isMd, showEditor, cell.source]);
 
   const advance = async (insert: boolean) => {
     const cells = cellsNow();
     const i = cells.findIndex((c) => c.id === cell.id);
     if (!isMd) void runCells([cell.id]);
-    if (insert || i === cells.length - 1) {
+    if (!readOnly && (insert || i === cells.length - 1)) {
       await insertCell(cell.id, "python", "", true);
       return;
     }
+    if (i === cells.length - 1) return;
     select(cells[i + 1].id, false);
     focusCell();
   };
@@ -120,13 +124,15 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
     { label: "View last run", icon: "eye", disabled: !lastRun, onSelect: () => lastRun && openDrawer({ kind: "run", run_id: lastRun.run_id }) },
     { label: "Copy cell id", icon: "copy", onSelect: () => void copyText(cell.id).then(() => toast(`Copied ${cell.id}`, "ok")) },
     { label: "Ask agent about this cell", icon: "spark", onSelect: () => setComposerDraft(`@${cell.id}${outputs.length ? ".output" : ""} `) },
-    { separator: true, label: "" },
-    { label: "Insert above", icon: "plus", hint: "A", onSelect: () => void insertCell(cellsNow()[index - 1]?.id ?? null) },
-    { label: "Insert below", icon: "plus", hint: "B", onSelect: () => void insertCell(cell.id) },
-    { label: "Move up", icon: "chevronUp", disabled: index === 0, onSelect: () => void moveCell(cell.id, -1) },
-    { label: "Move down", icon: "chevronDown", disabled: index === count - 1, onSelect: () => void moveCell(cell.id, 1) },
-    { separator: true, label: "" },
-    { label: "Delete cell", icon: "trash", hint: "D D", danger: true, onSelect: () => void deleteCell(cell.id) },
+    ...(readOnly ? [] : [
+      { separator: true, label: "" },
+      { label: "Insert above", icon: "plus", hint: "A", onSelect: () => void insertCell(cellsNow()[index - 1]?.id ?? null) },
+      { label: "Insert below", icon: "plus", hint: "B", onSelect: () => void insertCell(cell.id) },
+      { label: "Move up", icon: "chevronUp", disabled: index === 0, onSelect: () => void moveCell(cell.id, -1) },
+      { label: "Move down", icon: "chevronDown", disabled: index === count - 1, onSelect: () => void moveCell(cell.id, 1) },
+      { separator: true, label: "" },
+      { label: "Delete cell", icon: "trash", hint: "D D", danger: true, onSelect: () => void deleteCell(cell.id) },
+    ] as MenuItem[]),
   ];
 
   const kindMenu = (): MenuItem[] => KINDS.map((k) => ({ label: k, icon: k === cell.kind ? "check" : undefined, hint: k === "python" ? "Y" : k === "markdown" ? "M" : "S", onSelect: () => void setKind(cell.id, k) }));
@@ -141,6 +147,8 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
       tabIndex={-1}
       aria-label={`Cell ${index + 1}, ${cell.kind}, ${state.replace("_", " ")}`}
       onMouseDown={(e) => {
+        // Only presses on the cell's own DOM count: portals (lightbox, menus, drawers) bubble through React too.
+        if (!ref.current?.contains(e.target as Node)) return;
         if (!selected) select(cell.id, editing);
         if (!(e.target as HTMLElement).closest(".cell-editor, button, input, .outputs")) requestAnimationFrame(() => ref.current?.focus({ preventScroll: true }));
       }}
@@ -154,9 +162,11 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
       </div>
       <div className="cell-main">
         <div className="cell-head">
-          <MenuButton items={kindMenu} className="tag-btn" title="Cell kind (M markdown, Y python, S sql)" label={`${cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}: cell kind ${cell.kind}`}>
-            <span className={`tag k-${cell.kind}`}>{cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}</span>
-          </MenuButton>
+          {readOnly ? <span className={`tag k-${cell.kind}`} title={`Cell kind ${cell.kind}`}>{cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}</span> : (
+            <MenuButton items={kindMenu} className="tag-btn" title="Cell kind (M markdown, Y python, S sql)" label={`${cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}: cell kind ${cell.kind}`}>
+              <span className={`tag k-${cell.kind}`}>{cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}</span>
+            </MenuButton>
+          )}
           <button type="button" className="cell-id mono" title="Copy cell id (use @id in chat)" onClick={() => void copyText(cell.id).then(() => toast(`Copied ${cell.id}`, "ok"))}>{cell.id}</button>
           {!isMd && <StateBadge state={state} extra={state === "ok" && lastRun?.truncated ? <span className="trunc-tag" data-testid="truncated-badge" title="The run finished, but the output budget dropped some output">· truncated</span> : undefined} />}
           {!isMd && duration !== undefined && <span className="cell-dur num" title={lastRun ? `Last run ${relativeTime(lastRun.started_at)}` : undefined}>{formatDuration(duration)}</span>}
@@ -177,9 +187,11 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
                 <Icon name="link" size={13} />
               </button>
             )}
-            <button type="button" className="icon-btn sm" title="Move up" aria-label="Move up" disabled={index === 0} onClick={() => void moveCell(cell.id, -1)}><Icon name="chevronUp" size={13} /></button>
-            <button type="button" className="icon-btn sm" title="Move down" aria-label="Move down" disabled={index === count - 1} onClick={() => void moveCell(cell.id, 1)}><Icon name="chevronDown" size={13} /></button>
-            <button type="button" className="icon-btn sm" title="Delete (D D)" aria-label="Delete cell" onClick={() => void deleteCell(cell.id)}><Icon name="trash" size={13} /></button>
+            {!readOnly && <>
+              <button type="button" className="icon-btn sm" title="Move up" aria-label="Move up" disabled={index === 0} onClick={() => void moveCell(cell.id, -1)}><Icon name="chevronUp" size={13} /></button>
+              <button type="button" className="icon-btn sm" title="Move down" aria-label="Move down" disabled={index === count - 1} onClick={() => void moveCell(cell.id, 1)}><Icon name="chevronDown" size={13} /></button>
+              <button type="button" className="icon-btn sm" title="Delete (D D)" aria-label="Delete cell" onClick={() => void deleteCell(cell.id)}><Icon name="trash" size={13} /></button>
+            </>}
             <MenuButton items={menu} className="icon-btn sm" title="More" align="right" label="Cell actions"><Icon name="more" size={14} /></MenuButton>
           </div>
         </div>
@@ -190,6 +202,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
               source={cell.source}
               kind={cell.kind}
               autoFocus={editing}
+              readOnly={readOnly}
               ariaLabel={`Cell ${index + 1} source`}
               placeholder={cell.kind === "sql" ? "SELECT … (DuckDB; dataframes are tables)" : cell.kind === "markdown" ? "Markdown and $math$" : "Python. Shift+Enter runs."}
               handlers={{
@@ -208,7 +221,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
             />
           </div>
         ) : (
-          <div className="cell-md prose" onDoubleClick={() => select(cell.id, true)} title="Double-click to edit" dangerouslySetInnerHTML={{ __html: mdHtml }} />
+          <div className="cell-md prose" onDoubleClick={() => { if (!readOnly) select(cell.id, true); }} title={readOnly ? undefined : "Double-click to edit"} dangerouslySetInnerHTML={{ __html: mdHtml }} />
         )}
         {!isMd && outputs.length > 0 && (state === "stale" || state === "never_run") && (
           <div className="stale-ribbon" data-testid="stale-ribbon">

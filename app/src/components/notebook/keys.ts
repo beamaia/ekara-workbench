@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { useApp } from "../../store/app";
+import { useApp, errorText } from "../../store/app";
+import { overlayOpen } from "../common/overlay";
 
 function inTextField(el: Element | null): boolean {
   if (!el) return false;
@@ -15,13 +16,18 @@ export function useGlobalKeys() {
       const s = useApp.getState();
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (overlayOpen() && !s.paletteOpen) return;
         s.setPalette(!s.paletteOpen);
         return;
       }
-      if (s.paletteOpen || s.settingsOpen || s.drawer) return;
+      // Notebook shortcuts are inert while any overlay is open (CV-rc-01): lightbox, drawer, dialog, palette,
+      // menu or the files overlay. Their own keys are handled inside them.
+      if (overlayOpen() || s.paletteOpen || s.settingsOpen || s.drawer || s.importOpen) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        void s.flushEdits().then(() => (s.activePath ? s.call("notebook.save", { path: s.activePath }) : null)).then(() => s.toast("Saved", "ok"), () => {});
+        if (s.refuseReadOnly(s.activePath)) return;
+        // Never a silent failure (MLE-rc-01): a refused save says why.
+        void s.flushEdits().then(() => (s.activePath ? s.call("notebook.save", { path: s.activePath }) : null)).then(() => s.toast("Saved", "ok"), (err) => s.toast(`Save failed: ${errorText(err)}`, "error"));
         return;
       }
       const active = document.activeElement;
@@ -45,7 +51,7 @@ export function useGlobalKeys() {
         if (!cur) return;
         if (cur.kind !== "markdown") void s.runCells([cur.id]);
         if (i < cells.length - 1) s.select(cells[i + 1].id);
-        else void s.insertCell(cur.id, "python", "", true);
+        else if (!nb.readOnly) void s.insertCell(cur.id, "python", "", true);
         focusSel();
       } else if (k === "Enter" && e.ctrlKey) {
         e.preventDefault();
@@ -53,6 +59,7 @@ export function useGlobalKeys() {
       } else if (k === "Enter") {
         if (!cur) return;
         e.preventDefault();
+        if (nb.readOnly && cur.kind === "markdown") return;
         s.select(cur.id, true);
       } else if (k === "ArrowDown" || k === "j") {
         if (i < cells.length - 1) { e.preventDefault(); s.select(cells[i + 1].id); focusSel(); }
