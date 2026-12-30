@@ -28,6 +28,7 @@ from ekara_core.kernel import ExecResult, KernelSession
 from ekara_core.notebook.model import FormatError
 from ekara_core.project.runs import summary
 from ekara_core.runner import NotebookRunner, compute_cell_states
+from ekara_core.sections import derive_sections
 from ekara_core.sql import sql_to_python
 
 if TYPE_CHECKING:
@@ -70,6 +71,7 @@ class Job:
     error: BaseException | None = None
     on_done: list[Callable[[Job], None]] = field(default_factory=list)
     cell_actors: dict[str, dict] = field(default_factory=dict)  # per-cell actor overrides
+    stop_on_error: bool = True
 
     def wait(self, timeout: float | None = None) -> bool:
         return self.done.wait(timeout)
@@ -108,6 +110,7 @@ class KernelExecutor:
         turn_id: str | None = None,
         on_done: Callable[[Job], None] | None = None,
         cell_actors: dict[str, dict] | None = None,
+        stop_on_error: bool = True,
     ) -> Job:
         """Queue cells (None = every code cell, i.e. run all) in notebook order.
         `on_done(job)` is called once the job finished or was cancelled."""
@@ -124,6 +127,7 @@ class KernelExecutor:
         if on_done is not None:
             job.on_done.append(on_done)
         job.cell_actors = dict(cell_actors or {})
+        job.stop_on_error = stop_on_error
         with self._cond:
             for cid in ids:
                 self.transient[cid] = "queued"
@@ -215,6 +219,9 @@ class KernelExecutor:
                     states[cid] = st
         return states
 
+    def sections(self, states: dict[str, str] | None = None) -> list[dict]:
+        return derive_sections(self.doc.snapshot(), states if states is not None else self.states())
+
     def warnings(self) -> dict[str, list[str]]:
         return cell_warnings(self.doc.snapshot())
 
@@ -225,7 +232,8 @@ class KernelExecutor:
         except Exception:
             log.exception("computing cell states failed")
             return
-        self._emit("cell.states", {"path": self.rel, "states": states, "warnings": warnings})
+        self._emit("cell.states", {"path": self.rel, "states": states, "warnings": warnings,
+                                   "sections": self.sections(states)})
 
     # ---- internals -------------------------------------------------------------------
 
@@ -465,7 +473,7 @@ class KernelExecutor:
         try:
             runner.run_cells(
                 ids,
-                stop_on_error=True,
+                stop_on_error=job.stop_on_error,
                 on_result=on_result,
                 on_start=on_start,
                 actor=actor_of,

@@ -14,7 +14,8 @@ PLOT = (
     "import matplotlib, matplotlib.pyplot as plt\n"
     "fig, ax = plt.subplots(); ax.bar(['a', 'b'], [1, 2]); plt.show()\n"
     "print(matplotlib.rcParams['figure.facecolor'], matplotlib.rcParams['axes.edgecolor'],"
-    " matplotlib.rcParams['axes.spines.top'])"
+    " matplotlib.rcParams['axes.spines.top'],"
+    " matplotlib.rcParams['axes.prop_cycle'].by_key()['color'][0])"
 )
 
 
@@ -32,7 +33,7 @@ def test_style_is_transparent_and_neutral(tmp_path, monkeypatch):
     monkeypatch.delenv("MATPLOTLIBRC", raising=False)
     monkeypatch.delenv("EKARA_MPL_STYLE", raising=False)
     text, im = _run(tmp_path)
-    assert text.split() == ["none", "#7d838a", "False"]
+    assert text.split() == ["none", "#787b8a", "False", "#8b7bff"]  # Night-shift accent first
     assert "matplotlib" not in text.lower()  # no font warnings
     assert im.mode == "RGBA" and im.getpixel((2, 2))[3] == 0  # transparent corner
 

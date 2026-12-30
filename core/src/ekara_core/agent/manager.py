@@ -28,7 +28,7 @@ from ekara_core.agent.providers import (
     make_provider,
     split_model,
 )
-from ekara_core.agent.providers.mock import CONTINUE_MARK
+from ekara_core.agent.providers.mock import CONTINUE_MARK, PLAN_CONTINUE_MARK
 from ekara_core.errors import EkaraError, InvalidParams, not_found
 from ekara_core.ids import turn_id as new_turn_id
 from ekara_core.ids import ulid
@@ -51,6 +51,11 @@ Rules:
 - Read before you act: use notebook_read and cell_read_output to see code, state and outputs.
 - You never edit or run code directly. To add code, call propose_cells. The user reviews \
 the proposal; only accepted cells exist and only accepted cells can be run with run_cells.
+- For multi-step work (an analysis with several stages, "train and evaluate a model", \
+or any request for a plan or outline), call propose_plan once with the whole outline: \
+one section per stage, each with a "## " heading, a one-line purpose and its cells. \
+The user can accept all of it, some sections or single cells. Use propose_cells for \
+one-off cells.
 - Every figure you state that was computed must come from a run output and carry a \
 citation marker right after it, in the form ⟦run:<run_id>⟧ using the run id the tools \
 returned. Never state a computed number you did not see in an output. If you have no \
@@ -105,6 +110,41 @@ TOOLS = [
                 "rationale": {"type": "string", "description": "What the cells do and why."},
             },
             ["cells", "rationale"],
+        ),
+    ),
+    ToolSpec(
+        "propose_plan",
+        "Propose a multi-step plan at once: several notebook sections, each with a "
+        "markdown heading (\"## Load and check\"), a one-line purpose and its cells. "
+        "Nothing is inserted or run until the user accepts all of it, some sections, or "
+        "single cells. Use it for multi-step work; use propose_cells for one-off cells.",
+        _schema(
+            {
+                "title": {"type": "string", "description": "A short title for the plan."},
+                "sections": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": _schema(
+                        {
+                            "heading": {"type": "string",
+                                        "description": "A markdown heading, e.g. \"## Explore\"."},
+                            "purpose": {"type": "string"},
+                            "cells": {
+                                "type": "array",
+                                "maxItems": 20,
+                                "items": _schema(
+                                    {"kind": {"type": "string", "enum": list(KINDS)},
+                                     "source": {"type": "string"}},
+                                    ["kind", "source"],
+                                ),
+                            },
+                        },
+                        ["heading", "purpose", "cells"],
+                    ),
+                },
+            },
+            ["title", "sections"],
         ),
     ),
     ToolSpec(
@@ -213,7 +253,8 @@ class AgentManager:
     def _accepted_cells(self, notebook: str, thread_id: str | None = None) -> list[str]:
         with self._lock:
             props = [p for p in self._proposals.values()
-                     if p.get("notebook") == notebook and p.get("status") == "accepted"
+                     if p.get("notebook") == notebook
+                     and p.get("status") in ("accepted", "partially_accepted")
                      and (thread_id is None or p.get("thread_id") == thread_id)]
         props.sort(key=lambda p: p.get("accepted_at", ""))
         ids: list[str] = []
@@ -284,6 +325,7 @@ class AgentManager:
                 "uncited": [],
                 "tool_calls": [],
                 "proposals": [],
+                "plans": [],
                 "context": [],
                 "requests": [],
                 "messages": [],
@@ -380,6 +422,7 @@ class AgentManager:
             "citations": t.get("citations", []),
             "uncited": t.get("uncited", []),
             "proposals": [self._proposals.get(p, {"proposal_id": p}) for p in t.get("proposals", [])],
+            "plans": [self._proposals.get(p, {"plan_id": p}) for p in t.get("plans", [])],
             "tool_calls": [{k: v for k, v in c.items() if k != "result"} for c in t.get("tool_calls", [])],
             "usage": t.get("usage", []),
             "usd": None if any(u is None for u in usd) else round(sum(usd), 8),
@@ -738,6 +781,60 @@ class AgentManager:
                 "note": "The cells do not exist until the user accepts them.",
                 "_summary": f"proposed {len(clean)} cell(s)"}
 
+    def _tool_propose_plan(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
+        title, sections = args.get("title"), args.get("sections")
+        if not isinstance(title, str) or not title.strip():
+            raise ToolError("title must be a non-empty string")
+        if not isinstance(sections, list) or not 1 <= len(sections) <= 12:
+            raise ToolError("sections must be a list of 1 to 12 sections")
+        doc = self.service.document(turn["notebook"])
+        if doc.read_only:
+            raise ToolError(f"{doc.rel} is a read-only .ipynb: ask the user to import it as "
+                            f"{doc.import_hint} (notebook.import) before proposing a plan")
+        clean = []
+        for i, sec in enumerate(sections, start=1):
+            if not isinstance(sec, dict):
+                raise ToolError("each section must be an object")
+            head, purpose, cells = sec.get("heading"), sec.get("purpose", ""), sec.get("cells", [])
+            if not isinstance(head, str) or not head.strip():
+                raise ToolError("each section needs a heading")
+            if not isinstance(purpose, str):
+                raise ToolError("purpose must be a string")
+            if not isinstance(cells, list) or len(cells) > 20:
+                raise ToolError("a section has at most 20 cells")
+            head = head.strip().splitlines()[0]
+            if not head.startswith("#"):
+                head = "## " + head
+            out_cells = []
+            for c in cells:
+                if not isinstance(c, dict) or c.get("kind") not in KINDS or not isinstance(c.get("source"), str):
+                    raise ToolError("each cell needs kind (python, sql or markdown) and source")
+                out_cells.append({"kind": c["kind"], "source": c["source"]})
+            clean.append({"section_key": f"s{i}", "heading": head, "purpose": purpose.strip(),
+                          "cells": out_cells})
+        with doc.lock:
+            after = doc.cells[-1].id if doc.cells else None
+        pid = "plan-" + ulid()
+        plan = {
+            "v": 1, "kind": "plan", "plan_id": pid, "proposal_id": pid,
+            "turn_id": turn["turn_id"], "thread_id": turn["thread_id"],
+            "notebook": turn["notebook"], "title": title.strip(), "sections": clean,
+            "after": after, "status": "pending", "accepted_section_keys": [],
+            "actor": turn["actor"], "created_at": _now(),
+        }
+        with self._lock:
+            self._proposals[pid] = plan
+            self._save_proposal(plan)
+        turn.setdefault("plans", []).append(pid)
+        self._emit("agent.plan", {"turn_id": turn["turn_id"], "plan_id": pid,
+                                  "path": turn["notebook"], "title": plan["title"],
+                                  "sections": clean, "after": after})
+        self.service.on_plan(plan)
+        n = len(clean)
+        return {"plan_id": pid, "status": "pending_user_review", "sections": n,
+                "note": "Nothing exists until the user accepts all or part of the plan.",
+                "_summary": f"proposed a plan with {n} section(s)"}
+
     def _tool_run_cells(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
         ids = args.get("cell_ids")
         if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
@@ -805,6 +902,8 @@ class AgentManager:
             raise InvalidParams("run must be a boolean")
         with self._lock:
             p = self.proposal(proposal_id)
+            if p.get("kind") == "plan":
+                raise EkaraError("conflict", "this is a plan: use plan.accept")
             user_sources: dict[int, str] = {}
             for e in edits or []:
                 if not isinstance(e, dict) or not isinstance(e.get("index"), int) or not isinstance(
@@ -868,15 +967,163 @@ class AgentManager:
             out["job_id"] = job.job_id
         return out
 
+    def plan(self, plan_id: str) -> dict[str, Any]:
+        with self._lock:
+            p = self._proposals.get(plan_id)
+        if p is None or p.get("kind") != "plan":
+            raise not_found("plan", plan_id)
+        return p
+
+    def plan_accept(
+        self,
+        plan_id: str,
+        section_keys: list[str] | None = None,
+        cell_indexes: dict[str, list[int]] | None = None,
+        edits: dict[str, list[dict]] | None = None,
+        run: bool | None = None,
+    ) -> dict[str, Any]:
+        """Accept all or part of a plan (AG-09). The accepted sections, each its heading
+        cell then its chosen cells, are inserted with one insert_many; with `run`, they
+        run section by section, stopping at the first error, and the agent continues."""
+        if run is not None and not isinstance(run, bool):
+            raise InvalidParams("run must be a boolean")
+        with self._lock:
+            p = self.plan(plan_id)
+            by_key = {s["section_key"]: s for s in p["sections"]}
+            keys = list(by_key) if section_keys is None else section_keys
+            if not isinstance(keys, list) or not keys or not all(k in by_key for k in keys):
+                raise InvalidParams(f"section_keys must be a non-empty list of {list(by_key)}")
+            keys = [k for k in by_key if k in set(keys)]  # plan order
+            if cell_indexes is not None and not isinstance(cell_indexes, dict):
+                raise InvalidParams("cell_indexes must map section keys to index lists")
+            if edits is not None and not isinstance(edits, dict):
+                raise InvalidParams("edits must map section keys to [{index, source}]")
+            chosen: dict[str, list[int]] = {}
+            user_sources: dict[str, dict[int, str]] = {}
+            for k in keys:
+                n = len(by_key[k]["cells"])
+                idx = (cell_indexes or {}).get(k)
+                if idx is None:
+                    idx = list(range(n))
+                if not isinstance(idx, list) or not all(
+                    isinstance(i, int) and not isinstance(i, bool) and 0 <= i < n for i in idx
+                ):
+                    raise InvalidParams(f"cell_indexes[{k!r}] must be indexes 0..{n - 1}")
+                chosen[k] = sorted(set(idx))
+                srcs: dict[int, str] = {}
+                for e in (edits or {}).get(k, []):
+                    if not isinstance(e, dict) or not isinstance(e.get("index"), int) or not \
+                            isinstance(e.get("source"), str) or not 0 <= e["index"] < n:
+                        raise InvalidParams(f"edits[{k!r}] must be [{{index, source}}] for its cells")
+                    srcs[e["index"]] = e["source"]
+                user_sources[k] = srcs
+            for k in (edits or {}):
+                if k not in by_key:
+                    raise InvalidParams(f"unknown section key in edits: {k!r}")
+            if p["status"] != "pending":
+                raise EkaraError("conflict", f"plan is already {p['status']}")
+            p["status"] = "accepting"
+        try:
+            doc = self.service.document(p["notebook"])
+            actor = p["actor"]
+            agent_model = f"{actor['provider']}/{actor['model']}"
+            meta = {"actor": f"agent:{agent_model}"}
+            edited_meta = {"actor": "user (edited agent proposal)", "agent": agent_model}
+            specs: list[dict[str, Any]] = []
+            owners: list[tuple[str, int | None, bool]] = []  # (section key, cell index, edited)
+            for k in keys:
+                sec = by_key[k]
+                specs.append({"kind": "markdown", "source": sec["heading"], "meta": meta})
+                owners.append((k, None, False))
+                for i in chosen[k]:
+                    c = sec["cells"][i]
+                    src = user_sources[k].get(i, c["source"])
+                    edited = src != c["source"]
+                    specs.append({"kind": c["kind"], "source": src,
+                                  "meta": edited_meta if edited else meta})
+                    owners.append((k, i, edited))
+            with doc.lock:
+                ids_now = {c.id for c in doc.cells}
+                after = p.get("after") if p.get("after") in ids_now else (
+                    doc.cells[-1].id if doc.cells else None)
+                inserted = doc.insert_many(after, specs)
+                revision = doc.revision
+        except BaseException:
+            with self._lock:
+                p["status"] = "pending"
+            raise
+        cell_actors: dict[str, dict] = {}
+        section_cells: dict[str, list[str]] = {k: [] for k in keys}
+        plan_edits = []
+        for cell, (k, i, edited) in zip(inserted, owners, strict=True):
+            section_cells[k].append(cell.id)
+            if edited:
+                cell_actors[cell.id] = {"kind": "user", "via": "edited agent proposal",
+                                        "provider": actor["provider"], "model": actor["model"]}
+                plan_edits.append({"section_key": k, "index": i, "cell_id": cell.id,
+                                   "agent_source": by_key[k]["cells"][i]["source"],
+                                   "user_source": cell.source})
+        status = "accepted" if len(keys) == len(by_key) else "partially_accepted"
+        with self._lock:
+            p.update(status=status, accepted_section_keys=keys,
+                     accepted_cell_ids=[c.id for c in inserted],
+                     accepted_section_cells=section_cells, accepted_at=_now())
+            if plan_edits:
+                p["edits"] = plan_edits
+            self._save_proposal(p)
+        self.service.document_changed(doc, reason="agent")
+        self._emit("proposal.updated", {"plan_id": plan_id, "proposal_id": plan_id,
+                                        "status": status, "accepted_section_keys": keys,
+                                        "cell_ids": [c.id for c in inserted]})
+        if run is None:
+            run = bool(self._settings().get("auto_run_accepted"))
+        out: dict[str, Any] = {"cells": [cell_dict(c) for c in inserted], "revision": revision}
+        code_ids = [c.id for c in inserted if c.kind != "markdown"]
+        if run and code_ids:
+            ex = self.service.executor(doc.rel)
+            job = ex.submit_cells(code_ids, actor=actor, turn_id=p["turn_id"],
+                                  on_done=lambda j: self._continue_soon(p, j),
+                                  cell_actors=cell_actors, stop_on_error=True)
+            out["job_id"] = job.job_id
+        return out
+
+    def plan_reject(self, plan_id: str) -> dict[str, Any]:
+        with self._lock:
+            p = self.plan(plan_id)
+            if p["status"] != "pending":
+                raise EkaraError("conflict", f"plan is already {p['status']}")
+            p.update(status="rejected", rejected_at=_now())
+            self._save_proposal(p)
+        self._emit("proposal.updated", {"plan_id": plan_id, "proposal_id": plan_id,
+                                        "status": "rejected", "accepted_section_keys": []})
+        return {}
+
     def reject(self, proposal_id: str) -> dict[str, Any]:
         with self._lock:
             p = self.proposal(proposal_id)
+            if p.get("kind") == "plan":
+                raise EkaraError("conflict", "this is a plan: use plan.reject")
             if p["status"] != "pending":
                 raise EkaraError("conflict", f"proposal is already {p['status']}")
             p.update(status="rejected", rejected_at=_now())
             self._save_proposal(p)
         self._emit("proposal.updated", {"proposal_id": proposal_id, "status": "rejected"})
         return {}
+
+    def _plan_continuation(self, p: dict[str, Any], job: Any) -> str:
+        """One line per accepted section: its last run, or why it did not run."""
+        by_cell = {m["cell_id"]: m for m in job.runs}
+        titles = {s["section_key"]: s["heading"].lstrip("#").strip() for s in p["sections"]}
+        lines = [f"{PLAN_CONTINUE_MARK}: {p['title']}"]
+        for k in p.get("accepted_section_keys", []):
+            runs = [by_cell[c] for c in p.get("accepted_section_cells", {}).get(k, []) if c in by_cell]
+            if runs:
+                m = runs[-1]
+                lines.append(f"- {titles[k]}: {m['cell_id']} → run {m['run_id']} ({m['status']})")
+            else:
+                lines.append(f"- {titles[k]}: not run (no code, or stopped at an earlier error)")
+        lines.append("Continue: summarise each section in one sentence, citing its run.")
+        return "\n".join(lines)
 
     def _continue_soon(self, p: dict[str, Any], job: Any) -> None:
         # Called on the kernel's executor thread: never block it.
@@ -894,11 +1141,14 @@ class AgentManager:
         for rt in busy:
             if rt.thread is not None and rt.thread is not threading.current_thread():
                 rt.thread.join(120)
-        ran = "; ".join(f"{m['cell_id']} → run {m['run_id']} ({m['status']})" for m in job.runs)
-        message = f"{CONTINUE_MARK}: {ran}. Continue: read the output and answer, citing runs."
+        if p.get("kind") == "plan":
+            message = self._plan_continuation(p, job)
+        else:
+            ran = "; ".join(f"{m['cell_id']} → run {m['run_id']} ({m['status']})" for m in job.runs)
+            message = f"{CONTINUE_MARK}: {ran}. Continue: read the output and answer, citing runs."
         try:
             self.send(p["notebook"], message, thread_id=p["thread_id"], kind="continuation",
                       continuation_of=p["turn_id"])
         except EkaraError as e:
-            log.warning("could not continue after proposal %s: %s", p["proposal_id"], e.message)
+            log.warning("could not continue after %s: %s", p["proposal_id"], e.message)
 

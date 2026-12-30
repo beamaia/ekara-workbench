@@ -9,6 +9,12 @@ never makes a network call:
    `cell_read_output` and answers with one figure from that output followed by
    `⟦run:<run_id>⟧`.
 3. Every call reports usage of 100 input and 20 output tokens.
+4. Plans (design doc 15): when the message asks for a "plan", an "outline" or "step by
+   step", or names two or more of load / clean / explore / model / evaluate / report,
+   it calls `notebook_read`, then `propose_plan` with three sections on `df` (or the
+   first named DataFrame): "Load and check" (`df.info()`), "Explore" (`df.describe()`)
+   and "Summarise" (`len(df)`). On the plan's continuation it reads each section's
+   run and answers with one cited figure per section.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ from ekara_core.agent.providers.base import ModelRequest, ModelResponse
 from ekara_core.ids import ulid
 
 CONTINUE_MARK = "[ekara] Accepted cells ran"
+PLAN_CONTINUE_MARK = "[ekara] Accepted plan ran"
 _ACCEPTED_LINE = re.compile(r"^- (c[0-9a-f]{6})\b.*run ([0-9a-f]{8,64})", re.MULTILINE)
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 
@@ -98,22 +105,27 @@ class MockProvider:
         start = max(i for i, m in enumerate(messages) if m["role"] == "user" and _texts(m))
         user_text = _texts(messages[start])
         turn = messages[start + 1:]
-        last_tool = None
-        last_result: Any = None
+        calls: list[str] = []
+        results: list[Any] = []
         for m in turn:
             for b in m.get("content", []):
                 if b.get("type") == "tool_use":
-                    last_tool = b["name"]
+                    calls.append(b["name"])
                 elif b.get("type") == "tool_result":
                     content = b.get("content") or "null"
                     if isinstance(content, list):  # text plus image blocks
                         content = next((c["text"] for c in content if c.get("type") == "text"), "null")
                     try:
-                        last_result = json.loads(content)
+                        results.append(json.loads(content))
                     except ValueError:
-                        last_result = None
+                        results.append(None)
+        last_tool = calls[-1] if calls else None
+        last_result = results[-1] if results else None
         request = user_text.rsplit("## Message", 1)[-1].strip().lower()
+        if PLAN_CONTINUE_MARK in user_text:
+            return self._plan_continuation(user_text, calls, results)
         continuation = CONTINUE_MARK in user_text or request.startswith("continue")
+        planning = not continuation and _wants_plan(request)
         if last_tool is None:
             if continuation:
                 accepted = _ACCEPTED_LINE.findall(user_text)
@@ -122,31 +134,97 @@ class MockProvider:
             return self._tool("notebook_read", {}), "tool_use"
         if last_tool == "notebook_read":
             frames = (last_result or {}).get("dataframes", []) if isinstance(last_result, dict) else []
-            named = [f for f in frames if f.get("name")]
-            source = f"{named[0]['name']}.describe()" if named else 'print("hello from mock")'
+            named = [f["name"] for f in frames if f.get("name")]
+            if planning:
+                return self._tool("propose_plan", _mock_plan(named)), "tool_use"
+            source = f"{named[0]}.describe()" if named else 'print("hello from mock")'
             return self._tool("propose_cells", {
                 "cells": [{"kind": "python", "source": source}],
                 "rationale": "Mock proposal: a quick look at the data.",
             }), "tool_use"
         if last_tool == "propose_cells":
             return [{"type": "text", "text": "I proposed one cell. Accept it to run."}], "end_turn"
+        if last_tool == "propose_plan":
+            return [{"type": "text", "text": "I proposed a plan with three sections. "
+                                             "Accept all or part of it to run."}], "end_turn"
         if last_tool == "cell_read_output":
             res = last_result if isinstance(last_result, dict) else {}
             run_id = res.get("run_id")
             if not run_id:
                 return [{"type": "text", "text": "There is no output to read yet."}], "end_turn"
-            digest = res.get("digest", {})
-            value = None
-            table = digest.get("table") if isinstance(digest, dict) else None
-            if table:
-                skip = sum(1 for c in table.get("columns", []) if c.get("index"))
-                value = _first_number([row[skip:] for row in table.get("rows", [])])
-            if value is None:
-                m = _NUMBER.search(json.dumps(digest.get("text", "")) if isinstance(digest, dict) else "")
-                value = float(m.group()) if m else None
+            value = _figure(res)
             if value is None:
                 text = f"The cell ran without a numeric result ⟦run:{run_id}⟧."
             else:
                 text = f"The first value in the output is {_fmt(value)} ⟦run:{run_id}⟧."
             return [{"type": "text", "text": text}], "end_turn"
         return [{"type": "text", "text": "Done."}], "end_turn"
+
+    def _plan_continuation(
+        self, user_text: str, calls: list[str], results: list[Any]
+    ) -> tuple[list[dict], str]:
+        """After an accepted plan ran: read each section's last run, then answer with one
+        cited figure per section."""
+        lines = _PLAN_LINE.findall(user_text)
+        if "cell_read_output" not in calls:
+            if not lines:
+                return [{"type": "text", "text": "No section of the plan ran."}], "end_turn"
+            blocks: list[dict] = []
+            for _title, cell_id, _run, _status in lines:
+                blocks += self._tool("cell_read_output", {"cell_id": cell_id})
+            return blocks, "tool_use"
+        by_run = {r.get("run_id"): r for r in results if isinstance(r, dict) and r.get("run_id")}
+        parts = []
+        for title, _cell_id, run_id, status in lines:
+            res = by_run.get(run_id, {})
+            value = _figure(res) if status == "ok" else None
+            if value is None:
+                parts.append(f"{title} finished ({status}) ⟦run:{run_id}⟧.")
+            else:
+                parts.append(f"{title}: {_fmt(value)} ⟦run:{run_id}⟧.")
+        return [{"type": "text", "text": " ".join(parts)}], "end_turn"
+
+
+_PLAN_WORDS = ("plan", "outline", "step by step")
+_STAGES = ("load", "clean", "explor", "model", "evaluat", "report")
+_PLAN_LINE = re.compile(r"^- (.+?): (c[0-9a-f]{6}) → run ([0-9a-f]{8,64}) \((\w+)\)$", re.MULTILINE)
+
+
+def _wants_plan(request: str) -> bool:
+    """A plan when the message asks for one, or names two or more stages."""
+    if any(w in request for w in _PLAN_WORDS):
+        return True
+    words = re.findall(r"[a-z]+", request)
+    stages = {s for s in _STAGES if any(w.startswith(s) for w in words)}
+    return len(stages) >= 2
+
+
+def _mock_plan(frames: list[str]) -> dict:
+    name = "df" if "df" in frames else (frames[0] if frames else None)
+    load = f"{name}.info()" if name else (
+        'import pandas as pd\ndf = pd.DataFrame({"x": [1, 2, 3], "y": [2.0, 4.0, 6.0]})\ndf.info()')
+    name = name or "df"
+    return {
+        "title": f"A first pass over {name}",
+        "sections": [
+            {"heading": "## Load and check", "purpose": f"Check the columns and types of {name}.",
+             "cells": [{"kind": "python", "source": load}]},
+            {"heading": "## Explore", "purpose": "Summary statistics per column.",
+             "cells": [{"kind": "python", "source": f"{name}.describe()"}]},
+            {"heading": "## Summarise", "purpose": "How many rows the analysis covers.",
+             "cells": [{"kind": "python", "source": f"len({name})"}]},
+        ],
+    }
+
+
+def _figure(res: dict) -> Any:
+    digest = res.get("digest", {}) if isinstance(res, dict) else {}
+    value = None
+    table = digest.get("table") if isinstance(digest, dict) else None
+    if table:
+        skip = sum(1 for c in table.get("columns", []) if c.get("index"))
+        value = _first_number([row[skip:] for row in table.get("rows", [])])
+    if value is None:
+        m = _NUMBER.search(json.dumps(digest.get("text", "")) if isinstance(digest, dict) else "")
+        value = float(m.group()) if m else None
+    return value

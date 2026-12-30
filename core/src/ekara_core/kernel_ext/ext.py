@@ -834,7 +834,7 @@ def slice(name, expected_shape, offset, limit, sort, filter):
 # ---- install ---------------------------------------------------------------------------
 
 
-MPL_INK = "#7d838a"  # mid-grey: >= 3.9:1 on white, 4.4:1 on the dark surface
+MPL_INK = "#787b8a"  # Night-shift neutral: 4.2:1 on white, 4.45:1 on the #111217 panel
 MPL_STYLE = {
     "figure.facecolor": "none",
     "axes.facecolor": "none",
@@ -860,9 +860,11 @@ MPL_STYLE = {
     "font.size": 10,
     "figure.dpi": 110,
 }
-# The app's light chart palette (--ek-chart-1 … 8), readable on both themes.
-MPL_COLORS = ["#2f6db5", "#c76a12", "#138a7c", "#b23a7a", "#6b5bc4", "#8a7a12", "#c2413a",
-              "#5f6b78"]
+# The Night-shift chart palette (docs/design/visual): accent, info, ok, warn, error, then
+# the other chart tokens and a neutral grey. Saturated enough to read on #111217 and on
+# white, so one PNG works in both themes.
+MPL_COLORS = ["#8b7bff", "#5ec8ff", "#3ddc97", "#f5b74f", "#ff6b7a", "#ff7ab6", "#4dd4c6",
+              "#787b8a"]
 
 
 def _apply_mpl_style():
@@ -888,9 +890,9 @@ def _apply_mpl_style():
 
         style = dict(MPL_STYLE)
         style["axes.prop_cycle"] = cycler(color=MPL_COLORS)
-        sans = [f for f in matplotlib.rcParams["font.sans-serif"] if f != "Inter"]
+        sans = [f for f in matplotlib.rcParams["font.sans-serif"] if f not in ("Geist", "Inter")]
         style["font.family"] = ["sans-serif"]
-        style["font.sans-serif"] = ["Inter", *sans]
+        style["font.sans-serif"] = ["Geist", "Inter", *sans]
         matplotlib.rcParams.update(style)
     except Exception as e:  # noqa: BLE001 - a style must never break the kernel
         _state["last_error"] = repr(e)

@@ -101,6 +101,27 @@ def parse_review(text: str) -> dict[str, Any]:
     return {"verdict": verdict, "findings": findings}
 
 
+def review_material(proposal: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """The cells and the review message for a proposal, or for a whole plan, which is
+    reviewed as one unit: every section's heading, purpose and cells."""
+    if proposal.get("kind") == "plan":
+        cells: list[dict[str, Any]] = []
+        parts = [f"Plan: {proposal.get('title', '')}"]
+        n = 0
+        for sec in proposal["sections"]:
+            parts.append(f"## Section {sec['section_key']}: {sec['heading'].lstrip('#').strip()}\n"
+                         f"Purpose: {sec.get('purpose', '')}")
+            for c in sec["cells"]:
+                n += 1
+                cells.append(c)
+                parts.append(f"### Proposed cell {n} ({c['kind']})\n{c['source']}")
+        return cells, "\n\n".join(parts)
+    lines = [f"### Proposed cell {i} ({c['kind']})\n{c['source']}"
+             for i, c in enumerate(proposal["cells"], start=1)]
+    return proposal["cells"], (f"Rationale given by the author:\n{proposal.get('rationale', '')}\n\n"
+                               + "\n\n".join(lines))
+
+
 class Reviewer:
     def __init__(self, service: ProjectService) -> None:
         self.service = service
@@ -144,14 +165,10 @@ class Reviewer:
         return review
 
     def _run(self, proposal: dict[str, Any], review: dict[str, Any], provider: Any) -> None:
-        doc_lines = []
-        for i, c in enumerate(proposal["cells"], start=1):
-            doc_lines.append(f"### Proposed cell {i} ({c['kind']})\n{c['source']}")
-        message = (f"Rationale given by the author:\n{proposal.get('rationale', '')}\n\n"
-                   + "\n\n".join(doc_lines))
+        cells, message = review_material(proposal)
         try:
             if provider.name == "mock":
-                result = mock_review(proposal["cells"])
+                result = mock_review(cells)
                 tokens = {"input": 100, "cache_read": 0, "cache_write": 0, "output": 20, "thinking": 0}
                 payload = {"model": f"mock/{provider.model}", "system": REVIEW_SYSTEM,
                            "messages": [{"role": "user", "content": message}]}
@@ -183,8 +200,10 @@ class Reviewer:
             "review_id", "status", "reason", "verdict", "findings", "reviewer_model",
             "reviewer_family", "author_family", "independent") if review.get(k) is not None}
         self.service.agent.attach_review(proposal["proposal_id"], summary)
-        self.service.bus.emit("review.finished", {"proposal_id": proposal["proposal_id"],
-                                                  "review": summary})
+        event = {"proposal_id": proposal["proposal_id"], "review": summary}
+        if proposal.get("kind") == "plan":
+            event["plan_id"] = proposal["plan_id"]
+        self.service.bus.emit("review.finished", event)
 
     def get(self, review_id: str) -> dict[str, Any] | None:
         if not re.fullmatch(r"r-[0-9A-Z]{26}", review_id or ""):

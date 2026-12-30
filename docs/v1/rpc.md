@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.6)
+# Ekara v1 RPC contract (v0.7)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -43,11 +43,16 @@ Extra output MIME types, produced by the kernel extension:
 | `project.notebooks` | – | `string[]` |
 | `notebook.create` | `{path}` | `NotebookView` |
 | `notebook.import` | `{path: "<x>.ipynb", dst?: "<x>.py", overwrite?: boolean}` | `NotebookView` of the new `.py` (v0.5; see below) |
-| `notebook.open` | `{path}` | `NotebookView = {path, revision, read_only: boolean, import_hint: string\|null, cells: Cell[], states: {[id]: CellState}, warnings: {[id]: string[]}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}, kernel}` (v0.6 `read_only`, `import_hint`: see below) |
+| `notebook.open` | `{path}` | `NotebookView = {path, revision, read_only: boolean, import_hint: string\|null, cells: Cell[], states: {[id]: CellState}, warnings: {[id]: string[]}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}, kernel}` (v0.6 `read_only`, `import_hint`: see below; v0.7 `sections: Section[]`) |
 | `cell.insert` | `{path, after: string\|null, kind, source}` | `{cell: Cell, revision}` |
 | `cell.update` | `{path, id, source?, kind?, meta?: {[key]: string\|null}}` | `{revision}` (v0.2 `meta`: `null` deletes a key; F4 rules; `id` cannot be set; a SQL `as` must be a valid identifier) |
 | `cell.delete` | `{path, id}` | `{revision}` |
 | `cell.move` | `{path, id, index}` | `{revision}` |
+| `cells.insert_many` | `{path, after: string\|null, cells: {kind, source, meta?}[]}` | `{cells: Cell[], revision}` (v0.7: one revision, one autosave, one undo step; up to 500 cells) |
+| `section.run` | `{path, section_id, stop_on_error?: boolean}` | `{job_id}` (v0.7: the section's code cells, children included, in document order; `stop_on_error` defaults to `true`) |
+| `section.move` | `{path, section_id, after: string\|null}` | `{revision}` (v0.7: the whole block, children included, after cell `after` or to the top; moving it into itself is `-32602`) |
+| `section.delete` | `{path, section_id}` | `{revision, deleted: Cell[]}` (v0.7: keep `deleted` for Undo via `cells.insert_many`) |
+| `templates.list` | – | `[{id, title, description, cells: {kind, source}[]}]` (v0.7: the bundled section templates) |
 | `notebook.save` | `{path}` | `{revision}` (edits also autosave, debounced ≤ 1 s) |
 | `cell.run` | `{path, ids: string[]}` | `{job_id}` (queued; progress via events) |
 | `notebook.run_all` | `{path}` | `{job_id}` |
@@ -66,6 +71,8 @@ Extra output MIME types, produced by the kernel extension:
 | `agent.threads` | `{path}` | `[{thread_id, title, turns: TurnSummary[]}]` |
 | `proposal.accept` | `{proposal_id, run?: boolean, edits?: [{index, source}]}` | `{cells: Cell[], revision, job_id?}` |
 | `proposal.reject` | `{proposal_id}` | `{}` |
+| `plan.accept` | `{plan_id, section_keys?: string[], cell_indexes?: {[section_key]: number[]}, edits?: {[section_key]: [{index, source}]}, run?: boolean}` | `{cells: Cell[], revision, job_id?}` (v0.7, see "Agent plans") |
+| `plan.reject` | `{plan_id}` | `{}` (v0.7) |
 | `turn.get` | `{turn_id}` | `{turn, context: [{label, kind, tokens, text}], request_payload, usage}` (context inspector) |
 | `files.list` | `{limit?, collapse?: boolean}` | `FileEvent[]` (newest first; with `collapse`, one entry per path: its latest event plus `count` and `first_ts`) |
 | `files.preview` | `{path}` | `{kind: "text"\|"image"\|"table"\|"binary", text?, data_url?, table?: {columns, rows, truncated, shape: [rows\|null, cols]}, size}` |
@@ -100,16 +107,17 @@ interface UsageRecord { ts; feature; turn_id?; provider; model; context: {used: 
 | `cell.queued` / `cell.started` | `{path, id, run_id?}` |
 | `cell.output` | `{path, id, output}` (streamed; the client appends) |
 | `cell.finished` | `{path, id, run: RunSummary, outputs: Output[]}` (final, authoritative) |
-| `cell.states` | `{path, states, warnings: {[id]: string[]}}` |
-| `notebook.changed` | `{path, revision, cells, reason: "external"\|"agent", conflicts: string[]}` |
+| `cell.states` | `{path, states, warnings: {[id]: string[]}, sections: Section[]}` |
+| `notebook.changed` | `{path, revision, cells, reason: "external"\|"agent", conflicts: string[], sections: Section[]}` |
 | `kernel.status` | `{path, status: "starting"\|"idle"\|"busy"\|"dead"}` |
 | `agent.turn_started` | `{turn_id, thread_id, path, kind: "user"\|"continuation", message, continuation_of?}` |
 | `agent.delta` | `{turn_id, text}` |
 | `agent.tool_call` | `{turn_id, tool_call_id, name, input, status: "running"\|"done"\|"error", result_summary?, images?: {count, seen: boolean, note?}}` (v0.4 `images`: the tool read image outputs; `seen: false` means the model got only their size and type, show `note`) |
 | `agent.proposal` | `{turn_id, proposal_id, path, cells: [{kind, source, after?}], rationale}` |
-| `proposal.updated` | `{proposal_id, status: "accepted"\|"rejected", cell_ids?}` |
+| `agent.plan` | `{turn_id, plan_id, path, title, sections: [{section_key, heading, purpose, cells: [{kind, source}]}], after: string\|null}` (v0.7) |
+| `proposal.updated` | `{proposal_id, status: "accepted"\|"rejected", cell_ids?}`; for plans (v0.7) `{plan_id, proposal_id, status: "pending"\|"partially_accepted"\|"accepted"\|"rejected", accepted_section_keys, cell_ids?}` |
 | `agent.turn_finished` | `{turn_id, thread_id, answer, citations: [{marker, run_id, figure, valid, reason?}], uncited: string[], usage: UsageRecord[], status: "ok"\|"error"\|"interrupted"\|"refused", error?}` |
-| `review.finished` | `{proposal_id, review: ReviewSummary}` |
+| `review.finished` | `{proposal_id, plan_id?, review: ReviewSummary}` (v0.7: `plan_id` when the reviewed unit is a plan; `proposal_id` equals it) |
 | `file.changed` | `{event: FileEvent, final?: true}` (v0.3: `final` when a run's window closed and size/sha256 were re-read; same `file_event_id`, so replace) |
 | `usage.recorded` | `{record: UsageRecord}` |
 
@@ -194,6 +202,7 @@ interface Proposal {
   review?: ReviewSummary
 }
 
+// TurnSummary also has `plans: Plan[]` (v0.7, see "Agent plans").
 interface ToolCallSummary { tool_call_id: string; name: string; input: unknown;
   status: "running" | "done" | "error"; result_summary?: string; started_at: string; finished_at?: string
   images?: {count: number; seen: boolean; note?: string} }   // v0.4
@@ -216,6 +225,63 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.7 (sections and agent plans, design doc 15)
+
+### Sections (NB-13)
+
+A section is derived from headings and never stored: it starts at a markdown cell whose first non-blank line is an ATX heading (`#` to `###`) and runs until the next heading cell of the same or a higher level, or the end of the notebook. A `#` line inside a code cell is not a heading. Cells before the first heading form the implicit `preamble` section. Sections nest.
+
+```ts
+interface Section {
+  id: string                 // the heading cell's id ("preamble" for the implicit one)
+  title: string              // heading text without the #'s ("" for the preamble)
+  level: 0 | 1 | 2 | 3       // 0 only for the preamble
+  cell_ids: string[]         // every cell in the section, heading included, children included
+  own_cell_ids: string[]     // cells in this section but not in a child section
+  children: string[]         // child section ids
+  states: { ok: number; stale: number; error: number; never_run: number; running: number }
+}
+```
+
+- `NotebookView`, `notebook.changed` and `cell.states` carry `sections: Section[]`: a flat list in document order, nesting given by `children`. The preamble appears only when there are cells before the first heading.
+- `states` counts code cells (children included): `interrupted` and `dead` count as `error`, `queued` as `running`.
+- `section.run`, `section.move`, `section.delete` and `cells.insert_many` are in the methods table. `section_id` is a heading cell id or `"preamble"`.
+
+### Templates (NB-14)
+
+`templates.list` returns the bundled templates in `ekara_core/templates/*.py` (percent-format files): `load-data`, `clean-validate`, `explore`, `train-model`, `evaluate`, `report`. Each starts with a `##` heading, so inserting its `cells` with `cells.insert_many` creates a section.
+
+### Agent plans (AG-09)
+
+- The model-facing tool `propose_plan {title, sections: [{heading, purpose, cells: [{kind, source}]}]}` creates a plan (1–12 sections, up to 20 cells each); headings without `#` get `## `. Real models are told to use it for multi-step work and `propose_cells` for one-off cells. A read-only `.ipynb` refuses it.
+- `agent.plan` announces it. `after` is the cell the plan would be inserted after (the end of the notebook when proposed; if that cell is gone at accept time, the end of the notebook).
+- `plan.accept` inserts the accepted parts with one `cells.insert_many`: for each accepted section, in plan order, its heading cell, then its cells (`cell_indexes` picks cells by index; `edits` replaces sources by index). Inserted cells carry `meta.actor = "agent:<provider>/<model>"`, or `"user (edited agent proposal)"` with `meta.agent` for edited cells, whose runs carry `Actor.via = "edited agent proposal"`.
+- With `run` (default: the `auto_run_accepted` setting) the code cells run in document order, section by section, stopping at the first error. When they have run, the agent continues in the same thread (`agent.turn_started`, `kind: "continuation"`) and summarises each section, citing its run (TR-01).
+- Status: `pending` → `accepted` (all sections) or `partially_accepted` (some), or `rejected`. A plan is accepted once; skipped sections are dropped. `proposal.accept`/`proposal.reject` on a plan id fail with `conflict`.
+- A plan is reviewed as one unit by the cross-model reviewer; the review is attached to the plan (`review.finished` carries `plan_id`).
+- `TurnSummary` gains `plans: Plan[]`.
+
+```ts
+interface Plan {
+  kind: "plan"; plan_id: string; proposal_id: string   // proposal_id == plan_id
+  turn_id: string; thread_id: string; notebook: string; title: string
+  sections: {section_key: string; heading: string; purpose: string; cells: {kind: CellKind; source: string}[]}[]
+  after: string | null
+  status: "pending" | "accepting" | "partially_accepted" | "accepted" | "rejected"
+  accepted_section_keys: string[]
+  accepted_cell_ids?: string[]; accepted_section_cells?: {[section_key: string]: string[]}
+  edits?: {section_key: string; index: number; cell_id: string; agent_source: string; user_source: string}[]
+  actor: Actor; created_at: string; accepted_at?: string; rejected_at?: string
+  review?: ReviewSummary
+}
+```
+
+**Mock provider.** A message containing "plan", "outline" or "step by step", or naming two or more of load / clean / explore / model / evaluate / report, gets `notebook_read`, then `propose_plan` with three sections on `df` (or the first named DataFrame; with none, a small `df` is created in the first section): "Load and check" (`df.info()`), "Explore" (`df.describe()`), "Summarise" (`len(df)`), and the answer "I proposed a plan with three sections. Accept all or part of it to run." On the continuation it reads each section's run and answers with one cited figure per section (`Load and check: 3 ⟦run:…⟧. …`).
+
+### Charts
+
+The kernel's matplotlib style uses the Night-shift palette (accent, info, ok, warn, error, then the other chart tokens) and the neutral ink `#787b8a`; Geist comes first in the sans-serif list.
 
 ## Changes in v0.6 (backend round 8, release fixes)
 
