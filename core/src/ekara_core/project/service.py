@@ -195,6 +195,7 @@ class ProjectService:
                     "cells": doc.cell_dicts(),
                     "reason": "external",
                     "conflicts": conflicts,
+                    "sections": self.sections_of(doc),
                 },
             )
             ex = self.existing_executor(doc.rel)
@@ -205,9 +206,14 @@ class ProjectService:
         """A change not made by the client (e.g. accepted agent cells): publish it."""
         self.bus.emit("notebook.changed", {
             "path": doc.rel, "revision": doc.revision, "cells": doc.cell_dicts(),
-            "reason": reason, "conflicts": [],
+            "reason": reason, "conflicts": [], "sections": self.sections_of(doc),
         })
         self._changed(doc)
+
+    def sections_of(self, doc: NotebookDocument) -> list[dict[str, Any]]:
+        from ekara_core.sections import derive_sections
+
+        return derive_sections(doc.snapshot(), self.cell_states(doc.rel))
 
     def on_proposal(self, proposal: dict[str, Any]) -> None:
         """A proposal was created: start its cross-model review (TR-10)."""
@@ -335,8 +341,9 @@ class ProjectService:
             "read_only": doc.read_only,
             "import_hint": doc.import_hint,
             "cells": cells,
-            "states": ex.states(),
+            "states": (states := ex.states()),
             "warnings": ex.warnings(),
+            "sections": ex.sections(states),
             "outputs": outputs,
             "last_runs": {cid: summary(m) for cid, m in last.items() if cid in ids},
             "kernel": ex.status,
@@ -504,6 +511,56 @@ class ProjectService:
         rev = doc.move_cell(id, index)
         self._changed(doc)
         return {"revision": rev}
+
+    # ---- RPC: sections and templates (NB-13, NB-14) --------------------------------------
+
+    def _section(self, doc: NotebookDocument, section_id: str) -> dict[str, Any]:
+        from ekara_core.sections import find_section
+
+        if not isinstance(section_id, str):
+            raise InvalidParams("section_id must be a string")
+        sec = find_section(doc.snapshot(), section_id)
+        if sec is None:
+            raise not_found("section", section_id)
+        return sec
+
+    def rpc_section_run(
+        self, path: str, section_id: str, stop_on_error: bool = True
+    ) -> dict[str, Any]:
+        if not isinstance(stop_on_error, bool):
+            raise InvalidParams("stop_on_error must be a boolean")
+        doc = self.document(path)
+        sec = self._section(doc, section_id)
+        job = self.executor(doc.rel).submit_cells(sec["cell_ids"], actor=dict(USER),
+                                                  stop_on_error=stop_on_error)
+        return {"job_id": job.job_id}
+
+    def rpc_section_move(self, path: str, section_id: str, after: str | None = None) -> dict[str, Any]:
+        doc = self.document(path)
+        sec = self._section(doc, section_id)
+        rev = doc.move_block(sec["cell_ids"], after)
+        self._changed(doc)
+        return {"revision": rev}
+
+    def rpc_section_delete(self, path: str, section_id: str) -> dict[str, Any]:
+        doc = self.document(path)
+        sec = self._section(doc, section_id)
+        rev, deleted = doc.delete_block(sec["cell_ids"])
+        self._changed(doc)
+        return {"revision": rev, "deleted": [cell_dict(c) for c in deleted]}
+
+    def rpc_cells_insert_many(
+        self, path: str, cells: list[dict[str, Any]], after: str | None = None
+    ) -> dict[str, Any]:
+        doc = self.document(path)
+        inserted = doc.insert_many(after, cells)
+        self._changed(doc)
+        return {"cells": [cell_dict(c) for c in inserted], "revision": doc.revision}
+
+    def rpc_templates_list(self) -> list[dict[str, Any]]:
+        from ekara_core.templates import list_templates
+
+        return list_templates()
 
     # ---- RPC: execution ------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 // Pure state transitions for server notifications. The Zustand store applies these; tests call them directly.
 import type {
-  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, ProposedCell,
+  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, PlanEvent, PlanSection, ProposedCell,
   ReviewSummary, RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
 } from "../rpc/types";
 
@@ -22,7 +22,26 @@ export interface NotebookData {
   importHint?: string | null;
 }
 
-export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string };
+export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string } | { type: "plan"; id: string };
+
+/** v0.7 (spec 15, AG-09): an agent plan, several sections proposed at once. */
+export interface PlanData {
+  plan_id: string;
+  turn_id: string;
+  path?: string;
+  title: string;
+  sections: PlanSection[];
+  after: string | null;
+  status: "pending" | "partially_accepted" | "accepted" | "rejected" | "accepting" | "error";
+  /** section keys the core reports as accepted */
+  accepted: string[];
+  /** section keys the user skipped (local until the rest is accepted) */
+  skipped: string[];
+  /** per-section drafts of edited cell sources, shared by the chat card and the notebook ghost */
+  drafts: Record<string, string[]>;
+  review?: ReviewSummary;
+  error?: string;
+}
 
 export interface ProposalData {
   proposal_id: string;
@@ -75,12 +94,22 @@ export interface Data {
   turns: Record<string, TurnData>;
   turnOrder: string[];
   proposals: Record<string, ProposalData>;
+  plans: Record<string, PlanData>;
   files: FileEvent[];
   usageLive: UsageRecord[];
   runs: RunSummary[];
 }
 
-export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, files: [], usageLive: [], runs: [] });
+export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, plans: {}, files: [], usageLive: [], runs: [] });
+
+const planStatus = (s?: string): PlanData["status"] => (s === "accepted" || s === "rejected" || s === "partially_accepted" ? s : "pending");
+export function planFromEvent(e: PlanEvent, prev?: PlanData, status?: string, accepted?: string[]): PlanData {
+  return {
+    plan_id: e.plan_id, turn_id: e.turn_id, path: e.path, title: e.title, sections: e.sections, after: e.after,
+    status: prev && prev.status !== "pending" ? prev.status : planStatus(status), accepted: prev?.accepted.length ? prev.accepted : accepted ?? [],
+    skipped: prev?.skipped ?? [], drafts: prev?.drafts ?? {}, review: prev?.review ?? e.review, error: prev?.error,
+  };
+}
 
 /** Cell state after a run finishes (v0.2 distinguishes interrupted and dead). */
 export function runState(status: RunSummary["status"]): CellState {
@@ -110,6 +139,11 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
       acceptedSources: d.proposals[pr.proposal_id]?.acceptedSources ?? editedSources(pr) };
     items.push({ type: "proposal", id: pr.proposal_id });
   }
+  const plans = { ...d.plans };
+  for (const pl of t.plans ?? []) {
+    plans[pl.plan_id] = planFromEvent({ ...pl, turn_id: t.turn_id, path: pl.path ?? path }, d.plans[pl.plan_id], pl.status, pl.accepted_section_keys);
+    items.push({ type: "plan", id: pl.plan_id });
+  }
   if (t.answer) items.push({ type: "text", text: t.answer });
   const turn = newTurn(t.turn_id, {
     thread_id: th.thread_id, path, message: t.kind === "continuation" ? "" : t.message ?? "", items, tools,
@@ -117,7 +151,7 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
     startedAt: t.started_at ?? t.ts ?? new Date().toISOString(), finishedAt: t.finished_at,
   });
   const exists = !!d.turns[t.turn_id];
-  return { ...d, proposals, turns: { ...d.turns, [t.turn_id]: turn }, turnOrder: exists ? d.turnOrder : [...d.turnOrder, t.turn_id] };
+  return { ...d, proposals, plans, turns: { ...d.turns, [t.turn_id]: turn }, turnOrder: exists ? d.turnOrder : [...d.turnOrder, t.turn_id] };
 }
 
 /** Appends an output, merging consecutive stream chunks of the same name like Jupyter does. */
@@ -241,17 +275,34 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       const prev = d2.proposals[e.proposal_id];
       return { ...d2, proposals: { ...d2.proposals, [e.proposal_id]: { proposal_id: e.proposal_id, turn_id: e.turn_id, cells: e.cells, rationale: e.rationale, status: prev?.status ?? "pending", acceptedCellIds: prev?.acceptedCellIds, review: prev?.review ?? e.review } } };
     }
+    case "agent.plan": {
+      const e = p as Events["agent.plan"];
+      const d2 = patchTurn(d, e.turn_id, (t) => (t.items.some((i) => i.type === "plan" && i.id === e.plan_id) ? t : { ...t, path: t.path ?? e.path, items: [...t.items, { type: "plan", id: e.plan_id }] }));
+      return { ...d2, plans: { ...d2.plans, [e.plan_id]: planFromEvent(e, d2.plans[e.plan_id]) } };
+    }
     case "review.finished": {
       const e = p as Events["review.finished"];
+      if (e.plan_id) {
+        const pl = d.plans[e.plan_id];
+        return pl ? { ...d, plans: { ...d.plans, [e.plan_id]: { ...pl, review: e.review } } } : d;
+      }
+      if (!e.proposal_id) return d;
       const pr = d.proposals[e.proposal_id];
       if (!pr) return d;
       return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, review: e.review } } };
     }
     case "proposal.updated": {
       const e = p as Events["proposal.updated"];
+      if (e.plan_id) {
+        const pl = d.plans[e.plan_id];
+        if (!pl) return d;
+        return { ...d, plans: { ...d.plans, [e.plan_id]: { ...pl, status: planStatus(e.status), accepted: e.accepted_section_keys ?? pl.accepted, error: undefined } } };
+      }
+      if (!e.proposal_id) return d;
       const pr = d.proposals[e.proposal_id];
       if (!pr) return d;
-      return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, status: e.status, acceptedCellIds: e.cell_ids ?? pr.acceptedCellIds } } };
+      const st = e.status === "accepted" || e.status === "rejected" ? e.status : pr.status;
+      return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, status: st, acceptedCellIds: e.cell_ids ?? pr.acceptedCellIds } } };
     }
     case "agent.turn_finished": {
       const e = p as Events["agent.turn_finished"];
@@ -317,6 +368,32 @@ export function ghostAnchors(d: Data, path: string, cells: Cell[]): Record<strin
     }
   }
   return out;
+}
+
+/** Where a plan's ghost block renders: after its `after` cell, or at the end. Only plans with sections left. */
+export function planAnchors(d: Data, path: string, cells: Cell[]): Record<string, PlanData[]> {
+  const out: Record<string, PlanData[]> = {};
+  const ids = new Set(cells.map((c) => c.id));
+  for (const tid of d.turnOrder) {
+    const t = d.turns[tid];
+    if (t.path && t.path !== path) continue;
+    for (const it of t.items) {
+      if (it.type !== "plan") continue;
+      const pl = d.plans[it.id];
+      if (!pl || !planOpen(pl)) continue;
+      const key = pl.after && ids.has(pl.after) ? pl.after : "__end__";
+      (out[key] ??= []).push(pl);
+    }
+  }
+  return out;
+}
+
+/** Sections of a plan still waiting for a decision. */
+export function planOpenSections(pl: PlanData): PlanSection[] {
+  return pl.sections.filter((s) => !pl.accepted.includes(s.section_key) && !pl.skipped.includes(s.section_key));
+}
+export function planOpen(pl: PlanData): boolean {
+  return (pl.status === "pending" || pl.status === "partially_accepted" || pl.status === "accepting" || pl.status === "error") && planOpenSections(pl).length > 0;
 }
 
 /** Folds one event (oldest first) into the per-path index. Server-collapsed entries carry their own count. */

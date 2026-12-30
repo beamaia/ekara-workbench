@@ -11,6 +11,7 @@ import copy
 import hashlib
 import threading
 from pathlib import Path
+from typing import Any
 
 from ekara_core.errors import EkaraError, InvalidParams, not_found
 from ekara_core.notebook.io import load_notebook, save_notebook
@@ -146,6 +147,67 @@ class NotebookDocument:
             self.notebook.cells.insert(index, cell)
             self._bump()
             return cell
+
+    def insert_many(
+        self, after: str | None, cells: list[dict[str, Any]]
+    ) -> list[Cell]:
+        """Insert several cells in order after `after` (None: at the top), as one
+        revision (one autosave, one undo step)."""
+        self._check_writable()
+        if not isinstance(cells, list) or not cells:
+            raise InvalidParams("cells must be a non-empty list")
+        if len(cells) > 500:
+            raise InvalidParams("at most 500 cells at once")
+        prepared = []
+        for i, c in enumerate(cells):
+            if not isinstance(c, dict):
+                raise InvalidParams(f"cells[{i}] must be an object")
+            kind = self._check_kind(c.get("kind"))
+            source = self._check_source(c.get("source", ""))
+            meta = c.get("meta") or {}
+            if not isinstance(meta, dict):
+                raise InvalidParams(f"cells[{i}].meta must be an object")
+            try:
+                check_meta(meta, f"cells[{i}]")
+            except FormatError as e:
+                raise InvalidParams(str(e)) from e
+            prepared.append((kind, source, dict(meta)))
+        with self.lock:
+            ids = {c.id for c in self.notebook.cells}
+            index = 0 if after is None else self.notebook.cells.index(self.cell(after)) + 1
+            new_cells = []
+            for kind, source, meta in prepared:
+                cid = new_cell_id(ids)
+                ids.add(cid)
+                new_cells.append(Cell(id=cid, kind=kind, source=source, meta=meta))  # type: ignore[arg-type]
+            self.notebook.cells[index:index] = new_cells
+            self._bump()
+            return new_cells
+
+    def move_block(self, cell_ids: list[str], after: str | None) -> int:
+        """Move a contiguous block of cells after cell `after` (None: to the top), as
+        one revision. `after` may not be inside the block."""
+        self._check_writable()
+        with self.lock:
+            block = set(cell_ids)
+            if after is not None:
+                self.cell(after)
+                if after in block:
+                    raise InvalidParams("cannot move a section into itself")
+            moving = [c for c in self.notebook.cells if c.id in block]
+            rest = [c for c in self.notebook.cells if c.id not in block]
+            index = 0 if after is None else [c.id for c in rest].index(after) + 1
+            self.notebook.cells = rest[:index] + moving + rest[index:]
+            return self._bump()
+
+    def delete_block(self, cell_ids: list[str]) -> tuple[int, list[Cell]]:
+        """Delete cells as one revision; returns the revision and the deleted cells."""
+        self._check_writable()
+        with self.lock:
+            block = set(cell_ids)
+            deleted = [c for c in self.notebook.cells if c.id in block]
+            self.notebook.cells = [c for c in self.notebook.cells if c.id not in block]
+            return self._bump(), deleted
 
     def update_cell(
         self,

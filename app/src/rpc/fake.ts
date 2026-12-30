@@ -11,6 +11,19 @@ import type {
 } from "./types";
 import { MIME_IMAGE_REF, MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE } from "./types";
 import { profileTable } from "../lib/profile";
+import { deriveSections } from "../lib/sections";
+
+/** v0.7 bundled templates (the core ships these as ekara_core/templates/*.py). */
+const TEMPLATES = [
+  { id: "load", title: "Load data", description: "Read a file into a DataFrame and look at its shape.", cells: [{ kind: "markdown" as const, source: "## Load data" }, { kind: "python" as const, source: 'import pandas as pd\ndf = pd.read_csv("data.csv")\ndf.shape' }, { kind: "python" as const, source: "df.head()" }] },
+  { id: "clean", title: "Clean & validate", description: "Nulls, dtypes and duplicates.", cells: [{ kind: "markdown" as const, source: "## Clean & validate" }, { kind: "python" as const, source: "df.isna().sum()" }, { kind: "python" as const, source: "df.dtypes" }, { kind: "python" as const, source: "df.duplicated().sum()" }] },
+  { id: "eda", title: "Explore (EDA)", description: "Profile, distributions and correlations.", cells: [{ kind: "markdown" as const, source: "## Explore" }, { kind: "python" as const, source: "df.describe()" }, { kind: "python" as const, source: "df.select_dtypes('number').corr()" }] },
+  { id: "train", title: "Train a model", description: "Split, baseline, model.", cells: [{ kind: "markdown" as const, source: "## Train a model" }, { kind: "python" as const, source: "from sklearn.model_selection import train_test_split" }, { kind: "python" as const, source: "baseline = y_train.mean()" }] },
+  { id: "evaluate", title: "Evaluate", description: "Metrics, confusion matrix and errors.", cells: [{ kind: "markdown" as const, source: "## Evaluate" }, { kind: "python" as const, source: "from sklearn.metrics import classification_report" }] },
+  { id: "report", title: "Report", description: "Summary markdown and a chart.", cells: [{ kind: "markdown" as const, source: "## Report" }, { kind: "markdown" as const, source: "Key findings:\n\n- …" }, { kind: "python" as const, source: 'ekara.chart(df, "bar", x=df.columns[0], y=df.columns[1])' }] },
+];
+const PLAN_WORDS = /\b(plan|outline|step by step)\b/i;
+const STEP_WORDS = ["load", "clean", "explore", "model", "evaluate", "report"];
 export { profileTable };
 
 type Handler = (params: any) => unknown;
@@ -160,6 +173,7 @@ export class FakeBackend {
   private turns = new Map<string, Turn>();
   private threads = new Map<string, { thread_id: string; title: string; path: string; turnIds: string[] }>();
   private proposals = new Map<string, Proposal>();
+  private plans = new Map<string, { plan_id: string; turn_id: string; path: string; title: string; sections: { section_key: string; heading: string; purpose: string; cells: { kind: CellKind; source: string }[] }[]; after: string | null; status: string; accepted: string[] }>();
   private files: FileEvent[] = [];
   private usage: UsageRecord[] = [];
   private queue: { path: string; id: string; run_id: string; actor: Actor }[] = [];
@@ -587,6 +601,33 @@ export class FakeBackend {
       }
       end = stream(answer, 320);
       turn.answer = answer;
+    } else if (PLAN_WORDS.test(message) || STEP_WORDS.filter((w) => message.toLowerCase().includes(w)).length >= 2) {
+      // v0.7 mock plan (spec 15): three sections on an existing DataFrame.
+      const table = this.findTable(nb);
+      const name = table?.name ?? "df";
+      tc("notebook_read", { path }, `${nb.cells.length} cells, ${Object.keys(nb.outputs).length} with outputs`, 60);
+      const plan_id = "pl" + hex(8);
+      const last = nb.cells[nb.cells.length - 1];
+      const plan = { plan_id, turn_id, path, title: `Analyse ${name}`, after: last?.id ?? null, status: "pending", accepted: [] as string[], sections: [
+        { section_key: "s1", heading: "## Load and check", purpose: `Check the shape and dtypes of \`${name}\`.`, cells: [{ kind: "python" as CellKind, source: `${name}.info()` }] },
+        { section_key: "s2", heading: "## Explore", purpose: "Summary statistics for every numeric column.", cells: [{ kind: "python" as CellKind, source: `${name}.describe()` }] },
+        { section_key: "s3", heading: "## Summarise", purpose: "The figure the answer will cite.", cells: [{ kind: "python" as CellKind, source: `len(${name})` }] },
+      ] };
+      this.plans.set(plan_id, plan);
+      const tcid = "tc" + hex(6);
+      this.later(300, () => this.emit("agent.tool_call", { turn_id, tool_call_id: tcid, name: "propose_plan", input: { title: plan.title, sections: plan.sections.length }, status: "running" }));
+      this.later(420, () => {
+        const author_family = this.settings.model.split("/")[0];
+        const review_id = "rv" + hex(6);
+        const rv = this.settings.review_model;
+        this.emit("agent.plan", { turn_id, plan_id, path, title: plan.title, sections: plan.sections, after: plan.after, review: { review_id, status: "pending", author_family, independent: false } });
+        this.emit("agent.tool_call", { turn_id, tool_call_id: tcid, name: "propose_plan", input: { title: plan.title, sections: plan.sections.length }, status: "done", result_summary: "3 sections proposed" });
+        this.later(1200, () => this.emit("review.finished", { plan_id, review: rv
+          ? { review_id, status: "done", verdict: "ok", findings: [], reviewer_model: rv, reviewer_family: rv.split("/")[0], author_family, independent: rv.split("/")[0] !== author_family }
+          : { review_id, status: "unavailable", reason: "No review model is set.", author_family, independent: false } }));
+      });
+      turn.answer = "I proposed a plan with 3 sections. Accept all, or section by section.";
+      end = stream(turn.answer, 520);
     } else {
       const table = this.findTable(nb);
       tc("notebook_read", { path }, `${nb.cells.length} cells, ${Object.keys(nb.outputs).length} with outputs`, 60);
@@ -817,6 +858,77 @@ export class FakeBackend {
         this.pendingContinuation.set(proposal_id, { thread_id: this.turns.get(p.turn_id)!.thread_id, path: p.path, run_ids: runIds });
       }
       return { cells: structuredClone(cells), revision, job_id };
+    },
+    "section.run": ({ path, section_id }) => {
+      const nb = this.nb(path);
+      const sec = deriveSections(nb.cells, nb.states).find((x) => x.id === section_id);
+      if (!sec) throw Object.assign(new Error(`no such section: ${section_id}`), { kind: "not_found" });
+      return this.enqueue(path, sec.cell_ids.filter((id) => nb.cells.find((c) => c.id === id)?.kind !== "markdown"), { kind: "user" });
+    },
+    "section.move": ({ path, section_id, after }) => {
+      this.writable(path);
+      const nb = this.nb(path);
+      const sec = deriveSections(nb.cells, nb.states).find((x) => x.id === section_id);
+      if (!sec) throw Object.assign(new Error(`no such section: ${section_id}`), { kind: "not_found" });
+      if (after && sec.cell_ids.includes(after)) throw Object.assign(new Error("a section cannot move into itself"), { code: -32602 });
+      const block = nb.cells.filter((c) => sec.cell_ids.includes(c.id));
+      nb.cells = nb.cells.filter((c) => !sec.cell_ids.includes(c.id));
+      const idx = after === null ? 0 : nb.cells.findIndex((c) => c.id === after) + 1;
+      nb.cells.splice(idx, 0, ...block);
+      return { revision: this.bump(nb) };
+    },
+    "section.delete": ({ path, section_id }) => {
+      this.writable(path);
+      const nb = this.nb(path);
+      const sec = deriveSections(nb.cells, nb.states).find((x) => x.id === section_id);
+      if (!sec) throw Object.assign(new Error(`no such section: ${section_id}`), { kind: "not_found" });
+      const deleted = nb.cells.filter((c) => sec.cell_ids.includes(c.id));
+      nb.cells = nb.cells.filter((c) => !sec.cell_ids.includes(c.id));
+      return { revision: this.bump(nb), deleted: structuredClone(deleted) };
+    },
+    "cells.insert_many": ({ path, after, cells }) => {
+      this.writable(path);
+      const nb = this.nb(path);
+      const made: Cell[] = cells.map((c) => ({ id: newCellId(), kind: c.kind, source: c.source, meta: { ...(c.meta ?? {}) } }));
+      const idx = after === null ? 0 : nb.cells.findIndex((c) => c.id === after) + 1;
+      nb.cells.splice(idx <= 0 && after !== null ? nb.cells.length : idx, 0, ...made);
+      for (const c of made) nb.states[c.id] = c.kind === "markdown" ? "ok" : "never_run";
+      return { cells: structuredClone(made), revision: this.bump(nb) };
+    },
+    "templates.list": () => structuredClone(TEMPLATES),
+    "plan.accept": ({ plan_id, section_keys, edits, run }) => {
+      const pl = this.plans.get(plan_id);
+      if (!pl) throw Object.assign(new Error(`no such plan: ${plan_id}`), { kind: "not_found" });
+      if (pl.status === "accepted" || pl.status === "rejected") throw Object.assign(new Error(`plan already ${pl.status}`), { kind: "conflict" });
+      this.writable(pl.path);
+      const nb = this.nb(pl.path);
+      const keys = (section_keys ?? pl.sections.map((x) => x.section_key)).filter((k) => !pl.accepted.includes(k));
+      const made: Cell[] = [];
+      for (const sec of pl.sections.filter((x) => keys.includes(x.section_key))) {
+        made.push({ id: newCellId(), kind: "markdown", source: sec.heading, meta: { actor: `agent:${this.settings.model}` } });
+        sec.cells.forEach((c, i) => {
+          const e = edits?.[sec.section_key]?.find((x) => x.index === i);
+          made.push({ id: newCellId(), kind: c.kind, source: e ? e.source : c.source, meta: { actor: e ? "user (edited agent proposal)" : `agent:${this.settings.model}` } });
+        });
+      }
+      // Accepted sections go in one block, after the plan's insertion point (or after what was accepted before).
+      const anchor = pl.accepted.length ? (nb.cells.filter((c) => (c.meta.plan as string | undefined) === plan_id).pop()?.id ?? pl.after) : pl.after;
+      for (const c of made) c.meta.plan = plan_id;
+      const idx = anchor ? nb.cells.findIndex((c) => c.id === anchor) + 1 : nb.cells.length;
+      nb.cells.splice(idx <= 0 ? nb.cells.length : idx, 0, ...made);
+      for (const c of made) nb.states[c.id] = c.kind === "markdown" ? "ok" : "never_run";
+      pl.accepted = [...pl.accepted, ...keys];
+      pl.status = pl.accepted.length >= pl.sections.length ? "accepted" : "partially_accepted";
+      this.emit("proposal.updated", { plan_id, status: pl.status as "accepted" | "partially_accepted", accepted_section_keys: pl.accepted });
+      const revision = this.bump(nb);
+      let job_id: string | undefined;
+      if (run) job_id = this.enqueue(pl.path, made.filter((c) => c.kind !== "markdown").map((c) => c.id), this.agentActor()).job_id;
+      return { cells: structuredClone(made), revision, job_id };
+    },
+    "plan.reject": ({ plan_id }) => {
+      const pl = this.plans.get(plan_id);
+      if (pl) { pl.status = "rejected"; this.emit("proposal.updated", { plan_id, status: "rejected", accepted_section_keys: pl.accepted }); }
+      return {};
     },
     "proposal.reject": ({ proposal_id }) => {
       const p = this.proposals.get(proposal_id);
