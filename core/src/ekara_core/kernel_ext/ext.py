@@ -588,6 +588,8 @@ def profile_frame(df, column=None):
             if len(vals):
                 entry.update(min=_num(vals.min()), max=_num(vals.max()),
                              mean=_num(vals.mean()), std=_num(vals.std()))
+                q = vals.quantile([0.25, 0.5, 0.75])
+                entry.update(p25=_num(q.iloc[0]), p50=_num(q.iloc[1]), p75=_num(q.iloc[2]))
                 finite = vals[np.isfinite(vals)]
                 if len(finite):
                     counts, edges = np.histogram(finite, bins=HIST_BINS)

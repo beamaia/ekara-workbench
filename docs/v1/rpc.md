@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.4)
+# Ekara v1 RPC contract (v0.5)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -42,6 +42,7 @@ Extra output MIME types, produced by the kernel extension:
 | `server.hello` | – | `{version, project: {root, name}, notebooks: string[], settings: Settings}` |
 | `project.notebooks` | – | `string[]` |
 | `notebook.create` | `{path}` | `NotebookView` |
+| `notebook.import` | `{path: "<x>.ipynb", dst?: "<x>.py", overwrite?: boolean}` | `NotebookView` of the new `.py` (v0.5; see below) |
 | `notebook.open` | `{path}` | `NotebookView = {path, revision, cells: Cell[], states: {[id]: CellState}, warnings: {[id]: string[]}, outputs: {[id]: Output[]}, last_runs: {[id]: RunSummary}, kernel}` |
 | `cell.insert` | `{path, after: string\|null, kind, source}` | `{cell: Cell, revision}` |
 | `cell.update` | `{path, id, source?, kind?, meta?: {[key]: string\|null}}` | `{revision}` (v0.2 `meta`: `null` deletes a key; F4 rules; `id` cannot be set; a SQL `as` must be a valid identifier) |
@@ -172,6 +173,7 @@ interface Profile {
   run_id?: string                                   // only with record: true
   columns: {name: string; dtype: string; nulls: number; null_pct: number; distinct: number|null;
             min?: number|string; max?: number|string; mean?: number; std?: number;
+            p25?: number; p50?: number; p75?: number;    // v0.5: numeric columns, full data only
             top?: [unknown, number][]; histogram?: {bins: number[]; counts: number[]}}[]
 }
 
@@ -214,6 +216,15 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.5 (backend round 6)
+
+- **`notebook.import {path, dst?, overwrite?}`** converts an `.ipynb` in the project to a percent-format `.py` (default `dst`: the same path with `.py`) and returns its `NotebookView`.
+  - Cell ids, kinds and sources come over as `ekara convert` does. The `.ipynb` outputs are kept in the output store under the input hashes of the written file, so the view shows them for every cell that has not run here, as long as its code and inputs are unchanged.
+  - An existing `dst` is refused with `exists` unless `overwrite: true`. A `dst` not ending in `.py`, or a `path` not ending in `.ipynb`, is `-32602`; an unreadable notebook is `format_error`; paths outside the project are `path_outside_root`.
+  - A file event (`op: "create"`, or `"modify"` when overwriting) is logged with `imported_from: "<x>.ipynb"`.
+- **`data.profile`** numeric columns gain `p25`, `p50` and `p75` (linear interpolation, like pandas). They are computed from the full frame (`source: "kernel"`, or `"output"` when the stored output holds every row) and left out for `"output_sample"`, rather than guessed.
+- `NotebookView.outputs` also shows outputs from the output store (imported or converted notebooks) for cells with no run, while their input hash is unchanged.
 
 ## Round 5 notes (no shape changes; still v0.4)
 

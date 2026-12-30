@@ -25,7 +25,7 @@ from ekara_core.project.executor import USER, KernelExecutor
 from ekara_core.project.paths import resolve_in_root, to_rel
 from ekara_core.project.runs import RunIndex, summary
 from ekara_core.project.settings import SettingsStore
-from ekara_core.store import RunLog
+from ekara_core.store import OutputStore, RunLog
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,7 @@ class ProjectService:
             pass
         self.bus = EventBus()
         self.runlog = RunLog(self.state_dir / "runlog.jsonl")
+        self.outputs_store = OutputStore(self.state_dir / "outputs")
         self.runs = RunIndex(self.state_dir)
         self._lock = threading.RLock()
         self._docs: dict[str, NotebookDocument] = {}
@@ -313,7 +314,8 @@ class ProjectService:
             cells = [cell_dict(c) for c in doc.cells]
             revision = doc.revision
         ids = {c["id"] for c in cells}
-        outputs = {cid: o for cid, o in doc.file_outputs.items() if cid in ids}
+        outputs = self._cached_outputs(doc, ids - set(last))
+        outputs.update({cid: o for cid, o in doc.file_outputs.items() if cid in ids})
         outputs.update(
             {cid: self.runs.outputs(m["run_id"]) for cid, m in last.items() if cid in ids}
         )
@@ -327,6 +329,27 @@ class ProjectService:
             "last_runs": {cid: summary(m) for cid, m in last.items() if cid in ids},
             "kernel": ex.status,
         }
+
+    def _cached_outputs(self, doc: NotebookDocument, ids: set[str]) -> dict[str, list[dict]]:
+        """Outputs kept in the output store for cells that never ran here (imported
+        from an .ipynb, or converted with `ekara convert`), shown only while the
+        cell's code and inputs are unchanged."""
+        if not ids:
+            return {}
+        from ekara_core.graph import build_graph, input_hashes
+
+        nb = doc.snapshot()
+        try:
+            hashes = input_hashes(nb, build_graph(nb))
+        except Exception:  # noqa: BLE001 - a view never fails on cached outputs
+            return {}
+        out = {}
+        for cid in ids:
+            if cid in hashes:
+                saved = self.outputs_store.load(cid, hashes[cid])
+                if saved:
+                    out[cid] = saved
+        return out
 
     # ---- RPC: server and project -------------------------------------------------------
 
@@ -368,6 +391,59 @@ class ProjectService:
         if self.files is not None:
             self.files.record_user_event("create", abs_path)
         return self.notebook_view(self.document(rel))
+
+    def rpc_notebook_import(
+        self, path: str, dst: str | None = None, overwrite: bool = False
+    ) -> dict[str, Any]:
+        """Import an .ipynb as a percent-format .py, keeping its outputs in the output
+        store the way `ekara convert` does. Returns the new notebook's view."""
+        import nbformat
+
+        from ekara_core.graph import build_graph, input_hashes
+        from ekara_core.notebook.io import load_notebook
+        from ekara_core.notebook.ipynb import ipynb_to_notebook
+        from ekara_core.notebook.model import FormatError
+
+        if not isinstance(overwrite, bool):
+            raise InvalidParams("overwrite must be a boolean")
+        src_rel, src = self._rel(path)
+        if src.suffix != ".ipynb":
+            raise InvalidParams("path must be an .ipynb file")
+        if not src.is_file():
+            raise not_found("notebook", src_rel)
+        dst_rel, dst_abs = self._rel(dst) if dst else self._rel(Path(src_rel).with_suffix(".py").as_posix())
+        if dst_abs.suffix != ".py":
+            raise InvalidParams("dst must end in .py")
+        existed = dst_abs.exists()
+        if existed and not overwrite:
+            raise EkaraError("exists", f"file already exists: {dst_rel} (pass overwrite: true)",
+                             path=dst_rel)
+        if existed and not dst_abs.is_file():
+            raise EkaraError("exists", f"not a file: {dst_rel}", path=dst_rel)
+        try:
+            node = nbformat.read(src, as_version=4)
+            nb, outputs = ipynb_to_notebook(node)
+        except Exception as e:
+            raise EkaraError("format_error", f"{src_rel}: not a valid notebook: {e}", path=src_rel) from e
+        self.forget_document(dst_rel)
+        dst_abs.parent.mkdir(parents=True, exist_ok=True)
+        if self.files is not None:
+            self.files.expect_own_write(dst_abs)
+        try:
+            save_notebook(nb, dst_abs)
+        except FormatError as e:
+            raise EkaraError("format_error", str(e), path=src_rel) from e
+        if outputs:
+            # Keyed by the input hashes of the file as written (as `ekara convert`).
+            written = load_notebook(dst_abs)
+            hashes = input_hashes(written, build_graph(written))
+            for cell_id, cell_outputs in outputs.items():
+                if cell_id in hashes:
+                    self.outputs_store.save(cell_id, hashes[cell_id], cell_outputs)
+        if self.files is not None:
+            self.files.record_user_event("modify" if existed else "create", dst_abs,
+                                         imported_from=src_rel)
+        return self.notebook_view(self.document(dst_rel))
 
     def rpc_notebook_open(self, path: str) -> dict[str, Any]:
         return self.notebook_view(self.document(path))
@@ -592,6 +668,11 @@ class ProjectService:
             except KeyError as e:
                 raise EkaraError("not_found", f"column not found: {column}") from e
             complete = table["shape"][0] == len(frame)
+            if not complete:
+                # Quantiles of a sample would be guesses: leave them out.
+                for col in result["columns"]:
+                    for k in ("p25", "p50", "p75"):
+                        col.pop(k, None)
             result.update(source="output" if complete else "output_sample",
                           sample_rows=len(frame), total_rows=table["shape"][0])
             if table.get("name"):
