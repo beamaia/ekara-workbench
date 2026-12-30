@@ -69,7 +69,8 @@ def test_table_rowcount_chart_sql(project):
         assert desc["rows"][0][0] == "count"
 
         spec = fin["c000004"]["outputs"][0]["data"][VEGA]
-        assert spec["encoding"]["x"] == {"field": "k", "type": "nominal", "sort": "-y"}
+        # k is a, b, c, d: already in order, so the data order is kept (DA-rc-02)
+        assert spec["encoding"]["x"] == {"field": "k", "type": "nominal", "sort": None}
         assert spec["encoding"]["color"]["type"] == "nominal"
         assert len(spec["data"]["values"]) == 4
 

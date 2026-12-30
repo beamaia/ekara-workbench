@@ -387,8 +387,79 @@ def _vl_type(series):
     return "nominal"
 
 
-def _apply_sort(enc, mark, sort):
-    """Sort the category axis of a bar chart (DES-r1-03)."""
+_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august",
+           "september", "october", "november", "december"]
+_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_CALENDAR_WORDS = set(_MONTHS) | set(_WEEKDAYS) | {m[:3] for m in _MONTHS} | {
+    d[:3] for d in _WEEKDAYS} | {"sept", "tues", "thur", "thurs"}
+_PERIOD = re.compile(
+    r"^(\d{4}([-/.]\d{1,2}([-/.]\d{1,2})?)?"          # 2026, 2026-01, 2026-01-15
+    r"|\d{4}[-/ ]?[qh][1-4]|[qh][1-4][-/ ]?\d{4}"     # 2026-Q1, Q1 2026, 2026H2
+    r"|\d{4}-?w\d{1,2}|w\d{1,2}[-/ ]?\d{4}"           # 2026-W05
+    r"|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}"               # 15/01/2026
+    r"|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[ t]\d{1,2}:\d{2}.*"  # datetimes
+    r"|[qh][1-4]|fy\d{2,4}(-?[qh][1-4])?)$",
+    re.IGNORECASE,
+)
+
+
+def _calendar_word(value):
+    """'Jan', 'january 2026', '2026 Jan', 'Mon' -> True."""
+    words = [w for w in re.split(r"[\s,/-]+", value.strip().lower()) if w]
+    names = [w.rstrip(".") for w in words if not w.isdigit()]
+    return bool(names) and all(n in _CALENDAR_WORDS for n in names)
+
+
+def _numeric_string(value):
+    try:
+        float(value.replace(",", ""))
+    except ValueError:
+        return False
+    return True
+
+
+def _keeps_data_order(data, cat_field, val_field):
+    """Whether a category axis already has a meaningful order (DA-rc-02).
+
+    Only unordered categories are sorted by value. Dates and periods, month and
+    weekday names, numbers in strings, ordered categoricals, and columns that are
+    already sorted keep the data order: a wrong re-order misleads, a missing sort
+    only looks plain. When in doubt, the data order is kept."""
+    import pandas as pd
+
+    try:
+        col = data[cat_field]
+    except KeyError:
+        return True
+    if isinstance(col.dtype, pd.CategoricalDtype) and col.dtype.ordered:
+        return True
+    uniques = list(pd.unique(col.dropna()))
+    if len(uniques) < 3:
+        return True
+    texts = [str(v).strip() for v in uniques]
+    if all(_numeric_string(t) for t in texts):
+        return True
+    if all(_PERIOD.match(t) or _calendar_word(t) for t in texts):
+        return True
+    try:  # the categories are already in order (sorted by the user, or a range)
+        ordered = pd.Series(uniques)
+        if ordered.is_monotonic_increasing or ordered.is_monotonic_decreasing:
+            return True
+    except TypeError:
+        return True  # mixed types: no safe judgement
+    try:  # already sorted by value
+        values = data[val_field].dropna()
+        if len(values) > 1 and (values.is_monotonic_increasing or values.is_monotonic_decreasing):
+            return True
+    except (KeyError, TypeError):
+        return True
+    return False
+
+
+def _apply_sort(enc, mark, sort, data=None):
+    """Sort the category axis of a bar chart by value (DES-r1-03), but only for
+    unordered categories (see `_keeps_data_order`). `sort=` overrides either way:
+    `sort=None` keeps the data order, any Vega-Lite sort is applied as given."""
     mark_type = mark.get("type") if isinstance(mark, dict) else mark
     for cat, val in (("x", "y"), ("y", "x")):
         c, v = enc.get(cat), enc.get(val)
@@ -397,10 +468,14 @@ def _apply_sort(enc, mark, sort):
         if c.get("type") != "nominal" or v.get("type") != "quantitative":
             continue
         if sort is _DEFAULT_SORT:
-            if mark_type == "bar":
+            if mark_type != "bar":
+                return
+            if data is not None and _keeps_data_order(data, c.get("field"), v.get("field")):
+                c["sort"] = None  # Vega-Lite's null: the order of the data
+            else:
                 c["sort"] = f"-{val}"
-        elif sort is not None:
-            c["sort"] = sort
+        else:
+            c["sort"] = sort  # None keeps the data order
         return
 
 
@@ -491,7 +566,7 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None,
         enc[channel] = {"field": name, "type": types_.get(t.upper(), None) or _vl_type(data[name])}
     for channel, value in encoding.items():
         enc[channel] = value
-    _apply_sort(enc, mark, sort)
+    _apply_sort(enc, mark, sort, data)
     truncated = len(data) > CHART_MAX_ROWS
     values = json.loads(
         data.head(CHART_MAX_ROWS).to_json(orient="records", date_format="iso", double_precision=15, default_handler=str)

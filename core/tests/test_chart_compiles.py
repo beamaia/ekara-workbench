@@ -53,6 +53,12 @@ def all_specs():
     for sort in (None, "x", "-x", ["b", "a"]):
         specs.append((f"bar sort={sort}", ext.chart(m, mark="bar", x="p", y="n", sort=sort).to_dict()))
     specs.append(("horizontal bars", ext.chart(m, mark="bar", x="n", y="p").to_dict()))
+    regions = pd.DataFrame({"c": ["North", "Central", "South", "East"], "v": [3.0, 9.0, 1.0, 7.0]})
+    months = pd.DataFrame({"c": ["2026-03", "2026-01", "2026-02", "2026-04"], "v": [3.0, 9.0, 1.0, 7.0]})
+    for df, name in ((regions, "regions"), (months, "months")):
+        for text in (None, True):
+            specs.append((f"{name} bars text={text}", ext.chart(
+                df, mark="bar", x="c", y="v", color="v" if text else None, text=text).to_dict()))
     specs.append(("series input", ext.chart(m.set_index("p")["n"], mark="bar", x="p", y="n").to_dict()))
     return specs
 
@@ -80,15 +86,62 @@ def test_heatmap_labels_resolve_colour_independently():
     assert labels[1] == "white" and labels[9] == "black"
 
 
-def test_bars_sort_by_value_by_default():
-    """DES-r1-03: nominal bars sort by value; ordinal and temporal keep their order."""
+def _bars(cat, values=None, **kw):
+    df = pd.DataFrame({"c": cat, "v": values if values is not None else [3.0, 9.0, 1.0, 7.0][:len(cat)]})
+    return ext.chart(df, mark="bar", x="c", y="v", **kw).to_dict()["encoding"]["x"]
+
+
+def test_unordered_categories_sort_by_value():
+    """DES-r1-03: plain categories are sorted by value, largest first."""
+    assert _bars(["North", "Central", "South", "East"])["sort"] == "-y"
+    df = pd.DataFrame({"c": ["North", "Central", "South"], "v": [2.0, 5.0, 1.0]})
+    assert ext.chart(df, mark="bar", x="v", y="c").to_dict()["encoding"]["y"]["sort"] == "-x"
+
+
+@pytest.mark.parametrize("cat", [
+    ["2026-01", "2026-02", "2026-03", "2026-04"],          # ISO months
+    ["2026-04", "2026-01", "2026-03", "2026-02"],          # ...in any order
+    ["2026-Q1", "2026-Q2", "2026-Q3", "2026-Q4"],          # quarters
+    ["Q3 2026", "Q1 2026", "Q4 2026", "Q2 2026"],
+    ["2026-01-15", "2026-01-16", "2026-01-17", "2026-01-18"],
+    ["2026-W05", "2026-W06", "2026-W07", "2026-W08"],
+    ["Jan", "Feb", "Mar", "Apr"],                          # month names
+    ["March", "January", "April", "February"],
+    ["Jan 2026", "Feb 2026", "Mar 2026", "Apr 2026"],
+    ["Mon", "Tue", "Wed", "Thu"],                          # weekdays
+    ["Friday", "Monday", "Sunday", "Tuesday"],
+    ["1", "10", "2.5", "7"],                               # numbers in strings
+    ["a", "b", "c", "d"],                                  # already sorted by the user
+    ["only", "two"],                                       # too few to judge
+])
+def test_ordered_looking_categories_keep_data_order(cat):
+    """DA-rc-02: a wrong re-order misleads; keep the data order when in doubt."""
+    enc = _bars(cat)
+    assert "sort" in enc and enc["sort"] is None
+
+
+def test_ordered_categorical_and_presorted_values_keep_order():
+    cat = pd.Categorical(["low", "high", "mid", "low"], categories=["low", "mid", "high"], ordered=True)
+    df = pd.DataFrame({"c": cat, "v": [1.0, 3.0, 2.0, 1.5]})
+    assert ext.chart(df, mark="bar", x="c", y="v").to_dict()["encoding"]["x"]["sort"] is None
+    by_value = _bars(["North", "Central", "South", "East"], [9.0, 7.0, 3.0, 1.0])
+    assert by_value["sort"] is None  # the user sorted by value already
+    plain = pd.Categorical(["North", "Central", "South", "East"])  # unordered categorical
+    df = pd.DataFrame({"c": plain, "v": [3.0, 9.0, 1.0, 7.0]})
+    assert ext.chart(df, mark="bar", x="c", y="v").to_dict()["encoding"]["x"]["sort"] == "-y"
+
+
+def test_explicit_sort_wins_both_ways():
+    assert _bars(["2026-01", "2026-02", "2026-03", "2026-04"], sort="-y")["sort"] == "-y"
+    assert _bars(["North", "Central", "South", "East"], sort=None)["sort"] is None
+    assert _bars(["North", "Central", "South", "East"], sort="x")["sort"] == "x"
+
+
+def test_sort_applies_to_bars_on_nominal_axes_only():
     m, s = _frames()["matrix"], _frames()["series"]
-    assert ext.chart(m, mark="bar", x="p", y="n").to_dict()["encoding"]["x"]["sort"] == "-y"
-    assert ext.chart(m, mark="bar", x="n", y="p").to_dict()["encoding"]["y"]["sort"] == "-x"
-    assert "sort" not in ext.chart(m, mark="bar", x="p", y="n", sort=None).to_dict()["encoding"]["x"]
-    assert ext.chart(m, mark="bar", x="p", y="n", sort="x").to_dict()["encoding"]["x"]["sort"] == "x"
     assert "sort" not in ext.chart(m, mark="bar", x="p:O", y="n").to_dict()["encoding"]["x"]
     assert "sort" not in ext.chart(s, mark="bar", x="x", y="y").to_dict()["encoding"]["x"]
-    assert "sort" not in ext.chart(m, mark="point", x="p", y="n").to_dict()["encoding"]["x"]
-    labelled = ext.chart(m, mark="bar", x="p", y="n", color="n", text=True).to_dict()
+    df = pd.DataFrame({"c": ["North", "Central", "South", "East"], "v": [3.0, 9.0, 1.0, 7.0]})
+    assert "sort" not in ext.chart(df, mark="point", x="c", y="v").to_dict()["encoding"]["x"]
+    labelled = ext.chart(df, mark="bar", x="c", y="v", color="v", text=True).to_dict()
     assert labelled["encoding"]["x"]["sort"] == "-y"  # shared by both layers
