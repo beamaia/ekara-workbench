@@ -56,3 +56,18 @@ No other new blocker or major finding.
 - "modified" label after reload (CV-r3-03).
 - Agent vision checked with a real provider (not testable here).
 - Video and tensor viewers, a GPU and training-job view, and a choice of kernel environment.
+
+## Final check
+
+Tested `v1-app` at HEAD `d44e78d`. Fresh project `/tmp/claude-0/-home-user/be36612a-3131-515d-8bdd-de83e8baaf7e/scratchpad/qa/cv-final/project`, port 8773, `env -u MATPLOTLIBRC`, Chromium 1440x900. Screenshots are in `/tmp/claude-0/-home-user/be36612a-3131-515d-8bdd-de83e8baaf7e/scratchpad/qa/cv-final/shots/`, scripts in `/tmp/claude-0/-home-user/be36612a-3131-515d-8bdd-de83e8baaf7e/scratchpad/qa/cv-final/scripts/`. This section replaces the verdict at the top.
+
+### SHIP
+
+**CV-rc-01 is fixed.** No blocker or major finding remains from this check.
+
+- **Lightbox.** After a click, a drag, a double-click and a click on the footer, focus stayed in the dialog. In all four cases the arrows stepped between images, `1`, `+` and `0` zoomed, and Esc closed the viewer. `d d a b m y s Enter x j k Shift+Enter` left the cell list and the `.py` file (checksum) unchanged, with the viewer still open.
+- **Other overlays.** The same keys left both unchanged in the run drawer, the file drawer (a checkpoint, and a stored image opened with "Show in files"), the command palette (Ctrl+K) and Settings. Esc closed each. A shorter set (`d d a b m`) also changed nothing with the palette (opened by its button), a file's action menu, the Restart dialog and the model menu open.
+- **Delete and Undo.** With nothing open, `d d` still deletes, shows "Cell deleted · Undo", and Undo puts the source back in the same place.
+- **Gallery and heatmap.** All 200 thumbnails decode at 256 px and the final print is kept. The labelled confusion matrix and the zero-value heatmap render with all labels in light and dark.
+
+**Minor, for v1.1.** Undo restores the cell under a new id (`few` came back as `cb068bf`), and the restored cell has not run.
