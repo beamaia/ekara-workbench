@@ -85,6 +85,7 @@ export function NotebookPane() {
   const createNotebook = useApp((s) => s.createNotebook);
   const setImportOpen = useApp((s) => s.setImportOpen);
   const importIpynb = useApp((s) => s.importIpynb);
+  const project = useApp((s) => s.hello?.project.name ?? "");
   const [confirmRestart, setConfirmRestart] = useState(false);
   const ghosts = useMemo(() => (nb && path ? ghostAnchors({ turns, turnOrder, proposals } as never, path, nb.cells) : {}), [nb, path, turns, turnOrder, proposals]);
 
@@ -115,17 +116,23 @@ export function NotebookPane() {
   const busy = nb.kernel === "busy" || (counts.running ?? 0) > 0 || (counts.queued ?? 0) > 0;
   return (
     <div className="nb">
+      {confirmRestart && <RestartDialog path={path} onClose={() => setConfirmRestart(false)} onRestart={() => void restart()} />}
+      <div className="nb-scroll" id="nb-scroll">
+      {/* Sticky, translucent toolbar (Night shift): breadcrumb, saved state, Restart, Interrupt, Run all. */}
       <div className="nb-toolbar">
-        <Icon name="notebook" size={15} />
-        <span className="nb-path" data-testid="notebook-path">{path}</span>
-        <span className="nb-saved hint" data-testid="save-state">{nb.readOnly ? "read-only" : pending ? "saving…" : "saved"}</span>
+        <span className="nb-crumb">
+          <span className="nb-crumb-project">{project}</span>
+          <span className="nb-crumb-sep" aria-hidden>/</span>
+          <span className="nb-path" data-testid="notebook-path">{path}</span>
+        </span>
+        <span className={`nb-saved${nb.readOnly ? " ro" : pending ? "" : " ok"}`} data-testid="save-state">{nb.readOnly ? "read-only" : pending ? "saving…" : "saved"}</span>
         <span className="nb-counts">
           {(["error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k.replace("_", " ")}</span> : null)}
           {nWarn > 0 && <span className="pill s-stale" title={nWarn === 1 ? "1 cell uses a name that a cell further down defines" : `${nWarn} cells use names that cells further down define`}><Icon name="alert" size={10} /> {nWarn} defined below</span>}
         </span>
-        <button type="button" className="btn sm" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom" aria-label="Run all"><Icon name="play" size={11} /> <span className="btn-label">Run all</span></button>
-        <button type="button" className="btn sm" onClick={() => void interrupt()} disabled={!busy} title="Interrupt the running cell (keeps kernel state)" aria-label="Interrupt" data-testid="interrupt"><Icon name="stop" size={10} /> <span className="btn-label">Interrupt</span></button>
         <button type="button" className="btn sm" onClick={() => setConfirmRestart(true)} title="Restart the kernel" aria-label="Restart" data-testid="restart"><Icon name="restart" size={12} /> <span className="btn-label">Restart</span></button>
+        <button type="button" className="btn sm" onClick={() => void interrupt()} disabled={!busy} title="Interrupt the running cell (keeps kernel state)" aria-label="Interrupt" data-testid="interrupt"><Icon name="stop" size={10} /> <span className="btn-label">Interrupt</span></button>
+        <button type="button" className="btn sm primary" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom" aria-label="Run all"><Icon name="play" size={11} /> <span className="btn-label">Run all</span></button>
       </div>
       {nb.readOnly && (
         // MLE-rc-01: Ekara never rewrites an .ipynb; running is fine, editing goes through an import.
@@ -136,8 +143,6 @@ export function NotebookPane() {
           <button type="button" className="btn sm primary" data-testid="import-as-py" onClick={() => void importIpynb(path)}><Icon name="download" size={12} /> Import as {nb.importHint ?? ".py"}</button>
         </div>
       )}
-      {confirmRestart && <RestartDialog path={path} onClose={() => setConfirmRestart(false)} onRestart={() => void restart()} />}
-      <div className="nb-scroll" id="nb-scroll">
         <div className="nb-cells">
           {nb.cells.length === 0 && <div className="empty"><strong>Empty notebook</strong><span>Add a cell to start.</span></div>}
           {nb.cells.map((c, i) => (

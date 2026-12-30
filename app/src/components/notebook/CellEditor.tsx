@@ -14,8 +14,8 @@ import type { CellKind } from "../../rpc/types";
 // All colours are token variables, so the editor follows the theme with no reconfiguration.
 const ekTheme = EditorView.theme({
   "&": { backgroundColor: "transparent", color: "var(--ek-code-variable)", fontSize: "var(--ek-fs-code)" },
-  ".cm-content": { fontFamily: "var(--ek-font-mono)", padding: "8px 0", caretColor: "var(--ek-code-cursor)", lineHeight: "1.6" },
-  ".cm-line": { padding: "0 12px" },
+  ".cm-content": { fontFamily: "var(--ek-font-mono)", padding: "11px 0", caretColor: "var(--ek-code-cursor)", lineHeight: "var(--ek-lh-code)" },
+  ".cm-line": { padding: "0 14px" },
   "&.cm-focused": { outline: "none" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--ek-code-cursor)", borderLeftWidth: "1.5px" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--ek-code-selection) !important" },

@@ -5,7 +5,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { join } from "node:path";
-import { startServer, SHOTS, type Server } from "./server";
+import { startServer, SHOTS, pinFiles, type Server } from "./server";
 
 let server: Server;
 test.beforeAll(async () => { server = await startServer(); });
@@ -46,7 +46,10 @@ for (const theme of ["light", "dark"] as const) {
   test(`axe: every panel in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     await setup(page, `a11y-${theme}.py`);
+    // Night shift: dark is the default; pick the theme under test explicitly.
+    await page.getByTestId(`theme-${theme}`).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await pinFiles(page);
     const out: string[] = [];
     out.push(...await scan(page, "main"));
     for (const tab of ["context", "usage", "runlog"]) {
@@ -56,7 +59,18 @@ for (const theme of ["light", "dark"] as const) {
     }
     await page.getByTestId("scratch-tab").click();
     out.push(...await scan(page, "scratch"));
-    await page.getByRole("tab", { name: /Files/ }).click();
+    await page.getByRole("tab", { name: /Files/ }).first().click();
+    // The rail's other flyouts (Activity, Run log, Usage) and the bottom Files tab.
+    for (const v of ["activity", "runlog", "usage"]) {
+      await page.getByTestId(`rail-${v}`).click();
+      await page.waitForTimeout(300);
+      out.push(...await scan(page, `flyout ${v}`));
+    }
+    await page.getByTestId("rail-files").click();
+    await page.getByTestId("tab-files").click();
+    await page.waitForTimeout(300);
+    out.push(...await scan(page, "tab files"));
+    await page.getByTestId("tab-runlog").click();
     await page.getByTestId("open-settings").click();
     out.push(...await scan(page, "settings"));
     await page.keyboard.press("Escape");

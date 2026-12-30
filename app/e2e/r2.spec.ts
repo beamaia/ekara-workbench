@@ -1,7 +1,7 @@
 /* Round 2 QA majors against the real core (see docs/v1/round2-triage.md). */
 import { test, expect, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { startServer, SHOTS, type Server } from "./server";
+import { startServer, SHOTS, pinFiles, type Server } from "./server";
 
 let server: Server;
 test.beforeAll(async () => { server = await startServer(); });
@@ -13,6 +13,7 @@ async function open(page: Page, name: string) {
   await page.getByTestId("new-notebook-input").fill(name);
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("notebook-path")).toHaveText(name);
+  await pinFiles(page); // Night shift: the files panel is a rail flyout
 }
 async function run(page: Page, i: number, code: string, state = "ok") {
   const cell = page.getByTestId("cell").nth(i);

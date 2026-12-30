@@ -4,7 +4,7 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { startServer, SHOTS, type Server } from "./server";
+import { startServer, SHOTS, pinFiles, type Server } from "./server";
 
 let server: Server;
 test.beforeAll(async () => { server = await startServer(); });
@@ -30,7 +30,9 @@ async function openNb(page: Page, w = 1480, h = 920) {
   await page.goto(server.url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  // Night shift: the files panel is a rail flyout; on a wide window pin it, as the old docked column was.
   if (w < 1180) await page.getByRole("button", { name: "Toggle files column" }).click();
+  else await pinFiles(page);
   await page.getByTestId("notebook-item").filter({ hasText: NB }).click();
   if (w < 1180) await page.keyboard.press("Escape");
   await expect(page.getByTestId("notebook-path")).toHaveText(NB);
@@ -185,6 +187,7 @@ test("CV-rc-01 delete is undoable: d d, then Undo puts the cell back", async ({ 
 
 test("MLE-rc-01: an .ipynb opens read-only and its bytes never change; Import as .py opens the copy", async ({ page }) => {
   await page.goto(server.url);
+  await pinFiles(page);
   const item = page.getByTestId("notebook-item").filter({ hasText: "legacy.ipynb" });
   await expect(item.locator(".tag", { hasText: "ipynb" })).toBeVisible();
   const before = bytes("legacy.ipynb");

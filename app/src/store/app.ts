@@ -7,7 +7,9 @@ import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emp
 import { extractPins } from "../lib/mentions";
 
 export type ThemePref = "system" | "light" | "dark";
-export type BottomTab = "runlog" | "context" | "usage";
+export type BottomTab = "runlog" | "context" | "usage" | "files";
+/** What the rail's flyout shows (Night shift): notebooks & files, the run log or usage. */
+export type LeftView = "files" | "activity" | "runlog" | "usage";
 
 export type Drawer =
   | { kind: "run"; run_id: string }
@@ -45,6 +47,16 @@ export interface AppState extends Data {
   bottomTab: BottomTab;
   bottomOpen: boolean;
   leftOpen: boolean;
+  leftView: LeftView;
+  /** a pinned flyout docks beside the notebook; unpinned it floats and collapses on Escape or an outside click */
+  leftPinned: boolean;
+  /** Open a flyout view from the rail; the same view again closes it. */
+  openLeft(view: LeftView): void;
+  setLeftPinned(pinned: boolean): void;
+  /** Notebook tabs in the top bar, one per open notebook. */
+  openTabs: string[];
+  addTab(path: string): void;
+  closeTab(path: string): void;
   rightOpen: boolean;
   bottomMax: boolean;
   toggleBottomMax(): void;
@@ -137,9 +149,10 @@ function writeFlag(key: string, v: boolean): boolean {
 function readTheme(): ThemePref {
   try {
     const t = localStorage.getItem("ekara.theme");
-    return t === "light" || t === "dark" ? t : "system";
+    // Night shift: dark is the default; "system" (follow the OS) is a choice the user makes.
+    return t === "light" || t === "dark" || t === "system" ? t : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 
@@ -205,9 +218,14 @@ export const useApp = create<AppState>((set, get) => {
     contextTurn: null,
     theme: readTheme(),
     bottomTab: "runlog",
-    bottomOpen: readFlag("ekara.open.bottom"),
+    // Night shift: the inspector starts as a tab strip under the chat; a tab opens it.
+    bottomOpen: readFlag("ekara.open.bottom", false),
     // Narrow windows start with the files column closed unless the user opened it before (DES-r1-01).
-    leftOpen: readFlag("ekara.open.left", typeof window === "undefined" || window.innerWidth >= 1180),
+    // Night shift: the flyout starts closed (the notebook is the hero); a pinned flyout reopens docked.
+    leftOpen: readFlag("ekara.open.left", false),
+    leftView: "files",
+    leftPinned: readFlag("ekara.pin.left", false),
+    openTabs: [],
     bottomMax: false,
     toggleBottomMax() {
       set((s) => ({ bottomMax: !s.bottomMax, bottomOpen: true }));
@@ -624,8 +642,8 @@ export const useApp = create<AppState>((set, get) => {
 
     setTheme(t) {
       try {
-        if (t === "system") localStorage.removeItem("ekara.theme");
-        else localStorage.setItem("ekara.theme", t);
+        // Every choice is stored, "system" included: with dark as the default, "system" must be remembered.
+        localStorage.setItem("ekara.theme", t);
       } catch {
         /* storage unavailable */
       }
@@ -640,8 +658,34 @@ export const useApp = create<AppState>((set, get) => {
     toggleBottom() {
       set((s) => ({ bottomOpen: writeFlag("ekara.open.bottom", !s.bottomOpen) }));
     },
+    openLeft(view) {
+      const s0 = get();
+      if (s0.leftOpen && s0.leftView === view) set({ leftOpen: writeFlag("ekara.open.left", false) });
+      else set({ leftView: view, leftOpen: writeFlag("ekara.open.left", true) });
+    },
+    setLeftPinned(pinned) {
+      set({ leftPinned: writeFlag("ekara.pin.left", pinned) });
+    },
+    addTab(path) {
+      if (get().openTabs.includes(path)) return;
+      const tabs = [...get().openTabs, path];
+      set({ openTabs: tabs });
+      try { localStorage.setItem(`ekara.tabs.${get().hello?.project.root ?? ""}`, JSON.stringify(tabs)); } catch { /* ignore */ }
+    },
+    closeTab(path) {
+      const tabs = get().openTabs;
+      const i = tabs.indexOf(path);
+      const rest = tabs.filter((t) => t !== path);
+      set({ openTabs: rest });
+      try { localStorage.setItem(`ekara.tabs.${get().hello?.project.root ?? ""}`, JSON.stringify(rest)); } catch { /* ignore */ }
+      if (get().activePath !== path) return;
+      const next = rest[Math.min(i, rest.length - 1)];
+      if (next) void get().openNotebook(next);
+      else set({ activePath: null, selectedCell: null, editingCell: null });
+    },
+
     toggleColumn(which) {
-      if (which === "left") set((s) => ({ leftOpen: writeFlag("ekara.open.left", !s.leftOpen) }));
+      if (which === "left") set((s) => ({ leftOpen: writeFlag("ekara.open.left", !(s.leftOpen && s.leftView === "files")), leftView: "files" }));
       else set((s) => ({ rightOpen: writeFlag("ekara.open.right", !s.rightOpen) }));
     },
     openDrawer(d) {

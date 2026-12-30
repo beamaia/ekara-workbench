@@ -1,228 +1,263 @@
 /*
- * Ekara design tokens. This is the ONLY file in the app that holds colours (UI-01..05).
- * Light is the default (:root); dark overrides under [data-theme="dark"].
- * The theme follows the OS unless the user picks one in the title bar.
- * Text pairs are checked for WCAG AA by src/theme/contrast.test.ts.
+ * Ekara design tokens: "Night shift" (docs/design/visual/README.md). This is the ONLY file in the app that holds
+ * colours (UI-01..05). Dark is the default (:root); the light variant, the same design by day, overrides under
+ * [data-theme="light"]. Text pairs are checked for WCAG AA by src/theme/contrast.test.ts.
  */
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
-  /* Typography */
-  --ek-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --ek-font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  /* Typography: Geist for the UI, Geist Mono for code, ids, numbers, timings and metadata (bundled, OFL). */
+  --ek-font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ek-font-mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --ek-fs-xs: 11px;
+  --ek-fs-meta: 11.5px;
   --ek-fs-sm: 12px;
   --ek-fs-md: 13px;
   --ek-fs-lg: 15px;
   --ek-fs-xl: 18px;
   --ek-fs-code: 12.5px;
   --ek-lh: 1.5;
+  --ek-lh-code: 1.65;
 
-  /* Spacing and shape */
+  /* Spacing and shape: 12 for cards and panels, 7-8 for controls */
   --ek-space-1: 2px;
   --ek-space-2: 4px;
   --ek-space-3: 8px;
   --ek-space-4: 12px;
   --ek-space-5: 16px;
   --ek-space-6: 24px;
-  --ek-radius-sm: 4px;
-  --ek-radius: 6px;
-  --ek-radius-lg: 10px;
+  --ek-radius-sm: 5px;
+  --ek-radius: 7px;
+  --ek-radius-ctl: 8px;
+  --ek-radius-lg: 12px;
+  --ek-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ek-dur: 120ms;
 
-  /* Surfaces */
-  --ek-bg: #f4f3ef;            /* app background behind panels */
-  --ek-surface: #ffffff;       /* panels, cells */
-  --ek-surface-2: #f8f7f4;     /* insets: outputs, headers */
-  --ek-surface-3: #efeee9;     /* hover, pressed */
-  --ek-overlay: rgba(28, 30, 33, 0.32);
-  --ek-border: #e2e0da;
-  --ek-border-strong: #c9c6be;
-  --ek-shadow: 0 1px 2px rgba(28, 30, 33, 0.06), 0 4px 16px rgba(28, 30, 33, 0.06);
-  --ek-shadow-pop: 0 2px 6px rgba(28, 30, 33, 0.10), 0 16px 40px rgba(28, 30, 33, 0.16);
+  /* Surfaces: canvas < panel < raised; insets (grid header band, outputs) sit just under the panel */
+  --ek-bg: #0a0b0e;
+  --ek-surface: #111217;
+  --ek-surface-2: #0e0f13;
+  --ek-surface-3: #171920;
+  --ek-surface-4: #1d2029;
+  --ek-chat-bg: #0c0d11;
+  --ek-topbar-1: #101116;
+  --ek-topbar-2: #0c0d11;
+  --ek-overlay: rgba(4, 5, 8, 0.62);
+  --ek-border: #1e2029;
+  --ek-border-strong: #2b2e3a;
+  --ek-line-faint: #16171d;
+  --ek-decor: #555968;          /* decoration only (dividers, glyphs), never for text */
+  --ek-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 6px 20px rgba(0, 0, 0, 0.3);
+  --ek-shadow-pop: 0 2px 8px rgba(0, 0, 0, 0.55), 0 18px 48px rgba(0, 0, 0, 0.55);
 
   /* Text */
-  --ek-text: #1c1e21;
-  --ek-text-muted: #55595f;
-  --ek-text-faint: #676b71;
-  --ek-text-on-accent: #ffffff;
+  --ek-text: #e9eaf0;
+  --ek-text-muted: #a3a6b4;
+  --ek-text-faint: #8c8fa0;
+  --ek-text-on-accent: #0b0b12;
 
-  /* Accent: a deep teal, calm and legible */
-  --ek-accent: #0f6b66;
-  --ek-accent-hover: #0b5753;
-  --ek-accent-soft: #e3f1ef;
-  --ek-accent-text: #0d5f5a;
-  --ek-focus: #2a7fd4;
+  /* Accent: violet */
+  --ek-accent: #8b7bff;
+  --ek-accent-hover: #a294ff;
+  --ek-accent-soft: #212035;
+  --ek-accent-text: #a99dff;
+  --ek-accent-ring: rgba(139, 123, 255, 0.5);
+  --ek-accent-halo: rgba(139, 123, 255, 0.08);
+  --ek-accent-tint: rgba(139, 123, 255, 0.08);
+  --ek-accent-edge: rgba(139, 123, 255, 0.35);
+  --ek-accent-fade: rgba(139, 123, 255, 0.35);
+  --ek-focus: #a294ff;
 
-  /* Status (cell states, citations) */
-  --ek-ok: #1d7a3e;
-  --ek-ok-soft: #e4f3e8;
-  --ek-stale: #8a5a00;
-  --ek-stale-soft: #fbf0d9;
-  --ek-error: #b42318;
-  --ek-error-soft: #fbe9e7;
-  --ek-running: #1f62b8;
-  --ek-running-soft: #e5eefa;
-  --ek-queued: #6a4fb0;
-  --ek-queued-soft: #efeafa;
-  --ek-never: #676b71;
-  --ek-never-soft: #efeee9;
+  /* Signals (cell states, citations): soft tints are the colour at about 13 % over the panel */
+  --ek-ok: #3ddc97;
+  --ek-ok-soft: #172c28;
+  --ek-ok-edge: rgba(61, 220, 151, 0.25);
+  --ek-ok-glow: rgba(61, 220, 151, 0.7);
+  --ek-stale: #f5b74f;
+  --ek-stale-soft: #2f271e;
+  --ek-error: #ff6b7a;
+  --ek-error-soft: #301e24;
+  --ek-running: #5ec8ff;
+  --ek-running-soft: #1b2a35;
+  --ek-running-glow: rgba(94, 200, 255, 0.7);
+  --ek-queued: #b9aeff;
+  --ek-queued-soft: #272635;
+  --ek-never: #8c8fa0;
+  --ek-never-soft: #1d2029;
+  --ek-info: #5ec8ff;
 
   /* Actors */
-  --ek-actor-user: #1f62b8;
-  --ek-actor-user-soft: #e5eefa;
-  --ek-actor-agent: #7a3fb8;
-  --ek-actor-agent-soft: #f1e8fa;
-  --ek-actor-external: #676b71;
-  --ek-actor-external-soft: #efeee9;
+  --ek-actor-user: #5ec8ff;
+  --ek-actor-user-soft: #1b2a35;
+  --ek-actor-agent: #b3a8ff;
+  --ek-actor-agent-soft: #262635;
+  --ek-actor-external: #a3a6b4;
+  --ek-actor-external-soft: #1d2029;
 
   /* Diff */
-  --ek-diff-add: #e6f4ea;
-  --ek-diff-add-text: #17602f;
-  --ek-diff-del: #fbe9e7;
-  --ek-diff-del-text: #9b1c13;
+  --ek-diff-add: #15291f;
+  --ek-diff-add-text: #7ee2a8;
+  --ek-diff-del: #301e24;
+  --ek-diff-del-text: #ff9aa5;
 
-  /* Code syntax */
-  --ek-code-bg: #fbfaf8;
-  --ek-code-keyword: #8a2c8f;
-  --ek-code-string: #1d6b34;
-  --ek-code-number: #9a4a00;
-  --ek-code-comment: #676b71;
-  --ek-code-function: #1f5aa6;
-  --ek-code-variable: #1c1e21;
-  --ek-code-type: #00727a;
-  --ek-code-operator: #55595f;
-  --ek-code-selection: #cfe3f7;
-  --ek-code-cursor: #1c1e21;
-  --ek-code-active-line: rgba(15, 107, 102, 0.05);
+  /* Code syntax (on the cell panel) */
+  --ek-code-bg: #111217;
+  --ek-code-keyword: #c792ff;
+  --ek-code-string: #7ee2a8;
+  --ek-code-number: #ffb86b;
+  --ek-code-comment: #8c8fa0;
+  --ek-code-function: #7ab8ff;
+  --ek-code-variable: #e9eaf0;
+  --ek-code-type: #5ec8ff;
+  --ek-code-operator: #a3a6b4;
+  --ek-code-selection: #2c2850;
+  --ek-code-cursor: #e9eaf0;
+  --ek-code-active-line: rgba(139, 123, 255, 0.05);
 
   /* ANSI (stream output) */
-  --ek-ansi-0: #1c1e21;
-  --ek-ansi-1: #b42318;
-  --ek-ansi-2: #1d7a3e;
-  --ek-ansi-3: #8a5a00;
-  --ek-ansi-4: #1f5aa6;
-  --ek-ansi-5: #8a2c8f;
-  --ek-ansi-6: #00727a;
-  --ek-ansi-7: #55595f;
-  --ek-ansi-8: #676b71;
-  --ek-ansi-9: #c4321f;
-  --ek-ansi-10: #1f7a3a;
-  --ek-ansi-11: #946100;
-  --ek-ansi-12: #2565b8;
-  --ek-ansi-13: #9a3aa0;
-  --ek-ansi-14: #00737b;
-  --ek-ansi-15: #1c1e21;
+  --ek-ansi-0: #8c8fa0;
+  --ek-ansi-1: #ff6b7a;
+  --ek-ansi-2: #3ddc97;
+  --ek-ansi-3: #f5b74f;
+  --ek-ansi-4: #7ab8ff;
+  --ek-ansi-5: #c792ff;
+  --ek-ansi-6: #5ec8ff;
+  --ek-ansi-7: #c8cad4;
+  --ek-ansi-8: #a3a6b4;
+  --ek-ansi-9: #ff8f9b;
+  --ek-ansi-10: #6ee8b0;
+  --ek-ansi-11: #ffc96e;
+  --ek-ansi-12: #9ccbff;
+  --ek-ansi-13: #dbb2ff;
+  --ek-ansi-14: #8ad8ff;
+  --ek-ansi-15: #f3f4f8;
 
-  /* Charts: 8 categorical colours, checked against the surface (UI-04);
-     order is colour-blind aware (blue, orange, teal, magenta, ...). */
-  --ek-chart-1: #2f6db5;
-  --ek-chart-2: #c76a12;
-  --ek-chart-3: #138a7c;
-  --ek-chart-4: #b23a7a;
-  --ek-chart-5: #6b5bc4;
-  --ek-chart-6: #8a7a12;
-  --ek-chart-7: #c2413a;
-  --ek-chart-8: #5f6b78;
-  --ek-chart-grid: #e8e6e0;
-  --ek-chart-axis: #55595f;
-  /* Sequential ramp for heatmaps and colour scales (low → high); dark keeps low values off-white (CV-r1-07). */
-  --ek-ramp-lo: #eaf1f9;
-  --ek-ramp-hi: #1d4f8c;
-  --ek-spark: #8fb8b4;
-  --ek-spark-strong: #0f6b66;
-}
-
-[data-theme="dark"] {
-  color-scheme: dark;
-
-  --ek-bg: #0f1113;
-  --ek-surface: #171a1d;
-  --ek-surface-2: #1c2024;
-  --ek-surface-3: #252a2f;
-  --ek-overlay: rgba(0, 0, 0, 0.55);
-  --ek-border: #2a2f35;
-  --ek-border-strong: #3a4148;
-  --ek-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.25);
-  --ek-shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.5);
-
-  --ek-text: #e7e9eb;
-  --ek-text-muted: #a9afb6;
-  --ek-text-faint: #8f969e;
-  --ek-text-on-accent: #071513;
-
-  --ek-accent: #4cc3b6;
-  --ek-accent-hover: #6dd3c7;
-  --ek-accent-soft: #15302d;
-  --ek-accent-text: #6ad0c4;
-  --ek-focus: #6aa8ec;
-
-  --ek-ok: #5fc883;
-  --ek-ok-soft: #15291c;
-  --ek-stale: #e4b04a;
-  --ek-stale-soft: #2e2510;
-  --ek-error: #f2776b;
-  --ek-error-soft: #33191a;
-  --ek-running: #6aa8ec;
-  --ek-running-soft: #16243a;
-  --ek-queued: #b39ced;
-  --ek-queued-soft: #241d38;
-  --ek-never: #8f969e;
-  --ek-never-soft: #22262b;
-
-  --ek-actor-user: #6aa8ec;
-  --ek-actor-user-soft: #16243a;
-  --ek-actor-agent: #c49af0;
-  --ek-actor-agent-soft: #2a1d3a;
-  --ek-actor-external: #9aa1a9;
-  --ek-actor-external-soft: #22262b;
-
-  --ek-diff-add: #142a1c;
-  --ek-diff-add-text: #7fd69b;
-  --ek-diff-del: #331a1a;
-  --ek-diff-del-text: #f59a90;
-
-  --ek-code-bg: #14171a;
-  --ek-code-keyword: #d79bea;
-  --ek-code-string: #8fd19e;
-  --ek-code-number: #f0b371;
-  --ek-code-comment: #858c94;
-  --ek-code-function: #7fb3f0;
-  --ek-code-variable: #e7e9eb;
-  --ek-code-type: #5fd0d8;
-  --ek-code-operator: #a9afb6;
-  --ek-code-selection: #27425e;
-  --ek-code-cursor: #e7e9eb;
-  --ek-code-active-line: rgba(76, 195, 182, 0.06);
-
-  --ek-ansi-0: #8f969e;
-  --ek-ansi-1: #f2776b;
-  --ek-ansi-2: #5fc883;
-  --ek-ansi-3: #e4b04a;
-  --ek-ansi-4: #7fb3f0;
-  --ek-ansi-5: #d79bea;
-  --ek-ansi-6: #5fd0d8;
-  --ek-ansi-7: #c9ced3;
-  --ek-ansi-8: #a9afb6;
-  --ek-ansi-9: #ff8f84;
-  --ek-ansi-10: #7ddc9c;
-  --ek-ansi-11: #f0c264;
-  --ek-ansi-12: #9cc5f5;
-  --ek-ansi-13: #e3b2f0;
-  --ek-ansi-14: #7fdde3;
-  --ek-ansi-15: #f3f4f5;
-
-  --ek-chart-1: #6aa2e6;
-  --ek-chart-2: #eb9a4a;
-  --ek-chart-3: #3fbfae;
-  --ek-chart-4: #e07ab0;
-  --ek-chart-5: #a596ec;
-  --ek-chart-6: #cbb64a;
-  --ek-chart-7: #f0796f;
-  --ek-chart-8: #a3adb8;
-  --ek-chart-grid: #2a2f35;
-  --ek-chart-axis: #a9afb6;
+  /* Charts: the accent first, then colour-blind-aware companions (UI-04) */
+  --ek-chart-1: #8b7bff;
+  --ek-chart-2: #5ec8ff;
+  --ek-chart-3: #3ddc97;
+  --ek-chart-4: #f5b74f;
+  --ek-chart-5: #ff7ab6;
+  --ek-chart-6: #ff8a65;
+  --ek-chart-7: #4dd4c6;
+  --ek-chart-8: #a3a6b4;
+  --ek-chart-fade: #3b3470;     /* the low end of the accent bar gradient */
+  --ek-chart-grid: #1e2029;
+  --ek-chart-axis: #a3a6b4;
+  /* Sequential ramp for heatmaps and colour scales (low → high); dark keeps low values off the canvas (CV-r1-07). */
   --ek-ramp-lo: #1a2633;
   --ek-ramp-hi: #9cc8f7;
-  --ek-spark: #2f6f69;
-  --ek-spark-strong: #4cc3b6;
+  --ek-spark: #4a3f99;
+  --ek-spark-strong: #8b7bff;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --ek-bg: #f7f7f9;
+  --ek-surface: #ffffff;
+  --ek-surface-2: #f4f4f7;
+  --ek-surface-3: #f0f1f4;
+  --ek-surface-4: #e8e9ee;
+  --ek-chat-bg: #fbfbfc;
+  --ek-topbar-1: #ffffff;
+  --ek-topbar-2: #f9f9fb;
+  --ek-overlay: rgba(21, 22, 27, 0.28);
+  --ek-border: #e4e5ea;
+  --ek-border-strong: #cfd1d9;
+  --ek-line-faint: #eeeff3;
+  --ek-decor: #b9bcc8;
+  --ek-shadow: 0 1px 2px rgba(21, 22, 27, 0.05), 0 6px 20px rgba(21, 22, 27, 0.06);
+  --ek-shadow-pop: 0 2px 8px rgba(21, 22, 27, 0.08), 0 18px 48px rgba(21, 22, 27, 0.16);
+
+  --ek-text: #15161b;
+  --ek-text-muted: #5a5d6b;
+  --ek-text-faint: #646776;
+  --ek-text-on-accent: #ffffff;
+
+  --ek-accent: #5b4ae0;
+  --ek-accent-hover: #4a3ad0;
+  --ek-accent-soft: #efedfc;
+  --ek-accent-text: #4a3ad0;
+  --ek-accent-ring: rgba(91, 74, 224, 0.5);
+  --ek-accent-halo: rgba(91, 74, 224, 0.08);
+  --ek-accent-tint: rgba(91, 74, 224, 0.06);
+  --ek-accent-edge: rgba(91, 74, 224, 0.32);
+  --ek-accent-fade: rgba(91, 74, 224, 0.4);
+  --ek-focus: #5b4ae0;
+
+  --ek-ok: #0a7a52;
+  --ek-ok-soft: #e7f5f0;
+  --ek-ok-edge: rgba(10, 122, 82, 0.25);
+  --ek-ok-glow: rgba(15, 157, 107, 0.45);
+  --ek-stale: #8f5600;
+  --ek-stale-soft: #f7f0e6;
+  --ek-error: #c32a40;
+  --ek-error-soft: #faeaec;
+  --ek-running: #06699f;
+  --ek-running-soft: #e6f2f9;
+  --ek-running-glow: rgba(10, 127, 194, 0.45);
+  --ek-queued: #5b4ae0;
+  --ek-queued-soft: #efedfc;
+  --ek-never: #646776;
+  --ek-never-soft: #f0f1f4;
+  --ek-info: #06699f;
+
+  --ek-actor-user: #06699f;
+  --ek-actor-user-soft: #e6f2f9;
+  --ek-actor-agent: #5b4ae0;
+  --ek-actor-agent-soft: #efedfc;
+  --ek-actor-external: #5a5d6b;
+  --ek-actor-external-soft: #f0f1f4;
+
+  --ek-diff-add: #e7f5f0;
+  --ek-diff-add-text: #0a6b48;
+  --ek-diff-del: #faeaec;
+  --ek-diff-del-text: #a3203a;
+
+  --ek-code-bg: #ffffff;
+  --ek-code-keyword: #7a2fc9;
+  --ek-code-string: #0d7346;
+  --ek-code-number: #9a5200;
+  --ek-code-comment: #646776;
+  --ek-code-function: #1d5fb8;
+  --ek-code-variable: #15161b;
+  --ek-code-type: #06699f;
+  --ek-code-operator: #5a5d6b;
+  --ek-code-selection: #dcd7fb;
+  --ek-code-cursor: #15161b;
+  --ek-code-active-line: rgba(91, 74, 224, 0.04);
+
+  --ek-ansi-0: #15161b;
+  --ek-ansi-1: #c32a40;
+  --ek-ansi-2: #0a7a52;
+  --ek-ansi-3: #8f5600;
+  --ek-ansi-4: #1d5fb8;
+  --ek-ansi-5: #7a2fc9;
+  --ek-ansi-6: #06699f;
+  --ek-ansi-7: #5a5d6b;
+  --ek-ansi-8: #646776;
+  --ek-ansi-9: #b02239;
+  --ek-ansi-10: #08704b;
+  --ek-ansi-11: #855000;
+  --ek-ansi-12: #1a56a8;
+  --ek-ansi-13: #6d28b8;
+  --ek-ansi-14: #055f90;
+  --ek-ansi-15: #15161b;
+
+  --ek-chart-1: #5b4ae0;
+  --ek-chart-2: #0a7fc2;
+  --ek-chart-3: #0f9d6b;
+  --ek-chart-4: #b26b00;
+  --ek-chart-5: #c2387f;
+  --ek-chart-6: #d0532b;
+  --ek-chart-7: #138a7c;
+  --ek-chart-8: #6b6e7c;
+  --ek-chart-fade: #b8b0f3;
+  --ek-chart-grid: #e8e9ee;
+  --ek-chart-axis: #5a5d6b;
+  --ek-ramp-lo: #eaf1f9;
+  --ek-ramp-hi: #1d4f8c;
+  --ek-spark: #b8b0f3;
+  --ek-spark-strong: #5b4ae0;
 }

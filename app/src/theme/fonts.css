@@ -1,25 +1,19 @@
-/* Self-hosted UI fonts (DES-r1-23): the look must not depend on what the user's machine has installed.
-   Inter (variable) and JetBrains Mono, latin subset, SIL Open Font License 1.1 (licence texts are in
-   the @fontsource packages and in the built assets' fonts/ notice). */
+/* Self-hosted UI fonts (DES-r1-23, Night shift): Geist for the UI and Geist Mono for code, ids, numbers and
+   metadata, variable weights, from the `geist` npm package under the SIL Open Font License 1.1 (the licence text
+   ships in the built assets' fonts/ folder). No CDN. */
 @font-face {
-  font-family: "Inter";
+  font-family: "Geist";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations"),
-       url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  src: url("../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2") format("woff2-variations"),
+       url("../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2") format("woff2");
 }
 @font-face {
-  font-family: "JetBrains Mono";
+  font-family: "Geist Mono";
   font-style: normal;
   font-display: swap;
-  font-weight: 400;
-  src: url("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2") format("woff2");
-}
-@font-face {
-  font-family: "JetBrains Mono";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600 700;
-  src: url("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  src: url("../../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2-variations"),
+       url("../../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2");
 }

@@ -37,3 +37,15 @@ export async function startServer(port = Number(process.env.EKARA_E2E_PORT ?? 87
     },
   };
 }
+
+/**
+ * Night shift: the notebooks & files panel is a flyout from the icon rail and starts closed. Tests that work
+ * with the file list open it and pin it, which docks it beside the notebook as the old left column was.
+ */
+export async function pinFiles(page: import("@playwright/test").Page) {
+  const panel = page.locator(".col-left");
+  if (!(await panel.isVisible())) await page.getByTestId("rail-files").click();
+  const pin = page.getByTestId("flyout-pin");
+  if ((await pin.count()) && (await pin.getAttribute("aria-pressed")) !== "true") await pin.click();
+  await panel.waitFor({ state: "visible" });
+}

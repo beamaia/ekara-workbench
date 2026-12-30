@@ -5,7 +5,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { startServer, SHOTS, type Server } from "./server";
+import { startServer, SHOTS, pinFiles, type Server } from "./server";
 
 let server: Server;
 let url = "";
@@ -93,6 +93,9 @@ test("notebook, agent proposal, cited answer, themes", async ({ page }) => {
 
   // 5. Toggle the theme.
   await page.getByTestId("tab-runlog").click();
+  // Night shift: dark is the default, whatever the OS says, until the user picks "System".
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByTestId("theme-light").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByTestId("theme-dark").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -139,6 +142,7 @@ test("keyboard command mode and file actions", async ({ page }) => {
   await expect(cells.first().locator("[data-state=ok]")).toBeVisible({ timeout: 60_000 });
 
   // The file the cell wrote shows up, attributed to the cell's run.
+  await pinFiles(page); // Night shift: the files panel is a rail flyout
   const row = page.locator('[data-testid=file-row][data-path="out.txt"]').first();
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.locator(".file-name").click();

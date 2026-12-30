@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useApp, selectToday, resolvedTheme } from "../../store/app";
 
 const systemTheme = () => (typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -31,7 +32,6 @@ export function TitleBar() {
   const setBottomTab = useApp((s) => s.setBottomTab);
   const setSettingsOpen = useApp((s) => s.setSettingsOpen);
   const setPalette = useApp((s) => s.setPalette);
-  const leftOpen = useApp((s) => s.leftOpen);
   const rightOpen = useApp((s) => s.rightOpen);
   const toggleColumn = useApp((s) => s.toggleColumn);
   const resolved = resolvedTheme(theme);
@@ -59,67 +59,114 @@ export function TitleBar() {
     ];
   };
 
+  const isMac = typeof navigator !== "undefined" && navigator.platform.includes("Mac");
   return (
     <header className="titlebar">
-      <div className="brand">
-        <span className="brand-mark" aria-hidden>E</span>
-        <span className="brand-name" data-testid="project-name">{hello?.project.name ?? "Ekara"}</span>
-        {hello && <span className="brand-path" title={hello.project.root}>{hello.project.root}</span>}
-      </div>
+      <span className="brand-mark" aria-hidden>e</span>
+      <span className="brand-name" data-testid="project-name" title={hello?.project.root}>{hello?.project.name ?? "Ekara"}</span>
       {isFakeMode() && <span className="fake-badge" title="In-memory fake backend (?fake=1). Nothing is executed.">fake backend</span>}
-      <span className="tb-sep" />
-      {/* Kernel death has one standing signal: this status (DES-r1-12). After the automatic restart it
-          says variables were lost until dismissed, Run all or Restart. */}
-      {activePath && (kernelLost && kernel !== "dead" ? (
-        <button type="button" className="kernel-status k-lost" data-testid="kernel-status" data-lost
-          title="The kernel died and restarted. Variables from before are gone; run the cells you need again (Run all rebuilds state). Click to dismiss."
-          onClick={() => dismissKernelLost(activePath)}>
-          <span className="kdot" />kernel restarted · variables lost
-        </button>
-      ) : (
-        <span className={`kernel-status k-${kernel ?? "idle"}`} data-testid="kernel-status" title={`Python kernel for ${activePath}`}>
-          <span className="kdot" />
-          kernel {kernel === "dead" ? "died" : kernel ?? "idle"}
-        </span>
-      ))}
+      <NotebookTabs />
       {conn !== "open" && (
         <span className={`conn-banner${conn === "closed" || conn === "unauthorized" ? " closed" : ""}`} role="status">
           <Icon name={conn === "closed" || conn === "unauthorized" ? "alert" : "restart"} size={12} className={conn === "closed" || conn === "unauthorized" ? undefined : "spin"} />
           {conn === "connecting" ? "connecting…" : conn === "reconnecting" ? "reconnecting…" : conn === "unauthorized" ? "token rejected" : "disconnected"}
         </span>
       )}
-      <span className="tb-spacer" />
-      <div className="tb-group">
-        <button type="button" className="btn ghost sm" onClick={() => setPalette(true)} title="Command palette">
-          <Icon name="search" size={13} /> Commands <span className="kbd">{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span>
-        </button>
+      {/* ⌘K: search, run, ask: the command palette */}
+      <button type="button" className="cmdk" onClick={() => setPalette(true)} title="Command palette: commands, notebooks, run, ask" data-testid="open-palette">
+        <Icon name="search" size={13} />
+        <span className="cmdk-text">Search, run, ask…</span>
+        <span className="kbd">{isMac ? "⌘" : "Ctrl"} K</span>
+      </button>
+      <div className="tb-status">
+        {/* Kernel death has one standing signal: this status (DES-r1-12). After the automatic restart it
+            says variables were lost until dismissed, Run all or Restart. */}
+        {activePath && (kernelLost && kernel !== "dead" ? (
+          <button type="button" className="kernel-status k-lost" data-testid="kernel-status" data-lost
+            title="The kernel died and restarted. Variables from before are gone; run the cells you need again (Run all rebuilds state). Click to dismiss."
+            onClick={() => dismissKernelLost(activePath)}>
+            <span className="kdot" />kernel restarted · variables lost
+          </button>
+        ) : (
+          <span className={`kernel-status k-${kernel ?? "idle"}`} data-testid="kernel-status" title={`Python kernel for ${activePath}`}>
+            <span className="kdot" />
+            kernel {kernel === "dead" ? "died" : kernel ?? "idle"}
+          </span>
+        ))}
         {settings?.local_only && (
           <span className="pill s-ok" title="Local-only: remote providers are removed, so no remote call is possible"><Icon name="lock" size={11} /> local-only</span>
         )}
-        <MenuButton items={modelItems} className="btn model-btn" title="Model for the agent" align="right" label={`${settings?.model ?? "model"}: agent model`}>
-          <Icon name="spark" size={13} />
+        <MenuButton items={modelItems} className="model-btn" title="Model for the agent" align="right" label={`${settings?.model ?? "model"}: agent model`}>
           <span className="model-name" data-testid="model-name">{settings?.model ?? "…"}</span>
-          <Icon name="chevronDown" size={12} />
+          <Icon name="chevronDown" size={11} />
         </MenuButton>
         <button type="button" className="spend" onClick={() => setBottomTab("usage")} title={`Model spend today in this project${dayBudget ? ` (budget ${formatUsd(dayBudget)}/day)` : ""}. Click for details.`} data-testid="today-spend">
-          <strong style={overBudget ? { color: "var(--ek-stale)" } : undefined}>{formatUsd(today)}</strong> today
-        </button>
-        <span className="tb-sep" />
-        <button type="button" className={`icon-btn${leftOpen ? "" : " off"}`} title={leftOpen ? "Hide notebooks and files" : "Show notebooks and files"} aria-pressed={leftOpen} aria-label="Toggle files column" onClick={() => toggleColumn("left")}><Icon name="sidebar" /></button>
-        <button type="button" className={`icon-btn${rightOpen ? "" : " off"}`} title={rightOpen ? "Hide chat and inspector" : "Show chat and inspector"} aria-pressed={rightOpen} aria-label="Toggle chat column" onClick={() => toggleColumn("right")}><Icon name="panel" /></button>
-        <div className="theme-seg" role="radiogroup" aria-label="Theme" data-testid="theme-toggle" data-resolved={resolved}>
-          {(["system", "light", "dark"] as const).map((t) => (
-            <button key={t} type="button" role="radio" aria-checked={theme === t} className={`theme-btn${theme === t ? " on" : ""}`} data-testid={`theme-${t}`}
-              title={t === "system" ? `Follow the system (now ${systemTheme()})` : `${t[0].toUpperCase()}${t.slice(1)} theme`} aria-label={t === "system" ? "Follow system theme" : `${t} theme`}
-              onClick={() => setTheme(t)}>
-              <Icon name={t === "system" ? "monitor" : t === "light" ? "sun" : "moon"} size={13} />
-            </button>
-          ))}
-        </div>
-        <button type="button" className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)} data-testid="open-settings">
-          <Icon name="gear" />
+          <strong className={overBudget ? "over" : undefined}>{formatUsd(today)}</strong><span className="spend-l"> today</span>
         </button>
       </div>
+      <div className="theme-seg" role="radiogroup" aria-label="Theme" data-testid="theme-toggle" data-resolved={resolved}>
+        {(["system", "light", "dark"] as const).map((t) => (
+          <button key={t} type="button" role="radio" aria-checked={theme === t} className={`theme-btn${theme === t ? " on" : ""}`} data-testid={`theme-${t}`}
+            title={t === "system" ? `Follow the system (now ${systemTheme()})` : `${t[0].toUpperCase()}${t.slice(1)} theme`} aria-label={t === "system" ? "Follow system theme" : `${t} theme`}
+            onClick={() => setTheme(t)}>
+            <Icon name={t === "system" ? "monitor" : t === "light" ? "sun" : "moon"} size={12} />
+          </button>
+        ))}
+      </div>
+      <button type="button" className={`icon-btn${rightOpen ? "" : " off"}`} title={rightOpen ? "Hide the agent column" : "Show the agent column"} aria-pressed={rightOpen} aria-label="Toggle chat column" onClick={() => toggleColumn("right")}><Icon name="panel" /></button>
     </header>
+  );
+}
+
+/** One tab per open notebook, the selected one raised; "+" makes a new notebook (Night shift). */
+function NotebookTabs() {
+  const hello = useApp((s) => s.hello);
+  const list = useApp((s) => s.notebookList);
+  const active = useApp((s) => s.activePath);
+  const tabs = useApp((s) => s.openTabs);
+  const addTab = useApp((s) => s.addTab);
+  const closeTab = useApp((s) => s.closeTab);
+  const open = useApp((s) => s.openNotebook);
+  const create = useApp((s) => s.createNotebook);
+  const nbs = useApp((s) => s.notebooks);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  // Restore this project's tabs once, then keep the active notebook in the strip.
+  useEffect(() => {
+    if (!hello) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(`ekara.tabs.${hello.project.root}`) ?? "[]") as string[];
+      const keep = saved.filter((p) => list.includes(p));
+      if (keep.length) useApp.setState((s) => ({ openTabs: [...new Set([...keep, ...s.openTabs])] }));
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hello]);
+  useEffect(() => { if (active) addTab(active); }, [active, addTab]);
+  const shown = tabs.filter((p) => list.includes(p) || p === active);
+  return (
+    <nav className="nb-tabs" aria-label="Open notebooks">
+      {shown.map((p) => {
+        const name = p.split("/").pop() ?? p;
+        const dead = nbs[p]?.kernel === "dead";
+        const busy = nbs[p]?.kernel === "busy";
+        return (
+          <span key={p} className={`nb-tab${p === active ? " on" : ""}`}>
+            <button type="button" aria-current={p === active ? "page" : undefined} className="nb-tab-btn" title={p} data-testid="nb-tab" onClick={() => void open(p)}>
+              {busy && <span className="kdot-sm busy" aria-hidden />}{dead && <span className="kdot-sm dead" aria-hidden />}
+              {name}{/\.ipynb$/i.test(p) && <span className="nb-tab-ro" title="read-only">ro</span>}
+            </button>
+            <button type="button" className="nb-tab-x" aria-label={`Close ${name}`} title={`Close ${name}`} onClick={() => closeTab(p)}><Icon name="x" size={11} /></button>
+          </span>
+        );
+      })}
+      {adding ? (
+        <form className="nb-tab-new" onSubmit={(e) => { e.preventDefault(); void create(name).then(() => { setAdding(false); setName(""); }); }}>
+          <input className="input sm" autoFocus placeholder="analysis.py" value={name} onChange={(e) => setName(e.target.value)} aria-label="New notebook path" data-testid="new-notebook-input"
+            onKeyDown={(e) => e.key === "Escape" && (setAdding(false), setName(""))} onBlur={() => !name && setAdding(false)} />
+        </form>
+      ) : (
+        <button type="button" className="icon-btn sm nb-tab-add" title="New notebook" aria-label="New notebook" data-testid="new-notebook" onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
+      )}
+    </nav>
   );
 }

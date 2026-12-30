@@ -121,7 +121,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
     <div className="turn" data-testid="turn" data-turn-id={t.turn_id} data-status={t.status}>
       {t.message ? (
         <div className="msg-user">
-          <div className="msg-meta"><span className="avatar a-user"><Icon name="user" size={11} /></span><b>You</b><span className="hint">{clockTime(t.startedAt)}</span></div>
+          <div className="msg-meta"><b>you</b><span aria-hidden>·</span><span>{clockTime(t.startedAt)}</span></div>
           <div className="msg-user-text">{t.message}</div>
           {t.pins.length > 0 && <div className="pins">{t.pins.map((p) => <span key={p} className="pin mono" title="Pinned into the context">@{p}</span>)}</div>}
         </div>
@@ -129,7 +129,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
         <div className="msg-cont hint"><Icon name="zap" size={11} /> Continued after accepted cells ran</div>
       )}
       <div className="msg-agent" onClick={onClick}>
-        <div className="msg-meta"><span className="avatar a-agent"><Icon name="spark" size={11} /></span><b>Agent</b>{!finished && <span className="typing" aria-label="working"><i /><i /><i /></span>}</div>
+        <div className="msg-meta"><b>agent</b>{!finished && <span className="typing" aria-label="working"><i /><i /><i /></span>}</div>
         {t.items.map((it, i) => {
           if (it.type === "tool") return t.tools[it.id] ? <ToolRow key={it.id} t={t.tools[it.id]} /> : null;
           if (it.type === "proposal") return proposals[it.id] ? <ProposalView key={it.id} p={proposals[it.id]} variant="card" /> : null;
@@ -187,12 +187,6 @@ function Composer() {
   const [active, setActive] = useState(0);
   const [sending, setSending] = useState(false);
   const estimate = useEstimate(draft);
-  const ctxRecords = useApp((s) => {
-    const th = s.activePath ? s.activeThread[s.activePath] : undefined;
-    if (!th) return EMPTY;
-    const t = [...s.turnOrder].reverse().map((id) => s.turns[id]).find((x) => x.thread_id === th && x.usage.length);
-    return t?.usage ?? EMPTY;
-  });
   const options: MentionOption[] = useMemo(
     () => (mention && nb ? mentionOptions(nb.cells, (id) => (nb.outputs[id]?.length ?? 0) > 0, mention.query) : []),
     [mention, nb],
@@ -284,13 +278,20 @@ function Composer() {
         )}
         <span style={{ flex: 1 }} />
         {settings?.budget.per_turn_usd !== undefined && <span title="Per-turn budget">limit {formatUsd(settings.budget.per_turn_usd)}/turn</span>}
-        <ContextMeter records={ctxRecords} model={settings?.model} />
       </div>
     </div>
   );
 }
 
 export function ChatPanel() {
+  const headModel = useApp((s) => s.settings?.model);
+  const ctxRecordsHead = useApp((s) => {
+    const th = s.activePath ? s.activeThread[s.activePath] : undefined;
+    if (!th) return EMPTY;
+    const t = [...s.turnOrder].reverse().map((id) => s.turns[id]).find((x) => x.thread_id === th && x.usage.length);
+    return t?.usage ?? EMPTY;
+  });
+
   const path = useApp((s) => s.activePath);
   const turns = useApp((s) => s.turns);
   const order = useApp((s) => s.turnOrder);
@@ -319,7 +320,7 @@ export function ChatPanel() {
   return (
     <section className="chat" aria-label="Chat">
       <div className="panel-head">
-        <span className="panel-title">Agent</span>
+        <span className="panel-title chat-title"><Icon name="spark" size={13} /> Agent</span>
         {threads.length > 0 ? (
           <MenuButton className="btn ghost sm thread-btn" align="left" menuClassName="wrap thread-menu" testId="thread-picker"
             title={activeThread ? threads.find((t) => t.id === activeThread)?.title : "New thread"}
@@ -336,6 +337,7 @@ export function ChatPanel() {
           <span className="panel-sub">{path ? `on ${path}` : ""}</span>
         )}
         <span style={{ flex: 1 }} />
+        <ContextMeter records={ctxRecordsHead} model={headModel} compact />
         <button type="button" className="icon-btn sm" title="New thread" aria-label="New thread" onClick={newThread} disabled={!activeThread}><Icon name="plus" size={14} /></button>
       </div>
       <div className="chat-scroll" ref={scroller}>

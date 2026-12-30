@@ -13,8 +13,12 @@ export function vegaConfig() {
   const v = (n: string) => cs.getPropertyValue(n).trim();
   const palette = Array.from({ length: 8 }, (_, i) => v(`--ek-chart-${i + 1}`));
   const font = v("--ek-font-sans");
+  const mono = v("--ek-font-mono");
   const grid = v("--ek-chart-grid");
   const axisInk = v("--ek-chart-axis");
+  // Night shift: single-colour bars use the accent ramp (accent at the top, fading down); colour encodings
+  // still take the categorical palette, which starts with the accent.
+  const accentRamp = { gradient: "linear", x1: 0, y1: 0, x2: 0, y2: 1, stops: [{ offset: 0, color: palette[0] }, { offset: 1, color: v("--ek-chart-fade") }] };
   return {
     background: "transparent",
     font,
@@ -26,20 +30,21 @@ export function vegaConfig() {
     mark: { color: palette[0] },
     line: { strokeWidth: 2 },
     point: { size: 28, filled: true },
-    bar: { cornerRadiusEnd: 3, discreteBandSize: { band: 0.72 } },
-    rect: { stroke: v("--ek-surface"), strokeWidth: 1.5 },
+    bar: { color: accentRamp, cornerRadiusEnd: 4, discreteBandSize: { band: 0.78 } },
+    rect: { stroke: v("--ek-surface"), strokeWidth: 1.5, cornerRadius: 2 },
     axis: {
       domain: false, ticks: false,
       domainColor: grid, gridColor: grid, tickColor: grid,
-      labelColor: axisInk, titleColor: v("--ek-text-muted"), labelFont: font, titleFont: font,
-      labelFontSize: 11.5, titleFontSize: 11, titleFontWeight: 600, labelPadding: 6, titlePadding: 10,
+      labelColor: axisInk, titleColor: v("--ek-text-muted"), labelFont: mono, titleFont: font,
+      labelFontSize: 11, titleFontSize: 11, titleFontWeight: 500, labelPadding: 6, titlePadding: 10,
     },
     axisBand: { labelAngle: 0, labelLimit: 140, labelOverlap: "greedy", labelPadding: 6, grid: false },
     axisX: { grid: false },
     axisY: { gridDash: [2, 3] },
-    legend: { labelColor: axisInk, titleColor: v("--ek-text-muted"), labelFont: font, titleFont: font, labelFontSize: 11, titleFontSize: 11 },
+    legend: { labelColor: axisInk, titleColor: v("--ek-text-muted"), labelFont: mono, titleFont: font, labelFontSize: 11, titleFontSize: 11, titleFontWeight: 500 },
     title: { color: v("--ek-text"), font, fontSize: 13, fontWeight: 600, anchor: "start", offset: 10 },
     header: { labelColor: axisInk, titleColor: v("--ek-text-muted") },
+    text: { font: mono, fontSize: 11 },
   };
 }
 

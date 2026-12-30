@@ -24,12 +24,12 @@ function Notebooks() {
         <span className="panel-sub">{list.length}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="icon-btn sm" title="Import a Jupyter notebook (.ipynb)" aria-label="Import a Jupyter notebook" data-testid="import-notebook" onClick={() => setImportOpen(true)}><Icon name="download" size={14} /></button>
-        <button type="button" className="icon-btn sm" title="New notebook" aria-label="New notebook" data-testid="new-notebook" onClick={() => setAdding(true)}><Icon name="plus" size={14} /></button>
+        <button type="button" className="icon-btn sm" title="New notebook" aria-label="New notebook" data-testid="new-notebook-list" onClick={() => setAdding(true)}><Icon name="plus" size={14} /></button>
       </div>
       <div className="nb-items">
         {adding && (
           <form className="nb-new" onSubmit={(e) => { e.preventDefault(); void create(name).then(() => { setAdding(false); setName(""); }); }}>
-            <input className="input sm" autoFocus placeholder="analysis.py" value={name} onChange={(e) => setName(e.target.value)} aria-label="New notebook path" data-testid="new-notebook-input"
+            <input className="input sm" autoFocus placeholder="analysis.py" value={name} onChange={(e) => setName(e.target.value)} aria-label="New notebook path" data-testid="new-notebook-list-input"
               onKeyDown={(e) => e.key === "Escape" && (setAdding(false), setName(""))} onBlur={() => !name && setAdding(false)} />
           </form>
         )}
@@ -211,7 +211,7 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
 
 const FOLD_AT = 8;
 
-function Files() {
+export function Files() {
   const index = useApp((s) => s.fileIndex);
   const runs = useApp((s) => s.runs);
   const nbs = useApp((s) => s.notebooks);

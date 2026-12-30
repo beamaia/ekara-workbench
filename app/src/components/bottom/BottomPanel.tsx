@@ -3,6 +3,7 @@ import { useApp, selectToday, errorText, type BottomTab } from "../../store/app"
 import type { ContextBlock, UsageRecord, UsageSummary, Actor } from "../../rpc/types";
 import { Icon } from "../common/Icon";
 import { Avatar, MenuButton, Select, copyText } from "../common/bits";
+import { Files } from "../shell/LeftColumn";
 import { clockTime, formatDuration, formatTokens, formatUsd, shortId, formatDateTime, listTime } from "../../lib/format";
 import { groupTokens, sumUsage, usageCsv } from "../../lib/usage";
 import { buildRunLog, type LogKind } from "../../lib/runlog";
@@ -10,7 +11,7 @@ import { buildRunLog, type LogKind } from "../../lib/runlog";
 type ActorFilter = "all" | "user" | "agent" | "external";
 type Row = { key: string; ts: string; actor: Actor; kind: LogKind; title: string; detail: string; status: string; onClick?: () => void };
 
-function RunLog() {
+export function RunLog({ initialKinds }: { initialKinds?: { run: boolean; tool: boolean; file: boolean; profile: boolean } } = {}) {
   const runs = useApp((s) => s.runs);
   const turns = useApp((s) => s.turns);
   const order = useApp((s) => s.turnOrder);
@@ -19,7 +20,7 @@ function RunLog() {
   const openDrawer = useApp((s) => s.openDrawer);
   const settingsModel = useApp((s) => s.settings?.model ?? "");
   const [actor, setActor] = useState<ActorFilter>("all");
-  const [kinds, setKinds] = useState({ run: true, tool: true, file: false, profile: false });
+  const [kinds, setKinds] = useState(initialKinds ?? { run: true, tool: true, file: false, profile: false });
   const cellIndex = useMemo(() => {
     const m: Record<string, string> = {};
     // Keyed by notebook and cell: an imported .py shares cell ids with its .ipynb (DA-rc-03).
@@ -160,7 +161,7 @@ function Bars({ rows, label, value, fmt }: { rows: { k: string; v: number; title
   );
 }
 
-function UsagePanel() {
+export function UsagePanel() {
   const refresh = useApp((s) => s.call);
   const today = useApp(selectToday);
   const live = useApp((s) => s.usageLive.length);
@@ -281,6 +282,7 @@ export function BottomPanel() {
     { id: "runlog", label: "Run log", count: runs || undefined },
     { id: "context", label: "Context" },
     { id: "usage", label: "Usage" },
+    { id: "files", label: "Files" },
   ];
   return (
     <>
@@ -301,7 +303,7 @@ export function BottomPanel() {
           <Icon name={open ? "chevronDown" : "chevronUp"} size={13} />
         </button>
       </div>
-      {open && (tab === "runlog" ? <RunLog /> : tab === "context" ? <ContextInspector /> : <UsagePanel />)}
+      {open && (tab === "runlog" ? <RunLog /> : tab === "context" ? <ContextInspector /> : tab === "usage" ? <UsagePanel /> : <div className="bp-body bp-files"><Files /></div>)}
     </>
   );
 }
