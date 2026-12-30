@@ -15,7 +15,7 @@ uv run --project core ekara serve --project ~/my-analysis
 
 - The first `uv run` creates `core/.venv` and installs the dependencies.
 - `--project` takes a new or an existing folder. A folder that does not exist yet is created ("Created project folder …"); an existing folder with notebooks or data is opened as is.
-- The server prints a URL (`http://127.0.0.1:8765/?token=…`) and opens it in your browser. Use `--no-browser` to skip that, `--port N` for another port, and Ctrl-C to stop.
+- The server prints a URL (`http://127.0.0.1:8765/?token=…`) and opens it in your browser. Use `--no-browser` to skip that and Ctrl-C to stop. Without `--port` it uses 8765, or any free port if 8765 is taken; with `--port N` it uses N, or stops with "port N is in use" if another program holds it. Restarting on the same port right after stopping works.
 - No API key is needed to try it: the default model is the built-in `mock` agent. Add a key for Anthropic, OpenAI, OpenRouter, DeepSeek or Gemini in Settings, or point it at a local Ollama.
 
 Everything Ekara records for a project (runs, outputs, file activity, usage, agent turns) lives in `.ekara/` inside the project folder. API keys are stored outside it.

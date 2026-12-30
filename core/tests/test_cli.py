@@ -204,3 +204,131 @@ def test_serve_refuses_a_file_as_project(tmp_path, capsys):
     f.write_text("x")
     assert main(["serve", "--project", str(f), "--no-browser"]) == 2
     assert "not a folder" in capsys.readouterr().err
+
+
+def _listening(port=0):
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", port))
+    s.listen()
+    return s
+
+
+def _time_wait_port():
+    """A port whose last connection was closed by the server side: it sits in
+    TIME_WAIT with no listener, as after `ekara serve` stops."""
+    import socket
+
+    from ekara_core.cli import bind_server_socket
+
+    srv = bind_server_socket(None)
+    srv.listen()
+    port = srv.getsockname()[1]
+    client = socket.create_connection(("127.0.0.1", port))
+    conn, _ = srv.accept()
+    conn.close()  # the server closes first -> TIME_WAIT on the server's port
+    client.recv(1)
+    client.close()
+    srv.close()
+    return port
+
+
+def test_restart_on_the_same_port_immediately():
+    import socket
+
+    from ekara_core.cli import bind_server_socket
+
+    port = _time_wait_port()
+    # Without SO_REUSEADDR this bind fails on Linux while the old connection is in
+    # TIME_WAIT (the round-7 bug: the server then fell back to a random port).
+    plain = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with pytest.raises(OSError):
+        plain.bind(("127.0.0.1", port))
+    plain.close()
+    sock = bind_server_socket(port)
+    try:
+        assert sock.getsockname()[1] == port
+    finally:
+        sock.close()
+
+
+def test_serve_restarts_on_the_same_port(tmp_path):
+    """End to end: stop `ekara serve` with a client connected, start it again at once."""
+    import http.client
+    import json as _json
+    import signal
+    import subprocess
+    import sys
+
+    from ekara_core.cli import bind_server_socket
+
+    probe = bind_server_socket(None)
+    port = probe.getsockname()[1]
+    probe.close()
+    cmd = [sys.executable, "-m", "ekara_core.cli", "serve", "--project", str(tmp_path),
+           "--port", str(port), "--no-browser", "--token", "t"]
+
+    def start():
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        line = proc.stdout.readline()
+        return proc, line
+
+    proc, line = start()
+    try:
+        assert _json.loads(line)["port"] == port, (line, proc.stderr.read() if proc.poll() else "")
+        import time
+
+        for _ in range(100):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                conn.request("GET", "/healthz")
+                break
+            except ConnectionRefusedError:
+                conn.close()
+                time.sleep(0.1)
+        assert conn.getresponse().read() == b'{"ok":true}'  # keep-alive connection stays open
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(20)
+        conn.close()
+        proc, line = start()  # immediately, same port
+        assert _json.loads(line)["port"] == port, proc.stderr.read() if proc.poll() else line
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(20)
+
+
+def test_explicit_busy_port_is_an_error(tmp_path, capsys):
+    busy = _listening()
+    port = busy.getsockname()[1]
+    try:
+        assert main(["serve", "--project", str(tmp_path), "--port", str(port), "--no-browser"]) == 2
+    finally:
+        busy.close()
+    err = capsys.readouterr().err
+    assert f"port {port} is in use (another ekara serve?)" in err
+
+
+def test_no_port_picks_a_free_one(monkeypatch):
+    from ekara_core import cli
+
+    busy = _listening()
+    try:
+        monkeypatch.setattr(cli, "DEFAULT_PORT", busy.getsockname()[1])
+        sock = cli.bind_server_socket(None)
+        try:
+            assert sock.getsockname()[1] not in (0, busy.getsockname()[1])
+        finally:
+            sock.close()
+    finally:
+        busy.close()
+    free = cli.bind_server_socket(None)  # the default port itself when it is free
+    port = free.getsockname()[1]
+    free.close()
+    monkeypatch.setattr(cli, "DEFAULT_PORT", port)
+    again = cli.bind_server_socket(None)
+    try:
+        assert again.getsockname()[1] == port
+    finally:
+        again.close()

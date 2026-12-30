@@ -99,17 +99,43 @@ def _convert(args: argparse.Namespace) -> int:
     return 0
 
 
-def _free_port(preferred: int) -> int:
+DEFAULT_PORT = 8765
+
+
+class PortInUse(OSError):
+    pass
+
+
+def _bind(port: int):
     import socket
 
-    for port in (preferred, 0):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return s.getsockname()[1]
-    raise OSError("no free port")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # A port left in TIME_WAIT by a server that just stopped can be reused at once;
+    # a port with a live listener still refuses (EADDRINUSE).
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def bind_server_socket(port: int | None):
+    """The listening socket for `ekara serve`, bound before the server starts so
+    nothing can take the port in between.
+
+    An explicit `port` is used or refused (PortInUse), never replaced by another one.
+    With no port, DEFAULT_PORT is tried first, then any free port."""
+    if port is not None:
+        try:
+            return _bind(port)
+        except OSError as e:
+            raise PortInUse(f"port {port} is in use (another ekara serve?)") from e
+    try:
+        return _bind(DEFAULT_PORT)
+    except OSError:
+        return _bind(0)
 
 
 def prepare_project(path: Path) -> Path:
@@ -140,8 +166,13 @@ def _serve(args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     project = prepare_project(Path(args.project))
     token = args.token or secrets.token_urlsafe(24)
-    port = _free_port(args.port)
-    service = ProjectService(project)
+    sock = bind_server_socket(args.port)
+    port = sock.getsockname()[1]
+    try:
+        service = ProjectService(project)
+    except BaseException:
+        sock.close()
+        raise
     try:
         app = create_app(service, token)
         url = f"http://127.0.0.1:{port}/?token={token}"
@@ -150,8 +181,9 @@ def _serve(args: argparse.Namespace) -> int:
         if not args.no_browser:
             webbrowser.open(url)
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-        uvicorn.Server(config).run()
+        uvicorn.Server(config).run(sockets=[sock])
     finally:
+        sock.close()
         service.close()
     return 0
 
@@ -170,7 +202,8 @@ def _parser() -> argparse.ArgumentParser:
     conv.set_defaults(func=_convert)
     serve = sub.add_parser("serve", help="serve the Ekara app for a project folder")
     serve.add_argument("--project", default=".", metavar="DIR")
-    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--port", type=int, default=None,
+                       help=f"port to use (default: {DEFAULT_PORT}, or any free port if taken)")
     serve.add_argument("--no-browser", action="store_true")
     serve.add_argument("--token", help="use this token instead of a random one")
     serve.set_defaults(func=_serve)
