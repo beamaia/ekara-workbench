@@ -82,3 +82,25 @@ I did not run into CV-rc-01 (lightbox focus); my flow has no lightbox step.
 
 ## Can follow
 DA-rc-03 (I would take it in v1 if cheap), DA-rc-04, DA-rc-05 and the rest of DA-r3-04.
+
+## Final check
+
+Branch `v1-app` at d44e78d. Port 8771, mock provider, new project `…/scratchpad/qa/da-final/project` created by `ekara serve`. Screenshots are in `…/scratchpad/qa/da-final/shots/`.
+
+### Verdict: SHIP
+
+Both ship blockers are fixed, the run log names the right notebook, and a quick pass of the core flow found no new blocker or major issue. Agent testing still used only the mock provider.
+
+| ID | Result | Evidence | Screenshot |
+|---|---|---|---|
+| DA-rc-01 rounding | Fixed | `groupby().sum()` shows `236,473.74`. String-indexed and pivot tables show `1,234,567.89`. Profile tiles show full figures. `describe()` alone still shows 4 significant figures, as intended. | `01-numbers.png`, `02-profile-money.png` |
+| DA-rc-02 bar order | Fixed | Month strings, periods, month names, quarters and weekdays keep data order. | `14-month-strings.png`, `03-charts.png` |
+| DA-rc-03 run log notebook | Fixed | Runs from the imported `churn.py` read "churn.py", including next to `churn.ipynb` with the same cell ids. | `04-runlog.png` |
+
+**Plain categories are sorted by value only when the rows are not already in order.** An unsorted frame (beta, delta, alpha, gamma) sorts largest first (`09-unsorted.png`). A `groupby` result comes out alphabetical, so it stays alphabetical: DE, FR, JP, UK, US (`03-charts.png`). This is what the round 8 backend report documents, and it cannot mislead. `sort='-y'` gives the value order (`10-explicit.png`). It is narrower than "plain categories are sorted by value", so the release notes should not promise that.
+
+**Core flow:** full-frame sort and filter (210 matches), join strip (`+28, +0.6%`, fan-out named), SQL with a named result, agent Accept & run, citation drawer and usage export all work. An `.ipynb` now opens read-only with an "Import as churn.py" button, and the file was not changed.
+
+### Can follow (not blockers)
+- **Minor:** after importing and running `churn.py`, opening `churn.ipynb` shows `churn.py`'s output under cell `c`, which has no saved output in the file. It is marked "from an earlier kernel session; it hasn't run in this one". The two share the cell id and source (`05-runlog-reload-ipynb.png`).
+- **Polish:** on a 12-month-name axis, the "October" and "December" labels are dropped to avoid overlap.
