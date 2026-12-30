@@ -21,7 +21,7 @@ A missing project folder is created. The server prints and opens `http://127.0.0
 ## Charts and figures
 
 - `ekara.chart(df, mark="bar", x=…, y=…, color=…, text=…)` returns a Vega-Lite chart with inline data. Bars with a nominal x (or y) are sorted by value; pass `sort=None` to keep the data's order, or any Vega-Lite sort (`"x"`, `"-x"`, a list).
-- matplotlib gets a theme-neutral "ekara" style in every kernel: transparent backgrounds, mid-grey text, ticks and spines that read on light and dark, no top or right spine, a light y grid and the app's chart palette. It is applied only when you have not configured matplotlib yourself (no `MPLRC` environment variable and no `matplotlibrc` of your own). To opt out, set `EKARA_MPL_STYLE=off` before `ekara serve`, or run `matplotlib.rcdefaults()` (or `plt.style.use(...)`) in a cell.
+- matplotlib gets a theme-neutral "ekara" style in every kernel: transparent backgrounds, mid-grey text, ticks and spines that read on light and dark, no top or right spine, a light y grid and the app's chart palette. It is applied only when you have not configured matplotlib yourself (no `MATPLOTLIBRC` environment variable and no `matplotlibrc` of your own, in the working folder or in `~/.config/matplotlib/`). To opt out, set `EKARA_MPL_STYLE=off` before `ekara serve`, or run `matplotlib.rcdefaults()` (or `plt.style.use(...)`) in a cell.
 
 ## Command line
 
