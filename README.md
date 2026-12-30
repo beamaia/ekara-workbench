@@ -3,12 +3,14 @@
 Ekara is an open-source, local-first notebook and AI-agent workspace for data and ML work. Notebooks are plain percent-format `.py` files, executed on a Jupyter kernel with DuckDB built in. The agent proposes cells, runs only what you accept, and cites the run behind every number it states; every file a cell writes is listed, and token use and cost are shown.
 The core engine and server live in `core/` as the `ekara-core` package (Apache-2.0); the web UI source is in `app/`.
 
+See [docs/v1/release-notes.md](docs/v1/release-notes.md) for what is in v1.0.0, how it was tested, and known issues.
+
 ## Quick start
 
 **Prerequisites:** Python 3.11 or later, and [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`). Node is not needed: the built web UI is committed.
 
 ```sh
-git clone -b v1-app https://github.com/beamaia/ekara-workbench
+git clone https://github.com/beamaia/ekara-workbench
 cd ekara-workbench
 uv run --project core ekara serve --project ~/my-analysis
 ```

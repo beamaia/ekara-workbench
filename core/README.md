@@ -11,7 +11,7 @@ The headless engine of Ekara, an open-source notebook tool for Python.
 Prerequisites: Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-git clone -b v1-app https://github.com/beamaia/ekara-workbench
+git clone https://github.com/beamaia/ekara-workbench
 cd ekara-workbench
 uv run --project core ekara serve --project ~/my-analysis   # a new or an existing folder
 ```
