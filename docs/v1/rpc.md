@@ -215,6 +215,13 @@ interface Review extends ReviewSummary {
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
 
+## Round 5 notes (no shape changes; still v0.4)
+
+- `ekara.chart` bar specs on a nominal axis carry `sort: "-y"` (or `"-x"` for horizontal bars) unless the caller passes `sort` (`sort=None` keeps the data order).
+- Kernels apply a transparent, theme-neutral matplotlib style unless the user configured matplotlib, so matplotlib PNGs are RGBA with a transparent background by default.
+- One kernel death is exactly one `kernel.status {status: "dead"}` event and one `cell.finished` with `run.status: "died"` (for the cell that was running). `cell.states` may follow several times as states settle; it is state, not an announcement. The UI should announce a death once, from `kernel.status: "dead"`.
+- `ekara serve --project DIR` creates DIR when it does not exist.
+
 ## Changes in v0.4 (backend round 4, release candidate)
 
 - **Charts (CV-r3-01):** a labelled chart (`text=True` with a numeric colour) now carries `"resolve": {"scale": {"color": "independent"}}`, so it compiles in vega-lite. Every spec `ekara.chart` can emit is compiled with the app's vega-lite in the backend suite.
