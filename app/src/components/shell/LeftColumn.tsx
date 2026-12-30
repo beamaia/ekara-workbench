@@ -13,6 +13,7 @@ function Notebooks() {
   const active = useApp((s) => s.activePath);
   const open = useApp((s) => s.openNotebook);
   const create = useApp((s) => s.createNotebook);
+  const setImportOpen = useApp((s) => s.setImportOpen);
   const nbs = useApp((s) => s.notebooks);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -22,6 +23,7 @@ function Notebooks() {
         <span className="panel-title">Notebooks</span>
         <span className="panel-sub">{list.length}</span>
         <span style={{ flex: 1 }} />
+        <button type="button" className="icon-btn sm" title="Import a Jupyter notebook (.ipynb)" aria-label="Import a Jupyter notebook" data-testid="import-notebook" onClick={() => setImportOpen(true)}><Icon name="download" size={14} /></button>
         <button type="button" className="icon-btn sm" title="New notebook" aria-label="New notebook" data-testid="new-notebook" onClick={() => setAdding(true)}><Icon name="plus" size={14} /></button>
       </div>
       <div className="nb-items">
@@ -46,7 +48,7 @@ function Notebooks() {
             </button>
           );
         })}
-        {!list.length && !adding && <div className="hint" style={{ padding: "6px 12px" }}>No notebooks. Create one with +.</div>}
+        {!list.length && !adding && <div className="hint" style={{ padding: "6px 12px" }}>No notebooks. Create one with +, or import a .ipynb.</div>}
       </div>
     </section>
   );

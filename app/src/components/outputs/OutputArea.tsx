@@ -20,6 +20,8 @@ import { Icon } from "../common/Icon";
 export interface OutputCtx {
   path?: string;
   cellId?: string;
+  /** 1-based position in the notebook, for "cell cerr001 (#9)" in tracebacks */
+  cellNumber?: number;
   runId?: string;
   /** v0.2: the output budget cut this run's outputs */
   truncated?: boolean;
@@ -148,9 +150,9 @@ export const OutputArea = memo(function OutputArea({ outputs, ctx }: { outputs: 
         if (o.output_type === "stream") {
           // The banner above already says what was truncated; don't print the marker a second time (CV-r2-08).
           const text = markerText ? joinText(o.text).replace(/\n?\[ekara\] output truncated[^\n]*\n?/, "\n").replace(/^\n$/, "") : joinText(o.text);
-          return text ? <AnsiText key={i} text={text} className={o.name === "stderr" ? "stderr" : "stdout"} cellId={ctx.cellId} /> : null;
+          return text ? <AnsiText key={i} text={text} className={o.name === "stderr" ? "stderr" : "stdout"} cellId={ctx.cellId} cellNumber={ctx.cellNumber} /> : null;
         }
-        if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} cellId={ctx.cellId} />;
+        if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} cellId={ctx.cellId} cellNumber={ctx.cellNumber} />;
         if (o.output_type === "display_data" || o.output_type === "execute_result")
           return <div key={i} className="out-item"><ErrorBoundary label={`Output ${i + 1} (${Object.keys(o.data ?? {})[0] ?? "empty"})`} compact><Rich data={o.data ?? {}} ctx={c2} index={i} /></ErrorBoundary></div>;
         return <pre key={i} className="code-block">{JSON.stringify(o, null, 2)}</pre>;

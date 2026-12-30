@@ -27,6 +27,7 @@ export function CommandPalette() {
       { id: "to-md", group: "Notebook", label: "Change cell to Markdown", icon: "code", hint: "M", run: () => sel && void s.setKind(sel, "markdown") },
       { id: "del", group: "Notebook", label: "Delete selected cell", icon: "trash", hint: "D D", run: () => sel && void s.deleteCell(sel) },
       { id: "new-nb", group: "Notebook", label: "New notebook…", icon: "notebook", run: () => { const p = prompt("New notebook path", "untitled.py"); if (p) void s.createNotebook(p); } },
+      { id: "import-nb", group: "Notebook", label: "Import a Jupyter notebook (.ipynb)…", icon: "download", run: () => s.setImportOpen(true) },
       { id: "chat", group: "Agent", label: "Focus chat", icon: "spark", run: () => document.querySelector<HTMLTextAreaElement>("[data-testid=composer]")?.focus() },
       { id: "thread", group: "Agent", label: "New chat thread", icon: "plus", run: () => s.newThread() },
       { id: "runlog", group: "Panels", label: "Show run log", icon: "clock", run: () => s.setBottomTab("runlog") },

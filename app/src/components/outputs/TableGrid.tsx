@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ColumnProfile, SliceFilter, SliceResult, TableData } from "../../rpc/types";
 import { RpcError } from "../../rpc/client";
-import { formatGridValue, formatNumber } from "../../lib/format";
+import { columnGroups, formatGridValue, formatNumber } from "../../lib/format";
 import { profileTable } from "../../lib/profile";
 import { Icon } from "../common/Icon";
 import { useApp } from "../../store/app";
@@ -162,6 +162,12 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   // Identifier columns stay raw; a summary frame (string index such as describe()) shows 4 significant figures.
   const idCols = useMemo(() => cols.map((c) => /(^|_)id$|^id_|Id$/.test(c.name)), [cols]);
   const summary = cols.some((c) => c.index && !isNumeric(c.dtype));
+  // Grouping is decided per column from the rows in hand, so a column never mixes 100,001 and 100001.
+  // The profile's min and max cover the whole frame (sorted or filtered slices show rows beyond the head).
+  const groupCols = useMemo(() => cols.map((c, i) => {
+    const pr = profiles?.cols.find((p) => p.name === c.name);
+    return columnGroups([...rows.map((r) => r?.[i]), pr?.min, pr?.max]);
+  }), [cols, rows, profiles]);
 
   // ----- profiles. A sample profile is never cached while the frame may be live: it is asked again when the
   // kernel goes idle (after Run all), so stats come from the full frame whenever it exists (T4, DA-r2-01).
@@ -389,7 +395,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
                     const nul = v === null || v === undefined || (typeof v === "number" && Number.isNaN(v));
                     return (
                       <div key={i} role="gridcell" className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}${c.index ? " ixc" : ""}`} title={nul ? "null" : formatNumber(v)}>
-                        {nul ? "null" : formatGridValue(v, { id: idCols[i], summary })}
+                        {nul ? "null" : formatGridValue(v, { id: idCols[i] && !summary, summary, group: groupCols[i] })}
                       </div>
                     );
                   })}

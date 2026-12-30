@@ -102,12 +102,13 @@ function ContextInspector() {
         </Select>
         <span style={{ flex: 1 }} />
         {data && <span className="hint num">{formatTokens(total)} tokens in {data.context.length} blocks{u && u.input ? ` · reported input ${formatTokens(u.input + u.cache_read)}` : ""}</span>}
+        {/* The note is a tooltip next to the total, not four lines over the blocks (DES-r2-07). */}
+        {data?.note && <span className="icon-btn sm ctx-note-i" role="note" tabIndex={0} title={data.note} aria-label={data.note} data-testid="context-note"><Icon name="info" size={12} /></span>}
       </div>
       <div className="ctx-list" data-testid="context-inspector">
         {!turnId && <div className="empty"><strong>See what the model saw</strong><span>After a turn, every block sent to the model is listed here with its token count.</span></div>}
         {status === "streaming" && <div className="empty">Turn in progress…</div>}
         {err && <div className="empty"><Icon name="alert" size={18} /><span>{err}</span></div>}
-        {data?.note && <div className="ctx-note hint" data-testid="context-note"><Icon name="info" size={12} /> {data.note}</div>}
         {data?.context.map((b, i) => (
           <div key={i} className={`ctx-block ck-${b.kind}`}>
             <button type="button" className="ctx-head" onClick={() => setOpen({ ...open, [i]: !open[i] })} aria-expanded={!!open[i]}>
@@ -220,7 +221,7 @@ function UsagePanel() {
       {sum && (
         <div className="usage-grid">
           <div className="usage-card">
-            <h4>{noSpend ? <>Tokens by day <span className="hint">(no spend: local or free models)</span></> : "Spend by day"}</h4>
+            <h4>{noSpend ? "Tokens by day" : "Spend by day"}</h4>
             <div className="vbars" role="img" aria-label={noSpend ? "Tokens by day" : "Spend by day"}>
               {byDay.map((d) => (
                 <div key={d.day} className={`vbar${dayVal(d) === 0 ? " zero" : ""}`} title={`${d.day}: ${noSpend ? `${formatTokens(d.tokens)} tokens` : formatUsd(d.usd)}`}>
@@ -228,7 +229,7 @@ function UsagePanel() {
                 </div>
               ))}
             </div>
-            <div className="vbar-axis hint num"><span>{byDay[0]?.day.slice(5)}</span><span>today</span></div>
+            <div className="vbar-axis hint num"><span>{byDay[0]?.day.slice(5)}</span>{noSpend && <span className="vbar-note">No spend: local or free models.</span>}<span>today</span></div>
           </div>
           <div className="usage-card">
             <h4>By model</h4>

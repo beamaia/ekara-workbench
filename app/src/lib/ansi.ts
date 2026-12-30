@@ -91,10 +91,20 @@ export function shortenKernelPaths(text: string, cellId?: string): PathPart[] {
     const i = m.index ?? 0;
     if (i > last) out.push(text.slice(last, i));
     if (m[1]) out.push({ tag: `cell:${m[1]}`, raw: m[0] });
-    else if (m[2]) out.push({ tag: cellId ? `cell ${cellId}, line ${m[2]}` : `this cell, line ${m[2]}`, raw: m[0] });
+    else if (m[2]) out.push({ tag: cellId ? `${/^cell /.test(cellId) ? cellId : `cell ${cellId}`}, line ${m[2]}` : `this cell, line ${m[2]}`, raw: m[0] });
     else out.push({ tag: "site-packages/", raw: m[0] });
     last = i + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
+}
+
+/**
+ * IPython colours "Cell" and "In[8], line 1" as separate ANSI runs, so the per-span rewrite never sees the
+ * whole phrase (DES-r2-05). Drop the escape codes inside the phrase; the colour set before it still applies.
+ */
+const SGR = "(?:\\x1b\\[[\\d;]*m)*";
+const CELL_REF = new RegExp(`Cell${SGR}\\s+${SGR}In\\[(\\d+)\\]${SGR},\\s*${SGR}line\\s+${SGR}(\\d+)`, "g");
+export function joinCellRefs(text: string): string {
+  return text.includes("\x1b") ? text.replace(CELL_REF, "Cell In[$1], line $2") : text;
 }

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
-import type { Cell, ColumnProfile } from "../rpc/types";
+import type { Cell, ColumnProfile, NotebookView } from "../rpc/types";
 import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
 
@@ -86,6 +86,10 @@ export interface AppState extends Data {
   openDrawer(d: Drawer | null): void;
   setPalette(open: boolean): void;
   setSettingsOpen(open: boolean): void;
+  importOpen: boolean;
+  setImportOpen(open: boolean): void;
+  /** Make a notebook view the active notebook (after create or import). */
+  adoptNotebook(path: string, view: NotebookView, edit?: boolean): void;
   setComposerDraft(s: string): void;
   setContextTurn(id: string | null): void;
   toast(text: string, kind?: Toast["kind"]): void;
@@ -199,6 +203,7 @@ export const useApp = create<AppState>((set, get) => {
     drawer: null,
     paletteOpen: false,
     settingsOpen: false,
+    importOpen: false,
     composerDraft: "",
     toasts: [],
     pendingEdits: {},
@@ -303,12 +308,16 @@ export const useApp = create<AppState>((set, get) => {
       if (!/\.(py|ipynb)$/.test(p)) p += ".py";
       const view = await guard(get().call("notebook.create", { path: p }), "Could not create notebook");
       if (!view) return;
+      get().adoptNotebook(p, view);
+    },
+
+    adoptNotebook(p, view, edit = true) {
       set((s) => ({
         notebookList: s.notebookList.includes(p) ? s.notebookList : [...s.notebookList, p],
         notebooks: { ...s.notebooks, [p]: notebookFromView(view) },
         activePath: p,
         selectedCell: view.cells[0]?.id ?? null,
-        editingCell: view.cells[0]?.id ?? null,
+        editingCell: edit ? view.cells[0]?.id ?? null : null,
       }));
       const root = get().hello?.project.root;
       if (root) localStorage.setItem(`ekara.lastNotebook.${root}`, p);
@@ -573,6 +582,9 @@ export const useApp = create<AppState>((set, get) => {
     },
     setSettingsOpen(open) {
       set({ settingsOpen: open });
+    },
+    setImportOpen(open) {
+      set({ importOpen: open });
     },
     setComposerDraft(s) {
       set({ composerDraft: s });

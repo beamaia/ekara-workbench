@@ -75,7 +75,6 @@ kbd, .kbd {
 }
 .textarea { height: auto; padding: 8px 10px; resize: vertical; }
 .select { appearance: none; -webkit-appearance: none; padding-right: 28px; cursor: pointer; }
-.select.sm { padding-right: 24px; }
 .select-wrap { position: relative; display: inline-flex; min-width: 0; }
 .select-wrap > .select, .select-wrap > .input { width: 100%; }
 .select-wrap.combo { display: flex; }
@@ -91,7 +90,9 @@ kbd, .kbd {
 .select-wrap:hover::after { background: var(--ek-text-muted); }
 .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--ek-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ek-focus) 22%, transparent); }
 .input::placeholder, .textarea::placeholder { color: var(--ek-text-faint); }
-.input.sm, .select.sm { height: 24px; font-size: var(--ek-fs-sm); padding: 0 6px; }
+.input.sm { height: 24px; font-size: var(--ek-fs-sm); padding: 0 6px; }
+/* Room for the chevron (DES-r2-01): this must not be reset by a later shorthand. */
+.select.sm { height: 24px; font-size: var(--ek-fs-sm); padding: 0 24px 0 6px; }
 label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--ek-text-muted); font-weight: 500; }
 .check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--ek-fs-md); cursor: pointer; }
 .check input { margin-top: 3px; accent-color: var(--ek-accent); }

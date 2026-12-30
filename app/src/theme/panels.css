@@ -150,3 +150,5 @@
 .ctx-note { display: flex; gap: 6px; align-items: flex-start; padding: 2px 2px 6px; line-height: 1.45; }
 .ctx-note svg { flex: none; margin-top: 2px; }
 .th-sub { display: block; font-size: 10px; font-weight: 400; color: var(--ek-text-faint); letter-spacing: 0; text-transform: none; }
+.ctx-note-i { cursor: help; color: var(--ek-text-faint); }
+.vbar-note { text-transform: none; letter-spacing: 0; }

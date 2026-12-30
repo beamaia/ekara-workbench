@@ -10,6 +10,7 @@ import { BottomPanel } from "./components/bottom/BottomPanel";
 import { Drawers } from "./components/shell/Drawers";
 import { CommandPalette } from "./components/notebook/CommandPalette";
 import { SettingsDialog } from "./components/chat/SettingsDialog";
+import { ImportDialog } from "./components/shell/ImportDialog";
 import { Toasts } from "./components/shell/Toasts";
 import { useGlobalKeys } from "./components/notebook/keys";
 import { Icon } from "./components/common/Icon";
@@ -47,7 +48,25 @@ export function App() {
   const [bottom, setBottom] = usePersistedSize(`ekara.size.bottom.${key}`, bottomDefault);
   const narrow = vw < 1180;
   const toggleColumn = useApp((s) => s.toggleColumn);
+  const importOpen = useApp((s) => s.importOpen);
   const leftOpen = useApp((s) => s.leftOpen);
+  const overlay = narrow && leftOpen;
+  useEffect(() => {
+    if (!overlay) return;
+    const panel = document.querySelector<HTMLElement>(".col-left");
+    const toggle = () => document.querySelector<HTMLElement>('[aria-label="Toggle files column"]');
+    panel?.querySelector<HTMLElement>("button, input, select, [tabindex]")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // A dialog or menu opened from the panel handles its own Escape first.
+      if (document.querySelector(".overlay, .menu, .drawer-wrap")) return;
+      e.preventDefault();
+      toggleColumn("left");
+      setTimeout(() => toggle()?.focus(), 0);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [overlay, toggleColumn]);
   const rightOpen = useApp((s) => s.rightOpen);
   const bottomMax = useApp((s) => s.bottomMax);
 
@@ -102,17 +121,20 @@ export function App() {
           <>
             {/* Below 1180 px the files column opens over the notebook instead of squeezing it. */}
             {narrow && <button type="button" className="left-scrim" aria-label="Close the files column" onClick={() => toggleColumn("left")} />}
-            <div className="col col-left" style={{ width: narrow ? Math.min(left, 300) : left }}>
+            {/* Overlay mode has its own width (DES-r2-02) and behaves as a modal panel: Escape closes it
+                and focus goes back to the title-bar toggle (DES-r2-03). */}
+            <div className="col col-left" style={narrow ? undefined : { width: left }}
+              {...(narrow ? { role: "dialog", "aria-modal": true, "aria-label": "Notebooks and files" } : {})}>
               <ErrorBoundary label="The files column"><LeftColumn /></ErrorBoundary>
             </div>
             {!narrow && <Splitter size={left} onChange={setLeft} min={180} max={520} label="Resize files column" onReset={() => setLeft(leftDefault)} />}
           </>
         )}
-        <main className="col col-center" aria-label="Notebook">
+        <main className="col col-center" aria-label="Notebook" inert={overlay || undefined}>
           <ErrorBoundary label="The notebook"><NotebookPane /></ErrorBoundary>
         </main>
         {rightOpen && <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(rightDefault)} />}
-        <div className={`col col-right${rightOpen ? "" : " collapsed"}`} style={{ width: right }}>
+        <div className={`col col-right${rightOpen ? "" : " collapsed"}`} style={{ width: right }} inert={overlay || undefined}>
           <div className="right-split" hidden={bottomMax}>
             <ErrorBoundary label="The chat"><ChatPanel /></ErrorBoundary>
           </div>
@@ -125,6 +147,7 @@ export function App() {
       <Drawers />
       {paletteOpen && <CommandPalette />}
       {settingsOpen && <SettingsDialog />}
+      {importOpen && <ImportDialog />}
       <Toasts />
     </div>
   );

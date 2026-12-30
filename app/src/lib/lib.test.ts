@@ -3,7 +3,7 @@ import { applyCarriageReturns, parseAnsi, stripAnsi } from "./ansi";
 import { diffLines, parseUnified } from "./diff";
 import { extractPins, insertMention, mentionAt, mentionOptions } from "./mentions";
 import { sumUsage, usageCsv } from "./usage";
-import { formatBytes, formatDateTime, formatDuration, formatGridValue, formatNumber, formatStat, formatTokens, formatUsd } from "./format";
+import { columnGroups, formatBytes, formatDateTime, formatDuration, formatGridValue, formatNumber, formatStat, formatTokens, formatUsd } from "./format";
 
 describe("ansi", () => {
   it("parses colours, bold and resets", () => {
@@ -73,11 +73,20 @@ describe("format", () => {
     expect(formatNumber("2024-02-26T13:45:00.000")).toBe("2024-02-26 13:45:00");
     expect(formatNumber("2024-02-26T13:45:00.250Z")).toBe("2024-02-26 13:45:00.250 UTC");
     expect(formatNumber("not a date")).toBe("not a date");
+    // One convention per column (DES-r2-04).
     expect(formatGridValue(1142)).toBe("1142");
-    expect(formatGridValue(120431)).toBe("120,431");
-    expect(formatGridValue(100023, { id: true })).toBe("100023");
+    expect(formatGridValue(1142, { group: true })).toBe("1,142");
+    expect(formatGridValue(120431, { group: true })).toBe("120,431");
+    expect(formatGridValue(12345.678, { group: true })).toBe("12,345.678");
+    expect(formatGridValue(100023, { id: true, group: true })).toBe("100023");
     expect(formatGridValue(85.28106, { summary: true })).toBe("85.28");
+    expect(formatGridValue(100001, { summary: true, group: true })).toBe("100,001");
+    expect(formatGridValue(4800, { summary: true, group: true })).toBe("4,800");
+    expect(formatGridValue(102400.5, { summary: true, group: true })).toBe("102,400");
+    expect(formatGridValue(2707, { summary: true })).toBe("2707");
     expect(formatGridValue(85.28106)).toBe("85.28106");
+    expect(columnGroups([1, 2, 9999])).toBe(false);
+    expect(columnGroups([1, "x", 10000])).toBe(true);
     expect(formatStat(66.178583)).toBe("66.18");
     expect(formatStat(4105)).toBe("4105");
     expect(formatStat(12345.678)).toBe("12,350");
@@ -128,5 +137,17 @@ describe("movePathProblem (DES-r1-20)", () => {
     expect(movePathProblem("a/../../x")).toMatch(/leaves the project/);
     expect(movePathProblem("/etc/x")).toMatch(/relative/);
     expect(movePathProblem("")).toBeNull();
+  });
+});
+
+import { joinCellRefs } from "./ansi";
+describe("joinCellRefs (DES-r2-05)", () => {
+  it("joins IPython's coloured Cell In[n] runs so the rewrite sees one phrase", () => {
+    const raw = "\x1b[0;32mCell\x1b[0m\x1b[0;32m In[8], line 1\x1b[0m\n----> 1 x";
+    const joined = joinCellRefs(raw);
+    expect(joined).toBe("\x1b[0;32mCell In[8], line 1\x1b[0m\n----> 1 x");
+    const span = parseAnsi(joined).find((s) => s.text.includes("Cell In"))!;
+    expect(shortenKernelPaths(span.text, "cell cerr001 (#9)")).toEqual([{ tag: "cell cerr001 (#9), line 1", raw: "Cell In[8], line 1" }]);
+    expect(joinCellRefs("plain Cell In[2], line 3")).toBe("plain Cell In[2], line 3");
   });
 });

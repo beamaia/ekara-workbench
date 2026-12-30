@@ -104,16 +104,30 @@ export function formatDateTime(iso: string): string {
 
 const GROUP = new Intl.NumberFormat("en-US", { useGrouping: "min2" } as Intl.NumberFormatOptions);
 const SIG4 = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: "min2" } as Intl.NumberFormatOptions);
+const SIG4_G = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: true });
+const SIG4_RAW = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: false });
+const FULL_G = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6, useGrouping: true });
+
+/** True when a column's numbers should be grouped: some value has five or more integer digits. */
+export function columnGroups(values: unknown[]): boolean {
+  return values.some((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) >= 10_000);
+}
 
 /**
- * Grid cells (DES-r1-22): integers of 10,000 or more are grouped, except identifier columns, which stay raw so
- * ids read and copy exactly. Summary (describe-style) frames show 4 significant figures; the full value is in the
- * cell's title.
+ * Grid cells (DES-r1-22, DES-r2-04). The convention is decided once per column, never per value:
+ * - identifier columns (`id: true`) stay raw, so ids read and copy exactly;
+ * - summary (describe-style) frames show 4 significant figures, the full value is in the cell's title;
+ * - a column is grouped (`group: true`, see columnGroups) when any value reaches 10,000, and then every
+ *   number in it is grouped; otherwise none is.
  */
-export function formatGridValue(v: unknown, opts: { id?: boolean; summary?: boolean } = {}): string {
+export function formatGridValue(v: unknown, opts: { id?: boolean; summary?: boolean; group?: boolean } = {}): string {
   if (typeof v === "number" && Number.isFinite(v)) {
-    if (Number.isInteger(v)) return opts.id ? String(v) : GROUP.format(v);
-    if (opts.summary) return SIG4.format(v);
+    if (opts.id) return formatNumber(v);
+    const a = Math.abs(v);
+    if (a !== 0 && (a < 0.0001 || a >= 1e15)) return formatNumber(v);
+    // Summary frames: integers in full (count, min, max of ids), other values to 4 significant figures.
+    if (opts.summary) return Number.isInteger(v) ? (opts.group ? FULL_G.format(v) : String(v)) : (opts.group ? SIG4_G : SIG4_RAW).format(v);
+    if (opts.group) return FULL_G.format(v);
   }
   return formatNumber(v);
 }

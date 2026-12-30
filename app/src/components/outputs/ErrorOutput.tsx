@@ -4,7 +4,7 @@ import { Icon } from "../common/Icon";
 import { stripAnsi } from "../../lib/ansi";
 import { copyText } from "../common/bits";
 
-export function ErrorOutput({ ename, evalue, traceback, onAskAgent, cellId }: { ename: string; evalue: string; traceback: string[]; onAskAgent?: () => void; cellId?: string }) {
+export function ErrorOutput({ ename, evalue, traceback, onAskAgent, cellId, cellNumber }: { ename: string; evalue: string; traceback: string[]; onAskAgent?: () => void; cellId?: string; cellNumber?: number }) {
   const [open, setOpen] = useState(false);
   const frames = traceback.length;
   if (ename === "KernelDied" || ename === "Interrupted" || ename === "KeyboardInterrupt") {
@@ -36,7 +36,7 @@ export function ErrorOutput({ ename, evalue, traceback, onAskAgent, cellId }: { 
         {onAskAgent && <button type="button" className="btn ghost sm" onClick={onAskAgent}><Icon name="spark" size={12} /> Ask agent to fix</button>}
         <button type="button" className="btn ghost sm" onClick={() => void copyText(`${ename}: ${stripAnsi(evalue)}\n\n${traceback.map(stripAnsi).join("\n")}`)}><Icon name="copy" size={12} /> Copy</button>
       </div>
-      {open && <AnsiText text={traceback.join("\n")} className="tb" cellId={cellId} />}
+      {open && <AnsiText text={traceback.join("\n")} className="tb" cellId={cellId} cellNumber={cellNumber} />}
     </div>
   );
 }

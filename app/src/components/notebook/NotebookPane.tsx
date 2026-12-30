@@ -83,6 +83,7 @@ export function NotebookPane() {
   const proposals = useApp((s) => s.proposals);
   const list = useApp((s) => s.notebookList);
   const createNotebook = useApp((s) => s.createNotebook);
+  const setImportOpen = useApp((s) => s.setImportOpen);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const ghosts = useMemo(() => (nb && path ? ghostAnchors({ turns, turnOrder, proposals } as never, path, nb.cells) : {}), [nb, path, turns, turnOrder, proposals]);
 
@@ -93,7 +94,12 @@ export function NotebookPane() {
         <div className="nb-empty-tile"><Icon name="notebook" size={24} /></div>
         <h2>{list.length ? "Pick a notebook" : "Start your first analysis"}</h2>
         <p>{list.length ? "Choose one in the files column on the left." : <>Notebooks are plain <code>.py</code> files in this project folder, readable in any editor and in git. The agent works in them with you.</>}</p>
-        {!list.length && <button type="button" className="btn primary" data-testid="create-first" onClick={() => void createNotebook("analysis.py")}><Icon name="plus" size={13} /> Create analysis.py</button>}
+        {!list.length && (
+          <div className="nb-empty-actions">
+            <button type="button" className="btn primary" data-testid="create-first" onClick={() => void createNotebook("analysis.py")}><Icon name="plus" size={13} /> Create analysis.py</button>
+            <button type="button" className="btn" data-testid="import-first" onClick={() => setImportOpen(true)}><Icon name="download" size={13} /> Import a .ipynb…</button>
+          </div>
+        )}
       </div>
     );
   }

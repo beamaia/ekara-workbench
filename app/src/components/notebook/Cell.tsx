@@ -219,7 +219,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
           </div>
         )}
         {!isMd && (
-          <OutputArea outputs={outputs} ctx={{ path, cellId: cell.id, runId: lastRun?.run_id, truncated: lastRun?.truncated, onAskAgent: () => setComposerDraft(`@${cell.id}.output Fix this error. `) }} />
+          <OutputArea outputs={outputs} ctx={{ path, cellId: cell.id, cellNumber: index + 1, runId: lastRun?.run_id, truncated: lastRun?.truncated, onAskAgent: () => setComposerDraft(`@${cell.id}.output Fix this error. `) }} />
         )}
       </div>
     </div>

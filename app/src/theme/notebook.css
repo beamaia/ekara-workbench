@@ -162,3 +162,4 @@
 .nb-empty-tile { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; background: var(--ek-accent-soft); color: var(--ek-accent-text); margin-bottom: 4px; }
 .nb-empty h2 { margin: 0; font-size: 18px; font-weight: 650; color: var(--ek-text); }
 .nb-empty p { margin: 0 0 6px; max-width: 420px; color: var(--ek-text-muted); line-height: 1.5; }
+.nb-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }

@@ -633,6 +633,17 @@ export class FakeBackend {
   methods: { [M in MethodName]: (p: Methods[M][0]) => Methods[M][1] | Promise<Methods[M][1]> } = {
     "server.hello": () => ({ version: "0.1.0-fake", project: { root: ROOT, name: "churn-study" }, notebooks: [...this.nbs.keys()], settings: structuredClone(this.settings) }),
     "project.notebooks": () => [...this.nbs.keys()],
+    "notebook.import": ({ path, dst, overwrite }) => {
+      if (!path.endsWith(".ipynb")) throw Object.assign(new Error("path must end in .ipynb"), { code: -32602 });
+      const out = dst ?? path.replace(/\.ipynb$/, ".py");
+      if (this.nbs.has(out) && !overwrite) throw Object.assign(new Error(`${out} already exists`), { kind: "exists" });
+      const nb = this.newNb(out);
+      const c: Cell = { id: newCellId(), kind: "python", source: `# imported from ${path}`, meta: {} };
+      nb.cells.push(c);
+      nb.states[c.id] = "never_run";
+      this.fileEvent({ op: overwrite ? "modify" : "create", path: out, size: 40, actor: { kind: "user" } });
+      return this.view(nb);
+    },
     "notebook.create": ({ path }) => {
       if (!/\.(py|ipynb)$/.test(path)) throw Object.assign(new Error("notebook path must end in .py or .ipynb"), { code: -32602 });
       if (this.nbs.has(path)) throw Object.assign(new Error(`${path} already exists`), { kind: "exists" });

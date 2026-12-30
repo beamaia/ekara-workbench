@@ -256,6 +256,7 @@ export interface Methods {
   "server.hello": [Record<string, never> | undefined, Hello];
   "project.notebooks": [Record<string, never> | undefined, string[]];
   "notebook.create": [{ path: string }, NotebookView];
+  "notebook.import": [{ path: string; dst?: string; overwrite?: boolean }, NotebookView];
   "notebook.open": [{ path: string }, NotebookView];
   "cell.insert": [{ path: string; after: string | null; kind: CellKind; source: string }, { cell: Cell; revision: number }];
   "cell.update": [{ path: string; id: string; source?: string; kind?: CellKind; meta?: Record<string, string | null> }, { revision: number }];
