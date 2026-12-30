@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { getClient } from "./rpc";
 import { applyTheme, useApp } from "./store/app";
 import { TitleBar } from "./components/shell/TitleBar";
@@ -15,6 +15,16 @@ import { useGlobalKeys } from "./components/notebook/keys";
 import { Icon } from "./components/common/Icon";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 
+function useViewportWidth(): number {
+  const [w, setW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return w;
+}
+
 export function App() {
   const init = useApp((s) => s.init);
   const boot = useApp((s) => s.boot);
@@ -26,9 +36,17 @@ export function App() {
   const settingsOpen = useApp((s) => s.settingsOpen);
   const bottomOpen = useApp((s) => s.bottomOpen);
   const key = hello?.project.root ?? "default";
-  const [left, setLeft] = usePersistedSize(`ekara.size.left.${key}`, 260);
-  const [right, setRight] = usePersistedSize(`ekara.size.right.${key}`, 420);
-  const [bottom, setBottom] = usePersistedSize(`ekara.size.bottom.${key}`, 300);
+  // Defaults follow the window when nothing is persisted (DES-r1-01, DES-r1-02).
+  const vw = useViewportWidth();
+  const clamp = (lo: number, v: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)));
+  const leftDefault = clamp(200, vw * 0.18, 260);
+  const rightDefault = clamp(340, vw * 0.28, 420);
+  const bottomDefault = clamp(180, (typeof window !== "undefined" ? window.innerHeight : 900) * 0.26, 240);
+  const [left, setLeft] = usePersistedSize(`ekara.size.left.${key}`, leftDefault);
+  const [right, setRight] = usePersistedSize(`ekara.size.right.${key}`, rightDefault);
+  const [bottom, setBottom] = usePersistedSize(`ekara.size.bottom.${key}`, bottomDefault);
+  const narrow = vw < 1180;
+  const toggleColumn = useApp((s) => s.toggleColumn);
   const leftOpen = useApp((s) => s.leftOpen);
   const rightOpen = useApp((s) => s.rightOpen);
   const bottomMax = useApp((s) => s.bottomMax);
@@ -79,24 +97,26 @@ export function App() {
   return (
     <div className="app">
       <TitleBar />
-      <div className="columns">
+      <div className={`columns${narrow ? " narrow" : ""}`}>
         {leftOpen && (
           <>
-            <div className="col col-left" style={{ width: left }}>
+            {/* Below 1180 px the files column opens over the notebook instead of squeezing it. */}
+            {narrow && <button type="button" className="left-scrim" aria-label="Close the files column" onClick={() => toggleColumn("left")} />}
+            <div className="col col-left" style={{ width: narrow ? Math.min(left, 300) : left }}>
               <ErrorBoundary label="The files column"><LeftColumn /></ErrorBoundary>
             </div>
-            <Splitter size={left} onChange={setLeft} min={180} max={520} label="Resize files column" onReset={() => setLeft(260)} />
+            {!narrow && <Splitter size={left} onChange={setLeft} min={180} max={520} label="Resize files column" onReset={() => setLeft(leftDefault)} />}
           </>
         )}
         <main className="col col-center" aria-label="Notebook">
           <ErrorBoundary label="The notebook"><NotebookPane /></ErrorBoundary>
         </main>
-        {rightOpen && <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(420)} />}
+        {rightOpen && <Splitter size={right} onChange={setRight} min={320} max={820} invert label="Resize chat column" onReset={() => setRight(rightDefault)} />}
         <div className={`col col-right${rightOpen ? "" : " collapsed"}`} style={{ width: right }}>
           <div className="right-split" hidden={bottomMax}>
             <ErrorBoundary label="The chat"><ChatPanel /></ErrorBoundary>
           </div>
-          {bottomOpen && !bottomMax && <Splitter direction="h" size={bottom} onChange={setBottom} min={140} max={720} invert label="Resize bottom panel" onReset={() => setBottom(300)} />}
+          {bottomOpen && !bottomMax && <Splitter direction="h" size={bottom} onChange={setBottom} min={140} max={720} invert label="Resize bottom panel" onReset={() => setBottom(bottomDefault)} />}
           <div className={`bottom-panel${bottomOpen ? "" : " collapsed"}${bottomMax ? " max" : ""}`} style={bottomMax ? undefined : { height: bottom }}>
             <ErrorBoundary label="The inspector"><BottomPanel /></ErrorBoundary>
           </div>

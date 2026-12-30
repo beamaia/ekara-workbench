@@ -68,18 +68,20 @@ export function TitleBar() {
       </div>
       {isFakeMode() && <span className="fake-badge" title="In-memory fake backend (?fake=1). Nothing is executed.">fake backend</span>}
       <span className="tb-sep" />
-      {activePath && (
+      {/* Kernel death has one standing signal: this status (DES-r1-12). After the automatic restart it
+          says variables were lost until dismissed, Run all or Restart. */}
+      {activePath && (kernelLost && kernel !== "dead" ? (
+        <button type="button" className="kernel-status k-lost" data-testid="kernel-status" data-lost
+          title="The kernel died and restarted. Variables from before are gone; run the cells you need again (Run all rebuilds state). Click to dismiss."
+          onClick={() => dismissKernelLost(activePath)}>
+          <span className="kdot" />kernel restarted · variables lost
+        </button>
+      ) : (
         <span className={`kernel-status k-${kernel ?? "idle"}`} data-testid="kernel-status" title={`Python kernel for ${activePath}`}>
           <span className="kdot" />
           kernel {kernel === "dead" ? "died" : kernel ?? "idle"}
         </span>
-      )}
-      {activePath && kernelLost && (
-        <button type="button" className="pill s-stale kernel-lost" data-testid="kernel-lost" title="The kernel died. Variables from before are gone; the next run starts a fresh kernel. Run all rebuilds state. Click to dismiss."
-          onClick={() => dismissKernelLost(activePath)}>
-          <Icon name="alert" size={11} /> {kernel === "dead" ? "kernel died" : "kernel restarted"} · variables lost
-        </button>
-      )}
+      ))}
       {conn !== "open" && (
         <span className={`conn-banner${conn === "closed" || conn === "unauthorized" ? " closed" : ""}`} role="status">
           <Icon name={conn === "closed" || conn === "unauthorized" ? "alert" : "restart"} size={12} className={conn === "closed" || conn === "unauthorized" ? undefined : "spin"} />

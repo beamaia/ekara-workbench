@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ColumnProfile, SliceFilter, SliceResult, TableData } from "../../rpc/types";
 import { RpcError } from "../../rpc/client";
-import { formatNumber } from "../../lib/format";
+import { formatGridValue, formatNumber } from "../../lib/format";
 import { profileTable } from "../../lib/profile";
 import { Icon } from "../common/Icon";
 import { useApp } from "../../store/app";
@@ -86,7 +86,7 @@ function describeFilters(filters: Record<number, string>, cols: { name: string }
 
 function colWidth(name: string, dtype: string, rows: unknown[][], i: number) {
   // Room for the name plus a sort arrow, and for dtype + sparkline + null badge on the second line.
-  let w = Math.max(name.length * 7.4 + 40, dtype.length * 6.2 + 70);
+  let w = Math.max(name.length * 7.4 + 40, dtype.length * 6.2 + 90);
   for (let r = 0; r < Math.min(rows.length, 60); r++) w = Math.max(w, formatNumber(rows[r][i]).length * 7.3 + 20);
   return Math.round(Math.max(72, Math.min(w, 300)));
 }
@@ -159,6 +159,9 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
   const [mode, setMode] = useState<Mode>(canServer ? "server" : "client");
   const widths = useMemo(() => cols.map((c, i) => colWidth(c.name, c.dtype, rows, i)), [cols, rows]);
   const ownIndex = cols.some((c) => c.index);
+  // Identifier columns stay raw; a summary frame (string index such as describe()) shows 4 significant figures.
+  const idCols = useMemo(() => cols.map((c) => /(^|_)id$|^id_|Id$/.test(c.name)), [cols]);
+  const summary = cols.some((c) => c.index && !isNumeric(c.dtype));
 
   // ----- profiles. A sample profile is never cached while the frame may be live: it is asked again when the
   // kernel goes idle (after Run all), so stats come from the full frame whenever it exists (T4, DA-r2-01).
@@ -349,8 +352,8 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
                       data-sample={sampleProfile || undefined}
                       onClick={() => p && openDrawer({ kind: "profile", source, column: c.name, profile: p, tableName: table.name, sample: sampleProfile ? { rows: profiles!.sampleRows ?? rows.length, total: profiles!.totalRows } : undefined })}>
                       <span className="gh-dtype">{c.dtype}</span>
-                      <Sparkline p={p} width={Math.max(20, widths[i] - (p && p.nulls > 0 ? 104 : 70))} height={14} />
-                      {p && p.nulls > 0 && <span className="gh-null" title={`${p.nulls} nulls`}>{fmtPct(p.null_pct)}∅</span>}
+                      {!summary && <Sparkline p={p} width={Math.max(20, widths[i] - (p && p.nulls > 0 ? 124 : 70))} height={14} />}
+                      {p && p.nulls > 0 && <span className="gh-null" title={`${p.nulls} nulls`}>{fmtPct(p.null_pct)} null</span>}
                     </button>
                   )}
                 </div>
@@ -386,7 +389,7 @@ export function TableGrid({ table, source, maxHeight = 340, compact = false }: T
                     const nul = v === null || v === undefined || (typeof v === "number" && Number.isNaN(v));
                     return (
                       <div key={i} role="gridcell" className={`gc${isNumeric(c.dtype) ? " numc num" : ""}${nul ? " nul" : ""}${c.index ? " ixc" : ""}`} title={nul ? "null" : formatNumber(v)}>
-                        {nul ? "null" : formatNumber(v)}
+                        {nul ? "null" : formatGridValue(v, { id: idCols[i], summary })}
                       </div>
                     );
                   })}

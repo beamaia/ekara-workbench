@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useApp, selectToday, errorText, type BottomTab } from "../../store/app";
 import type { ContextBlock, UsageRecord, UsageSummary, Actor } from "../../rpc/types";
 import { Icon } from "../common/Icon";
-import { Avatar, copyText } from "../common/bits";
-import { clockTime, formatDuration, formatTokens, formatUsd, relativeTime, shortId } from "../../lib/format";
+import { Avatar, MenuButton, Select, copyText } from "../common/bits";
+import { clockTime, formatDuration, formatTokens, formatUsd, shortId, formatDateTime, listTime } from "../../lib/format";
 import { groupTokens, sumUsage, usageCsv } from "../../lib/usage";
 import { buildRunLog, type LogKind } from "../../lib/runlog";
 
@@ -42,24 +42,26 @@ function RunLog() {
   }, [runs, turns, order, files, kinds, actor, cellIndex, openDrawer, settingsModel]);
   return (
     <div className="bp-body">
-      <div className="bp-tools">
+      <div className="bp-tools" hidden={runs.length === 0 && order.length === 0 && files.length === 0}>
         <div className="chips" role="radiogroup" aria-label="Actor">
           {(["all", "user", "agent", "external"] as ActorFilter[]).map((a) => (
             <button key={a} type="button" role="radio" aria-checked={actor === a} className={`chip${actor === a ? " on" : ""}`} onClick={() => setActor(a)}>{a === "user" ? "you" : a}</button>
           ))}
         </div>
         <span style={{ flex: 1 }} />
-        {(["run", "tool", "file", "profile"] as const).map((k) => (
-          <label key={k} className="mini-check"><input type="checkbox" checked={kinds[k]} onChange={(e) => setKinds({ ...kinds, [k]: e.target.checked })} />{k === "run" ? "runs" : k === "tool" ? "tools" : k === "file" ? "files" : "profiles"}</label>
-        ))}
+        {/* One row of filters: kinds live behind "Show" (DES-r1-02). */}
+        <MenuButton className="btn ghost sm" align="right" label="Show kinds of entries" testId="runlog-show"
+          items={() => (["run", "tool", "file", "profile"] as const).map((k) => ({ label: k === "run" ? "Cell runs" : k === "tool" ? "Agent tool calls" : k === "file" ? "File events" : "Profile runs", checked: kinds[k], onSelect: () => setKinds((cur) => ({ ...cur, [k]: !cur[k] })) }))}>
+          Show{Object.values(kinds).filter(Boolean).length !== 2 ? ` (${Object.values(kinds).filter(Boolean).length})` : ""} <Icon name="chevronDown" size={11} />
+        </MenuButton>
       </div>
       <div className="timeline" data-testid="run-log">
         {items.length === 0 && <div className="empty">Nothing yet. Cell runs, agent tool calls and file events appear here.</div>}
         {items.map((i) => (
           <button key={i.key} type="button" className={`tl-item tl-${i.kind}`} data-testid={`log-${i.kind}`} onClick={i.onClick} disabled={!i.onClick}>
-            <span className="tl-time num" title={new Date(i.ts).toLocaleString()}>{clockTime(i.ts)}</span>
+            <span className="tl-time num" title={formatDateTime(i.ts)}>{clockTime(i.ts)}</span>
             <Avatar actor={i.actor} />
-            <span className="tl-kind"><Icon name={i.kind === "run" ? "play" : i.kind === "tool" ? "zap" : "file"} size={11} /></span>
+            <span className="tl-kind"><Icon name={i.kind === "run" ? "code" : i.kind === "tool" ? "zap" : "file"} size={11} /></span>
             <span className="tl-title mono">{i.title}</span>
             <span className="tl-detail">{i.detail}</span>
             <span className={`tl-status st-${i.status.split(" ")[0]}${i.status.includes("truncated") ? " trunc" : ""}`}>{i.status}</span>
@@ -94,10 +96,10 @@ function ContextInspector() {
   return (
     <div className="bp-body">
       <div className="bp-tools">
-        <select className="select sm" value={turnId ?? ""} onChange={(e) => setSel(e.target.value)} aria-label="Turn" disabled={!mine.length} style={{ maxWidth: 260 }}>
+        <Select className="sm" value={turnId ?? ""} onChange={(e) => setSel(e.target.value)} aria-label="Turn" disabled={!mine.length} style={{ maxWidth: 260 }}>
           {mine.length === 0 && <option value="">No turns yet</option>}
           {mine.map((id) => <option key={id} value={id}>{clockTime(turns[id].startedAt)} · {turns[id].message ? turns[id].message.slice(0, 40) : "(continuation)"}</option>)}
-        </select>
+        </Select>
         <span style={{ flex: 1 }} />
         {data && <span className="hint num">{formatTokens(total)} tokens in {data.context.length} blocks{u && u.input ? ` · reported input ${formatTokens(u.input + u.cache_read)}` : ""}</span>}
       </div>
@@ -173,14 +175,22 @@ function UsagePanel() {
   const byDay = useMemo(() => {
     if (!sum) return [];
     const m = new Map(sum.by_day.map((d) => [d.day, d.usd]));
-    const out: { day: string; usd: number }[] = [];
+    const tok = new Map<string, number>();
+    for (const r of sum.records) {
+      const d = r.ts.slice(0, 10);
+      tok.set(d, (tok.get(d) ?? 0) + (r.tokens.input ?? 0) + (r.tokens.cache_read ?? 0) + (r.tokens.output ?? 0));
+    }
+    const out: { day: string; usd: number; tokens: number }[] = [];
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10);
-      out.push({ day: d, usd: m.get(d) ?? 0 });
+      out.push({ day: d, usd: m.get(d) ?? 0, tokens: tok.get(d) ?? 0 });
     }
     return out;
   }, [sum, days]);
-  const maxDay = Math.max(...byDay.map((d) => d.usd), 0.0001);
+  // With no spend, chart tokens instead of 14 empty bars (DES-r1-18).
+  const noSpend = byDay.every((d) => d.usd === 0);
+  const dayVal = (d: { usd: number; tokens: number }) => (noSpend ? d.tokens : d.usd);
+  const maxDay = Math.max(...byDay.map(dayVal), 0.0001);
   const tokens = sum ? sumUsage(sum.records) : null;
   const unpriced = sum?.records.filter((r) => r.cost.source === "unpriced").length ?? 0;
   return (
@@ -192,24 +202,33 @@ function UsagePanel() {
           <div className="kpi"><span className="kpi-v num">{formatTokens(tokens ? tokens.input + tokens.cache_read + tokens.output : 0)}</span><span className="kpi-l">tokens</span></div>
         </div>
         <span style={{ flex: 1 }} />
-        <button type="button" className="btn sm" data-testid="export-csv-top" onClick={() => void call("usage.export_csv").then((r) => toast(`Exported to ${r.path}`, "ok"), (e) => toast(`Export failed: ${errorText(e)}`, "error"))}><Icon name="download" size={12} /> CSV</button>
-        <select className="select sm" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Range">
+        {/* One CSV action (DES-r1-18): writes the project's usage CSV and downloads the rows shown. */}
+        <button type="button" className="btn sm" data-testid="export-csv" title="Export usage as CSV (saved under .ekara and downloaded)" onClick={() => {
+          if (sum) {
+            const url = URL.createObjectURL(new Blob([usageCsv(sum.records)], { type: "text/csv" }));
+            const a = document.createElement("a");
+            a.href = url; a.download = `ekara-usage-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+          void call("usage.export_csv").then((r) => toast(`Exported to ${r.path}`, "ok"), (e) => toast(`Export failed: ${errorText(e)}`, "error"));
+        }}><Icon name="download" size={12} /> CSV</button>
+        <Select className="sm" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Range">
           <option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
-        </select>
+        </Select>
       </div>
       {err && <div className="empty">{err}</div>}
       {sum && (
         <div className="usage-grid">
           <div className="usage-card">
-            <h4>Spend by day</h4>
-            <div className="vbars" role="img" aria-label="Spend by day">
+            <h4>{noSpend ? <>Tokens by day <span className="hint">(no spend: local or free models)</span></> : "Spend by day"}</h4>
+            <div className="vbars" role="img" aria-label={noSpend ? "Tokens by day" : "Spend by day"}>
               {byDay.map((d) => (
-                <div key={d.day} className="vbar" title={`${d.day}: ${formatUsd(d.usd)}`}>
-                  <span className="vbar-fill" style={{ height: `${(d.usd / maxDay) * 100}%` }} />
+                <div key={d.day} className={`vbar${dayVal(d) === 0 ? " zero" : ""}`} title={`${d.day}: ${noSpend ? `${formatTokens(d.tokens)} tokens` : formatUsd(d.usd)}`}>
+                  <span className="vbar-fill" style={{ height: `${(dayVal(d) / maxDay) * 100}%` }} />
                 </div>
               ))}
             </div>
-            <div className="vbar-axis hint num"><span>{byDay[0]?.day.slice(5)}</span>{byDay.every((d) => d.usd === 0) && <span>no spend in this range{tokens && tokens.input + tokens.output > 0 ? " (free or local models)" : ""}</span>}<span>today</span></div>
+            <div className="vbar-axis hint num"><span>{byDay[0]?.day.slice(5)}</span><span>today</span></div>
           </div>
           <div className="usage-card">
             <h4>By model</h4>
@@ -224,22 +243,14 @@ function UsagePanel() {
           <div className="records-head">
             <h4>Records <span className="hint">({sum.records.length})</span></h4>
             <span className="hint">“estimated” = tokens × list price from prices.toml; “reported” = provider’s own figure{unpriced ? ` · ${unpriced} unpriced (tokens only)` : ""}</span>
-            <span style={{ flex: 1 }} />
-            <button type="button" className="btn sm" data-testid="export-csv" onClick={() => void call("usage.export_csv").then((r) => toast(`Exported to ${r.path}`, "ok"), (e) => toast(`Export failed: ${errorText(e)}`, "error"))}><Icon name="download" size={12} /> Export CSV</button>
-            <button type="button" className="btn ghost sm" title="Download these rows as CSV in the browser" onClick={() => {
-              const url = URL.createObjectURL(new Blob([usageCsv(sum.records)], { type: "text/csv" }));
-              const a = document.createElement("a");
-              a.href = url; a.download = `ekara-usage-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}>Download</button>
           </div>
           <div className="records-scroll" tabIndex={0} role="region" aria-label="Usage records">
             <table className="rec-table">
-              <thead><tr><th>when</th><th>call</th><th className="r" title="tokens: input · cache read · output">tokens</th><th className="r">cost</th></tr></thead>
+              <thead><tr><th>when</th><th>call</th><th className="r" title="tokens: input · cache read · output">tokens<span className="th-sub">in · cache · out</span></th><th className="r">cost</th></tr></thead>
               <tbody>
                 {sum.records.slice(0, 300).map((r, i) => (
                   <tr key={i}>
-                    <td className="num nowrap" title={r.ts}>{relativeTime(r.ts)}</td>
+                    <td className="num nowrap" title={formatDateTime(r.ts)}>{listTime(r.ts)}</td>
                     <td className="rec-call"><span className="rec-feature">{r.feature}</span><span className="mono rec-model" title={`${r.provider}/${r.model}`}>{r.provider}/{r.model}</span></td>
                     <td className="r num nowrap" title={`input ${r.tokens.input ?? "—"} · cache read ${r.tokens.cache_read ?? "—"} · output ${r.tokens.output ?? "—"}`}>{formatTokens(r.tokens.input)} · {formatTokens(r.tokens.cache_read)} · {formatTokens(r.tokens.output)}</td>
                     <td className="r num nowrap">{r.cost.source === "unpriced" ? "—" : formatUsd(r.cost.usd)} <span className={`src src-${r.cost.source}`}>{r.cost.source === "computed" ? "est." : r.cost.source}</span></td>

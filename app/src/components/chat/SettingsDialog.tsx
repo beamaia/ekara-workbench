@@ -56,12 +56,12 @@ export function SettingsDialog() {
       <section className="settings-sec">
         <h3>Model</h3>
         <label className="field">Agent model
-          <input className="input mono" list="ek-models" value={model} onChange={(e) => setModel(e.target.value)} aria-describedby="model-hint" />
+          <span className="select-wrap combo"><input className="input mono" list="ek-models" value={model} onChange={(e) => setModel(e.target.value)} aria-describedby="model-hint" /></span>
         </label>
         <datalist id="ek-models">{MODEL_CHOICES.map((m) => <option key={m.id} value={m.id}>{m.note}</option>)}</datalist>
         <span className="hint" id="model-hint"><code>provider/model</code>, e.g. <code>anthropic/claude-opus-5-5</code>, <code>openrouter/…</code>, <code>ollama/qwen3-coder:14b</code>. <code>mock/ekara-mock</code> works offline.</span>
         <label className="field">Review model (optional, used for cross-model review)
-          <input className="input mono" list="ek-models" value={review} onChange={(e) => setReview(e.target.value)} placeholder="none" />
+          <span className="select-wrap combo"><input className="input mono" list="ek-models" value={review} onChange={(e) => setReview(e.target.value)} placeholder="none" /></span>
         </label>
         <label className="check">
           <input type="checkbox" checked={settings.local_only} onChange={(e) => void update({ local_only: e.target.checked })} />

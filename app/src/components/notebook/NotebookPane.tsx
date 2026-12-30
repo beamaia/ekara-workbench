@@ -88,10 +88,11 @@ export function NotebookPane() {
 
   if (!path || !nb) {
     return (
-      <div className="empty" style={{ height: "100%" }}>
-        <Icon name="notebook" size={28} />
-        <strong>{list.length ? "Pick a notebook on the left" : "No notebooks yet"}</strong>
-        <span>Notebooks are plain <code>.py</code> files in the project folder, readable in any editor and in git.</span>
+      // A designed first screen, not a floating icon (DES-r1-19).
+      <div className="nb-empty">
+        <div className="nb-empty-tile"><Icon name="notebook" size={24} /></div>
+        <h2>{list.length ? "Pick a notebook" : "Start your first analysis"}</h2>
+        <p>{list.length ? "Choose one in the files column on the left." : <>Notebooks are plain <code>.py</code> files in this project folder, readable in any editor and in git. The agent works in them with you.</>}</p>
         {!list.length && <button type="button" className="btn primary" data-testid="create-first" onClick={() => void createNotebook("analysis.py")}><Icon name="plus" size={13} /> Create analysis.py</button>}
       </div>
     );
@@ -112,13 +113,12 @@ export function NotebookPane() {
         <span className="nb-path" data-testid="notebook-path">{path}</span>
         <span className="nb-saved hint" data-testid="save-state">{pending ? "saving…" : "saved"}</span>
         <span className="nb-counts">
-          {(["dead", "error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k === "dead" ? "kernel died" : k.replace("_", " ")}</span> : null)}
+          {(["error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k.replace("_", " ")}</span> : null)}
           {nWarn > 0 && <span className="pill s-stale" title={nWarn === 1 ? "1 cell uses a name that a cell further down defines" : `${nWarn} cells use names that cells further down define`}><Icon name="alert" size={10} /> {nWarn} defined below</span>}
         </span>
-        <span style={{ flex: 1 }} />
-        <button type="button" className="btn sm" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom"><Icon name="play" size={11} /> Run all</button>
-        <button type="button" className="btn sm" onClick={() => void interrupt()} disabled={!busy} title="Interrupt the running cell (keeps kernel state)" data-testid="interrupt"><Icon name="stop" size={10} /> Interrupt</button>
-        <button type="button" className="btn sm" onClick={() => setConfirmRestart(true)} title="Restart the kernel" data-testid="restart"><Icon name="restart" size={12} /> Restart</button>
+        <button type="button" className="btn sm" onClick={() => void runAll()} data-testid="run-all" title="Run all cells top to bottom" aria-label="Run all"><Icon name="play" size={11} /> <span className="btn-label">Run all</span></button>
+        <button type="button" className="btn sm" onClick={() => void interrupt()} disabled={!busy} title="Interrupt the running cell (keeps kernel state)" aria-label="Interrupt" data-testid="interrupt"><Icon name="stop" size={10} /> <span className="btn-label">Interrupt</span></button>
+        <button type="button" className="btn sm" onClick={() => setConfirmRestart(true)} title="Restart the kernel" aria-label="Restart" data-testid="restart"><Icon name="restart" size={12} /> <span className="btn-label">Restart</span></button>
       </div>
       {confirmRestart && <RestartDialog path={path} onClose={() => setConfirmRestart(false)} onRestart={() => void restart()} />}
       <div className="nb-scroll" id="nb-scroll">

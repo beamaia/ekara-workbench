@@ -4,7 +4,7 @@ import { Icon } from "../common/Icon";
 import { stripAnsi } from "../../lib/ansi";
 import { copyText } from "../common/bits";
 
-export function ErrorOutput({ ename, evalue, traceback, onAskAgent }: { ename: string; evalue: string; traceback: string[]; onAskAgent?: () => void }) {
+export function ErrorOutput({ ename, evalue, traceback, onAskAgent, cellId }: { ename: string; evalue: string; traceback: string[]; onAskAgent?: () => void; cellId?: string }) {
   const [open, setOpen] = useState(false);
   const frames = traceback.length;
   if (ename === "KernelDied" || ename === "Interrupted" || ename === "KeyboardInterrupt") {
@@ -13,10 +13,10 @@ export function ErrorOutput({ ename, evalue, traceback, onAskAgent }: { ename: s
       <div className={`err-out ${dead ? "dead" : "interrupted"}`} data-testid={dead ? "kernel-died" : "interrupted"} role="status">
         <div className="err-head">
           <Icon name={dead ? "alert" : "stop"} size={14} />
-          <span className="err-name">{dead ? "Kernel died" : "Interrupted"}</span>
+          <span className="err-title">{dead ? "Kernel died" : "Interrupted"}</span>
         </div>
-        <div className="err-msg">{stripAnsi(evalue) || (dead ? "The kernel stopped (exit or crash). All variables are lost; the next run starts a fresh kernel." : "You stopped this run. Output above is partial.")}</div>
-        {dead && <div className="hint">Other cells now show <b>never run</b> because their variables went with the kernel. Their old outputs stay visible and citable. Run all to rebuild state. Output printed just before the crash may be missing if it wasn't flushed (use <code>print(..., flush=True)</code>).</div>}
+        <div className="err-msg">{dead ? "The kernel stopped. All variables are lost; the next run starts a fresh kernel." : stripAnsi(evalue) || "You stopped this run. Output above is partial."}</div>
+        {dead && <div className="hint" title="Other cells show never run because their variables went with the kernel; their old outputs stay visible and citable. Output printed just before the crash may be missing if it wasn't flushed (print(..., flush=True)).">Run all to rebuild state.</div>}
       </div>
     );
   }
@@ -36,7 +36,7 @@ export function ErrorOutput({ ename, evalue, traceback, onAskAgent }: { ename: s
         {onAskAgent && <button type="button" className="btn ghost sm" onClick={onAskAgent}><Icon name="spark" size={12} /> Ask agent to fix</button>}
         <button type="button" className="btn ghost sm" onClick={() => void copyText(`${ename}: ${stripAnsi(evalue)}\n\n${traceback.map(stripAnsi).join("\n")}`)}><Icon name="copy" size={12} /> Copy</button>
       </div>
-      {open && <AnsiText text={traceback.join("\n")} className="tb" />}
+      {open && <AnsiText text={traceback.join("\n")} className="tb" cellId={cellId} />}
     </div>
   );
 }

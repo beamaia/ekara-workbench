@@ -6,7 +6,10 @@ import { Icon } from "../common/Icon";
 import { CellEditor } from "../notebook/CellEditor";
 import { ReviewBadge } from "./ReviewBadge";
 
-function Diff({ source }: { source: string }) {
+const KIND_SHORT = { python: "py", sql: "sql", markdown: "md" } as const;
+const NOOP_HANDLERS = { onChange() {}, onRun() {}, onRunAdvance() {}, onRunInsert() {}, onEscape() {}, onFocus() {} };
+
+export function Diff({ source }: { source: string }) {
   const lines = diffLines("", source);
   return (
     <div className="diff" aria-label="Proposed code">
@@ -89,21 +92,22 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
         <span className="proposal-title">Proposed {p.cells.length === 1 ? "cell" : `${p.cells.length} cells`}</span>
         <span className="pill s-queued" title="Nothing runs until you accept">not run</span>
         {edited && <span className="pill s-running" title="You changed the agent's code; Accept sends your version">edited</span>}
-        <span className="proposal-where hint">{where} · by {model ?? "agent"}</span>
+        {p.cells.length === 1 && <span className={`tag k-${p.cells[0].kind}`}>{KIND_SHORT[p.cells[0].kind]}</span>}
         {variant === "card" && (
-          <button type="button" className="link-btn proposal-show" onClick={() => {
+          <button type="button" className="icon-btn sm proposal-show" title="Show in notebook" aria-label="Show in notebook" onClick={() => {
             const el = document.querySelector<HTMLElement>(`.proposal.ghost[data-proposal-id="${p.proposal_id}"]`);
             el?.scrollIntoView({ block: "center", behavior: "smooth" });
             el?.classList.add("flash");
             setTimeout(() => el?.classList.remove("flash"), 1200);
-          }}>show in notebook</button>
+          }}><Icon name="external" size={13} /></button>
         )}
       </div>
+      <div className="proposal-where hint">{where} · by {model ?? "agent"}</div>
       {p.rationale && <div className="proposal-why">{p.rationale}</div>}
       <ReviewBadge review={p.review} />
       {p.cells.map((c, i) => (
         <div key={i} className="proposal-cell">
-          <div className="proposal-cell-kind"><span className={`tag k-${c.kind}`}>{c.kind}</span>{p.cells.length > 1 && <span className="hint">cell {i + 1} of {p.cells.length}</span>}</div>
+          {p.cells.length > 1 && <div className="proposal-cell-kind"><span className={`tag k-${c.kind}`}>{KIND_SHORT[c.kind]}</span><span className="hint">cell {i + 1} of {p.cells.length}</span></div>}
           {editing ? (
             <div className="proposal-editor">
               <CellEditor source={drafts[i]} kind={c.kind} autoFocus={i === 0 && variant === "ghost"} ariaLabel="Edit proposed cell"
@@ -117,17 +121,20 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
                 }} />
             </div>
           ) : (
-            <Diff source={c.source} />
+            // New cells read as code, in the same editor theme as notebook cells (DES-r1-09).
+            <div className="proposal-code" data-testid="proposal-code">
+              <CellEditor source={c.source} kind={c.kind} readOnly ariaLabel="Proposed code" handlers={NOOP_HANDLERS} />
+            </div>
           )}
         </div>
       ))}
       {editing && variant === "card" && <div className="hint">Editing here and in the notebook is the same draft.</div>}
       {p.status === "error" && <div className="proposal-err"><Icon name="alert" size={12} /> {p.error}</div>}
       <div className="proposal-actions">
-        <button type="button" className={`btn sm${autoRun !== false ? " primary" : ""}`} disabled={busy} data-testid="accept-run" onClick={() => void accept(p.proposal_id, true)}>
+        <button type="button" className={`btn sm${autoRun !== false ? " primary" : ""}`} disabled={busy} data-testid="accept-run" title="Add the cell, run it, and let the agent continue with the result" onClick={() => void accept(p.proposal_id, true)}>
           {busy ? <Icon name="restart" size={12} className="spin" /> : <Icon name="play" size={11} />} {edited ? "Accept edited & run" : "Accept & run"}
         </button>
-        <button type="button" className={`btn sm${autoRun === false ? " primary" : ""}`} disabled={busy} data-testid="accept" onClick={() => void accept(p.proposal_id, false)}>
+        <button type="button" className={`btn sm${autoRun === false ? " primary" : ""}`} disabled={busy} data-testid="accept" title="Add the cell without running it" onClick={() => void accept(p.proposal_id, false)}>
           <Icon name="check" size={12} /> {edited ? "Accept edited" : "Accept"}
         </button>
         <button type="button" className={`btn ghost sm${editing ? " on" : ""}`} disabled={busy} aria-pressed={editing} data-testid="edit-proposal"
@@ -139,7 +146,6 @@ export function ProposalView({ p, variant }: { p: ProposalData; variant: "ghost"
           <Icon name="x" size={12} /> Reject
         </button>
       </div>
-      <div className="hint">“Accept &amp; run” runs the cell and lets the agent continue with the result. “Accept” only adds it.</div>
     </div>
   );
 }

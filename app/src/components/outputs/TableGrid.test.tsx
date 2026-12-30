@@ -132,3 +132,15 @@ describe("filterProblem (MLE-r2-07, DA-r2-06)", () => {
     expect(toSliceFilter("f0", "abc", true)).toBe("invalid");
   });
 });
+
+import { pngHasAlpha } from "./OutputArea";
+describe("pngHasAlpha (DES-r1-04)", () => {
+  // 1x1 PNG headers: colour type 6 (RGBA) and 2 (RGB).
+  const rgba = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const rgb = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+  it("reads the IHDR colour type", () => {
+    expect(pngHasAlpha(rgba)).toBe(true);
+    expect(pngHasAlpha(rgb)).toBe(false);
+    expect(pngHasAlpha("not base64!")).toBe(false);
+  });
+});

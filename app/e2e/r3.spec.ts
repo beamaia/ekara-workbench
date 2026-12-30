@@ -101,7 +101,7 @@ test("T3: sorted rows keep the DataFrame index (MLE-r2-01)", async ({ page }) =>
   await expect(first.locator(".gc.idx")).not.toHaveText("0");
   await expect(first.locator(".gc.idx")).not.toHaveClass(/positional/);
   const label = await first.locator(".gc.idx").innerText();
-  const value = Number(await first.locator(".gc.numc").last().innerText());
+  const value = Number((await first.locator(".gc.numc").last().innerText()).replace(/,/g, ""));
   expect((Number(label) * 7919) % 200003).toBe(value);
   await page.screenshot({ path: join(SHOTS, "e2e-t3-sorted-index.png") });
 });

@@ -1,16 +1,20 @@
 import { useCallback, useRef, useState } from "react";
 
 /** Persisted size for a resizable panel (per project). */
+/**
+ * A size the user can drag, persisted per key. Until the user sets one, it follows `initial`, so defaults
+ * that depend on the window keep tracking it (DES-r1-01).
+ */
 export function usePersistedSize(key: string, initial: number): [number, (n: number) => void] {
-  const [size, setSize] = useState<number>(() => {
+  const [size, setSize] = useState<number | null>(() => {
     const v = Number(localStorage.getItem(key));
-    return Number.isFinite(v) && v > 0 ? v : initial;
+    return Number.isFinite(v) && v > 0 ? v : null;
   });
   const set = useCallback((n: number) => {
     setSize(n);
     try { localStorage.setItem(key, String(Math.round(n))); } catch { /* ignore */ }
   }, [key]);
-  return [size, set];
+  return [size ?? initial, set];
 }
 
 /**

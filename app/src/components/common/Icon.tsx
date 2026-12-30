@@ -4,6 +4,7 @@ const P: Record<string, string> = {
   stop: "M6 6h12v12H6z",
   restart: "M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   chevronDown: "M6 9l6 6 6-6",
   chevronRight: "M9 6l6 6-6 6",

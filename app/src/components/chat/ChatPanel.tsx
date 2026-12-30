@@ -13,15 +13,34 @@ import { MenuButton } from "../common/bits";
 import { ProposalView } from "./ProposalView";
 import { ContextMeter } from "./ContextMeter";
 
+/**
+ * A human summary of a tool call's arguments (DES-r1-15). Raw JSON stays in the expanded detail.
+ * Known tools get a phrase; others show short scalar arguments only.
+ */
+export function toolSummary(_name: string, input: unknown): string {
+  const a = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const cells = Array.isArray(a.cells) ? (a.cells as { kind?: string }[]) : undefined;
+  if (cells) {
+    const kinds = [...new Set(cells.map((c) => c.kind ?? "python"))];
+    return `${cells.length} ${kinds.length === 1 ? kinds[0] : "mixed"} ${cells.length === 1 ? "cell" : "cells"}`;
+  }
+  if (typeof a.cell_id === "string") return a.cell_id;
+  if (typeof a.path === "string") return a.path;
+  if (typeof a.query === "string") return a.query.length > 40 ? a.query.slice(0, 40) + "…" : a.query;
+  const scalars = Object.entries(a).filter(([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean");
+  const out = scalars.map(([k, v]) => `${k} ${v}`).join(" · ");
+  return out.length > 48 ? out.slice(0, 48) + "…" : out;
+}
+
 function ToolRow({ t }: { t: TurnData["tools"][string] }) {
   const [open, setOpen] = useState(false);
-  const input = t.input && typeof t.input === "object" ? Object.entries(t.input as Record<string, unknown>).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" ") : "";
+  const input = toolSummary(t.name, t.input);
   return (
     <div className={`tool-row ts-${t.status}`} data-testid="tool-call">
       <button type="button" className="tool-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         {t.status === "running" ? <Icon name="restart" size={12} className="spin" /> : t.status === "error" ? <Icon name="alert" size={12} /> : <Icon name="check" size={12} />}
         <span className="tool-name mono">{t.name}</span>
-        <span className="tool-in mono">{input.length > 60 ? input.slice(0, 60) + "…" : input}</span>
+        <span className="tool-in">{input}</span>
         {t.result_summary && <span className="tool-out">→ {t.result_summary}</span>}
       </button>
       {open && <pre className="code-block tool-detail">{JSON.stringify({ input: t.input, status: t.status, result: t.result_summary }, null, 2)}</pre>}
@@ -36,17 +55,19 @@ function Footer({ t }: { t: TurnData }) {
   const cites = citationSummary(t.citations, t.uncited);
   const label = u.label === "estimated" ? "estimated" : u.label === "none" ? "" : u.label;
   return (
+    // Two fixed rows (DES-r1-15): [status · citations · tokens · cost | context] then the model.
     <div className="turn-foot" data-testid="turn-footer">
-      {t.status !== "ok" && t.status !== "streaming" && <span className={`pill ${t.status === "interrupted" ? "s-stale" : "s-error"}`}>{t.status}</span>}
-      {cites && <span className={t.uncited.length || t.citations.some((c) => !c.valid) ? "foot-warn" : "foot-ok"}>{cites}</span>}
-      {t.usage.length > 0 && (
-        <span className="foot-usage num" title={`input ${u.input} · cache read ${u.cache_read} · cache write ${u.cache_write} · output ${u.output}${u.thinking ? ` (thinking ${u.thinking})` : ""}${u.partial ? " · some counts not reported" : ""}`}>
-          {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out · <b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label}` : ""}
-        </span>
-      )}
-      {u.models.length > 0 && <span className="foot-model mono">{u.models.join(", ")}</span>}
-      <span style={{ flex: 1 }} />
-      <button type="button" className="link-btn" onClick={() => { setContextTurn(t.turn_id); setBottomTab("context"); }} title="See exactly what the model received for this turn">context</button>
+      <span className="foot-main">
+        {t.status !== "ok" && t.status !== "streaming" && <span className={`pill ${t.status === "interrupted" ? "s-stale" : "s-error"}`}>{t.status}</span>}
+        {cites && <span className={t.uncited.length || t.citations.some((c) => !c.valid) ? "foot-warn" : "foot-ok"}>{cites}</span>}
+        {t.usage.length > 0 && (
+          <span className="foot-usage num" title={`input ${u.input} · cache read ${u.cache_read} · cache write ${u.cache_write} · output ${u.output}${u.thinking ? ` (thinking ${u.thinking})` : ""}${u.partial ? " · some counts not reported" : ""}`}>
+            {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out · <b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label}` : ""}
+          </span>
+        )}
+      </span>
+      <button type="button" className="link-btn foot-ctx" onClick={() => { setContextTurn(t.turn_id); setBottomTab("context"); }} title="See exactly what the model received for this turn">context</button>
+      {u.models.length > 0 && <span className="foot-model"><span className="tag mono">{u.models.join(", ")}</span></span>}
     </div>
   );
 }
@@ -253,17 +274,17 @@ function Composer() {
           <Icon name="send" size={14} />
         </button>
       </div>
+      {/* One line (DES-r1-16): key hints while empty; the estimate takes their place once there is text. */}
       <div className="composer-hint hint">
-        <span><kbd>↵</kbd> send · <kbd>⇧</kbd><kbd>↵</kbd> newline · <kbd>@</kbd> pin</span>
-        <span style={{ flex: 1 }} />
-        <ContextMeter records={ctxRecords} model={settings?.model} />
-        {streaming && <span>agent working…</span>}
-        {estimate && !streaming && (
+        {streaming ? <span>agent working…</span> : estimate && draft.trim() ? null : <span><kbd>↵</kbd> send · <kbd>⇧</kbd><kbd>↵</kbd> newline · <kbd>@</kbd> pin</span>}
+        {estimate && !streaming && draft.trim() !== "" && (
           <span className="estimate num" data-testid="estimate" title={`Pre-send estimate for ${estimate.model}: ${estimate.blocks.map((b) => `${b.label} ${b.tokens}`).join(" · ")}. About 4 characters per token; input of the first request only.`}>
             ≈ {formatTokens(estimate.tokens)} tokens · {estimate.usd === null ? "unpriced" : `${formatUsd(estimate.usd)} est.`}
           </span>
         )}
+        <span style={{ flex: 1 }} />
         {settings?.budget.per_turn_usd !== undefined && <span title="Per-turn budget">limit {formatUsd(settings.budget.per_turn_usd)}/turn</span>}
+        <ContextMeter records={ctxRecords} model={settings?.model} />
       </div>
     </div>
   );
@@ -323,11 +344,13 @@ export function ChatPanel() {
             <div className="chat-empty-mark"><Icon name="spark" size={20} /></div>
             <strong>Ask about your data</strong>
             <p>The agent reads the notebook, <b>proposes</b> cells, runs only what you accept, and cites the run behind every number it states.</p>
-            <div className="chat-suggest">
-              {["What does this data look like?", "Summarise the monthly churn", "Why did this cell fail?"].map((q) => (
-                <button key={q} type="button" className="btn sm" onClick={() => setDraft(q)}>{q}</button>
-              ))}
-            </div>
+            {path ? (
+              <div className="chat-suggest">
+                {["What does this data look like?", "Summarise the monthly churn", "Why did this cell fail?"].map((q) => (
+                  <button key={q} type="button" className="btn sm" onClick={() => setDraft(q)}>{q}</button>
+                ))}
+              </div>
+            ) : <p className="hint">Create a notebook to start asking about your data.</p>}
           </div>
         ) : (
           shown.map((t, i) => <Turn key={t.turn_id} t={t} isLast={i === shown.length - 1} />)

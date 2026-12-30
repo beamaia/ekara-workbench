@@ -4,8 +4,8 @@ import { rawUrl } from "../../rpc/client";
 import type { FileEntry } from "../../store/reducers";
 import type { FileEvent, ScratchFile } from "../../rpc/types";
 import { Icon } from "../common/Icon";
-import { Avatar, Dialog, MenuButton, copyText, type MenuItem } from "../common/bits";
-import { formatBytes, relativeTime, shortId, actorTitle } from "../../lib/format";
+import { Avatar, Dialog, MenuButton, Select, copyText, type MenuItem } from "../common/bits";
+import { formatBytes, relativeTime, shortId, actorTitle, formatDateTime, movePathProblem } from "../../lib/format";
 import { parseUnified } from "../../lib/diff";
 
 function Notebooks() {
@@ -171,9 +171,9 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
       </div>
       <div className="file-meta">
         <Avatar actor={e.actor} />
-        <span title={e.first_ts && e.first_ts !== e.ts ? `first seen ${new Date(e.first_ts).toLocaleString()}` : undefined}>{e.movedTo ? "moved away" : op.label}</span>
+        <span title={e.first_ts && e.first_ts !== e.ts ? `first seen ${formatDateTime(e.first_ts)}` : undefined}>{e.movedTo ? "moved away" : op.label}</span>
         {e.size !== undefined && !gone && <span className="num">{formatBytes(e.size)}</span>}
-        <span title={new Date(e.ts).toLocaleString()}>{relativeTime(e.ts)}</span>
+        <span title={formatDateTime(e.ts)}>{relativeTime(e.ts)}</span>
         {e.overlap && e.overlap.length > 1 && <span className="overlap" title={`Written while ${e.overlap.length} runs overlapped (${e.overlap.join(", ")}); attribution may be ambiguous`}>⚑ ambiguous</span>}
       </div>
       {diff && e.diff && (
@@ -186,11 +186,13 @@ function FileRow({ e, selected, onSelect, showDir }: { e: FileEntry; selected: b
       {moving && (
         <Dialog title="Move or rename" onClose={() => setMoving(false)}
           footer={<><button type="button" className="btn" onClick={() => setMoving(false)}>Cancel</button>
-            <button type="button" className="btn primary" disabled={!dst.trim() || dst === e.path} onClick={() => void call("files.move", { src: e.path, dst: dst.trim() }).then(() => { toast(`Moved to ${dst}`, "ok"); setMoving(false); }, (err) => toast(`Move failed: ${errorText(err)}`, "error"))}>Move</button></>}>
+            <button type="button" className="btn primary" disabled={!dst.trim() || dst === e.path || !!movePathProblem(dst)} onClick={() => void call("files.move", { src: e.path, dst: dst.trim() }).then(() => { toast(`Moved to ${dst}`, "ok"); setMoving(false); }, (err) => toast(`Move failed: ${errorText(err)}`, "error"))}>Move</button></>}>
           <label className="field">New path, relative to the project
-            <input className="input mono" value={dst} onChange={(ev) => setDst(ev.target.value)} autoFocus onKeyDown={(ev) => { if (ev.key === "Enter" && dst.trim() && dst !== e.path) (ev.currentTarget.closest(".dialog")?.querySelector(".btn.primary") as HTMLButtonElement | null)?.click(); }} />
+            <input className="input mono" value={dst} onChange={(ev) => setDst(ev.target.value)} autoFocus aria-invalid={!!movePathProblem(dst)} aria-describedby="move-hint" onKeyDown={(ev) => { if (ev.key === "Enter" && dst.trim() && dst !== e.path && !movePathProblem(dst)) (ev.currentTarget.closest(".dialog")?.querySelector(".btn.primary") as HTMLButtonElement | null)?.click(); }} />
           </label>
-          <span className="hint">From <code>{e.path}</code>. Paths outside the project are refused.</span>
+          {movePathProblem(dst)
+            ? <span className="hint field-error" id="move-hint" role="alert">{movePathProblem(dst)}</span>
+            : <span className="hint" id="move-hint">From <code>{e.path}</code>. Paths outside the project are refused.</span>}
         </Dialog>
       )}
       {confirmDelete && (
@@ -288,15 +290,15 @@ function Files() {
         </div>
         <span style={{ flex: 1 }} />
         {view === "activity" && (
-          <select className="select sm" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="Group files by" data-testid="files-group">
+          <Select className="sm" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} aria-label="Group files by" data-testid="files-group">
             <option value="folder">by folder</option>
             <option value="cell">by cell / turn</option>
             <option value="time">by time</option>
-          </select>
+          </Select>
         )}
       </div>
       {view === "scratch" ? <div className="panel-body"><Scratch /></div> : <>
-        <div className="files-filters">
+        <div className="files-filters" hidden={all.length === 0 && !q}>
           <div className="chips" role="radiogroup" aria-label="Filter by who wrote it">
             {(["all", "agent", "cells", "user", "external"] as ActorFilter[]).map((a) => (
               <button key={a} type="button" role="radio" aria-checked={actor === a} className={`chip${actor === a ? " on" : ""}`} onClick={() => setActor(a)}>{a === "user" ? "you" : a === "external" ? "ext" : a}</button>

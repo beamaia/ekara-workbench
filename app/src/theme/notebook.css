@@ -4,9 +4,11 @@
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; flex: none;
   background: var(--ek-surface); border-bottom: 1px solid var(--ek-border); color: var(--ek-text-muted);
 }
-.nb-path { font-weight: 600; color: var(--ek-text); font-size: var(--ek-fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; flex: 0 1 auto; }
+.nb-toolbar { container-type: inline-size; }
+.nb-path { font-weight: 600; color: var(--ek-text); font-size: var(--ek-fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 120px; flex: 1 1 auto; }
 .nb-saved { font-size: var(--ek-fs-xs); }
-.nb-counts { display: flex; gap: 4px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
+/* A pill that doesn't fit wraps to a hidden second line: hidden whole, never cut mid-word (DES-r1-01). */
+.nb-counts { display: flex; flex-wrap: wrap; gap: 4px; height: 20px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
 .nb-counts .pill { flex: none; }
 .nb-toolbar > .btn, .nb-saved { flex: none; }
 .nb-scroll { flex: 1; overflow: auto; scroll-padding: 24px; }
@@ -34,12 +36,17 @@
   transition: border-color 0.12s, box-shadow 0.12s;
 }
 .cell:hover .cell-main { border-color: var(--ek-border-strong); }
-.cell.selected .cell-main { border-color: var(--ek-border-strong); box-shadow: var(--ek-shadow); }
-.cell.selected .cell-main::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--ek-accent); }
+/* One rail vocabulary (DES-r1-07): the 3 px left rail is the cell's STATE, matching the state pills;
+   selection is shown by the border and the gutter number, so it never hides state. */
+.cell-main::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 10px 0 0 10px; background: transparent; z-index: 1; pointer-events: none; }
+.cell.st-error .cell-main::before, .cell.st-dead .cell-main::before { background: var(--ek-error); }
+.cell.st-stale .cell-main::before, .cell.st-interrupted .cell-main::before { background: var(--ek-stale); }
+.cell.st-running .cell-main::before { background: var(--ek-running); animation: ek-pulse 1.2s ease-in-out infinite; }
+.cell.st-queued .cell-main::before { background: var(--ek-queued); }
+.cell.selected .cell-main { border-color: color-mix(in srgb, var(--ek-accent) 55%, var(--ek-border)); box-shadow: var(--ek-shadow); }
+.cell.selected .cell-num { color: var(--ek-accent-text); font-weight: 650; }
 .cell.editing .cell-main { border-color: var(--ek-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ek-focus) 16%, transparent); }
-.cell.editing .cell-main::before { background: var(--ek-focus); }
 .cell:focus-visible .cell-main { outline: 2px solid var(--ek-focus); outline-offset: 2px; }
-.cell.st-error .cell-main { border-left-color: var(--ek-error); }
 
 .cell-head {
   display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 10px;
@@ -76,8 +83,7 @@
 }
 .proposal.ghost { margin-left: 40px; }
 .proposal-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; font-size: var(--ek-fs-sm); }
-.proposal-where { flex: 1 1 auto; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proposal.card .proposal-where { flex-basis: 100%; text-align: left; padding-left: 25px; }
+
 .proposal-title { font-weight: 650; color: var(--ek-actor-agent); }
 .proposal-why { font-size: var(--ek-fs-md); color: var(--ek-text); }
 .proposal-cell { display: grid; gap: 4px; }
@@ -97,7 +103,7 @@
 .palette-list { max-height: 50vh; overflow: auto; padding: 4px 6px 8px; }
 .palette-list .menu-item { height: 32px; }
 .proposal-show { font-size: var(--ek-fs-xs); }
-.proposal.card .proposal-show { margin-left: auto; }
+
 .proposal.flash { animation: ek-flash 1.2s ease-out; }
 @keyframes ek-flash { 0%, 40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ek-actor-agent) 35%, transparent); } }
 
@@ -130,7 +136,7 @@
 /* Grayscale and a hatched edge rather than opacity, so text keeps AA contrast. */
 /* Out-of-date outputs are marked by the ribbon and an edge, never by recolouring: images keep their true
    colours (CV-r2-05) and text keeps its contrast. */
-.cell.st-stale .outputs, .cell.st-never_run .outputs { background: var(--ek-surface-2); box-shadow: inset 4px 0 0 var(--ek-stale); }
+.cell.st-stale .outputs, .cell.st-never_run .outputs { background: var(--ek-surface-2); }
 .kernel-lost { border: 0; cursor: pointer; }
 
 .sql-name { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ek-fs-xs); color: var(--ek-text-muted); }
@@ -145,3 +151,14 @@
 .trunc-tag { color: var(--ek-stale); font-weight: 700; }
 .scratch-cleanup { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--ek-border); border-radius: var(--ek-radius); background: var(--ek-surface-2); }
 .sql-name-err { color: var(--ek-error); font-weight: 600; white-space: nowrap; }
+
+/* Proposal card (DES-r1-09) */
+.proposal-head .proposal-show { margin-left: auto; }
+.proposal-where { margin-top: -4px; padding-left: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ek-fs-xs); }
+.proposal-code { background: var(--ek-code-bg); border: 1px solid var(--ek-border); border-radius: var(--ek-radius); overflow: hidden; }
+.review-none { display: flex; align-items: center; gap: 5px; font-size: var(--ek-fs-xs); color: var(--ek-text-faint); }
+@container (max-width: 620px) { .nb-toolbar .btn-label { display: none; } .nb-toolbar .nb-saved { display: none; } }
+.nb-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
+.nb-empty-tile { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; background: var(--ek-accent-soft); color: var(--ek-accent-text); margin-bottom: 4px; }
+.nb-empty h2 { margin: 0; font-size: 18px; font-weight: 650; color: var(--ek-text); }
+.nb-empty p { margin: 0 0 6px; max-width: 420px; color: var(--ek-text-muted); line-height: 1.5; }

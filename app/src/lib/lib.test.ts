@@ -3,7 +3,7 @@ import { applyCarriageReturns, parseAnsi, stripAnsi } from "./ansi";
 import { diffLines, parseUnified } from "./diff";
 import { extractPins, insertMention, mentionAt, mentionOptions } from "./mentions";
 import { sumUsage, usageCsv } from "./usage";
-import { formatBytes, formatDuration, formatNumber, formatTokens, formatUsd } from "./format";
+import { formatBytes, formatDateTime, formatDuration, formatGridValue, formatNumber, formatStat, formatTokens, formatUsd } from "./format";
 
 describe("ansi", () => {
   it("parses colours, bold and resets", () => {
@@ -73,6 +73,15 @@ describe("format", () => {
     expect(formatNumber("2024-02-26T13:45:00.000")).toBe("2024-02-26 13:45:00");
     expect(formatNumber("2024-02-26T13:45:00.250Z")).toBe("2024-02-26 13:45:00.250 UTC");
     expect(formatNumber("not a date")).toBe("not a date");
+    expect(formatGridValue(1142)).toBe("1142");
+    expect(formatGridValue(120431)).toBe("120,431");
+    expect(formatGridValue(100023, { id: true })).toBe("100023");
+    expect(formatGridValue(85.28106, { summary: true })).toBe("85.28");
+    expect(formatGridValue(85.28106)).toBe("85.28106");
+    expect(formatStat(66.178583)).toBe("66.18");
+    expect(formatStat(4105)).toBe("4105");
+    expect(formatStat(12345.678)).toBe("12,350");
+    expect(formatDateTime("2026-12-29T20:20:44")).toBe("2026-12-29 20:20:44");
   });
 });
 
@@ -84,5 +93,40 @@ describe("context meter", () => {
     expect(contextOf([rec()])).toEqual({ used: 31200, window: 1000000 });
     expect(contextOf([{ ...rec(), provider: "mock", model: "ekara-mock" }])).toEqual({ used: 31200, window: undefined });
     expect(contextOf([])).toBeNull();
+  });
+});
+
+import { histQuantile } from "./profile";
+describe("histQuantile (DES-r1-10)", () => {
+  it("interpolates within the bin", () => {
+    const h = { bins: [0, 10, 20, 30, 40], counts: [10, 10, 10, 10] };
+    expect(histQuantile(h, 0.5)).toBe(20);
+    expect(histQuantile(h, 0.25)).toBe(10);
+    expect(histQuantile(h, 0.125)).toBe(5);
+    expect(histQuantile(undefined, 0.5)).toBeUndefined();
+    expect(histQuantile({ bins: [0, 1], counts: [0] }, 0.5)).toBeUndefined();
+  });
+});
+
+import { shortenKernelPaths } from "./ansi";
+describe("shortenKernelPaths (DES-r1-21)", () => {
+  it("rewrites scratch paths, Cell In[n] and site-packages prefixes", () => {
+    const w = "/tmp/x/proj/.ekara/scratch/083959944667/ipykernel_24056/1129119459.py:5: UserWarning: discount";
+    expect(shortenKernelPaths(w)).toEqual([{ tag: "cell:5", raw: "/tmp/x/proj/.ekara/scratch/083959944667/ipykernel_24056/1129119459.py:5" }, ": UserWarning: discount"]);
+    expect(shortenKernelPaths("Cell In[25], line 1", "cerr001")).toEqual([{ tag: "cell cerr001, line 1", raw: "Cell In[25], line 1" }]);
+    expect(shortenKernelPaths("File /home/u/.venv/lib/python3.13/site-packages/pandas/core/frame.py:4330")).toEqual(["File ", { tag: "site-packages/", raw: "/home/u/.venv/lib/python3.13/site-packages/" }, "pandas/core/frame.py:4330"]);
+    expect(shortenKernelPaths("plain text")).toEqual(["plain text"]);
+  });
+});
+
+import { movePathProblem } from "./format";
+describe("movePathProblem (DES-r1-20)", () => {
+  it("flags absolute paths and paths above the root", () => {
+    expect(movePathProblem("outputs/a.png")).toBeNull();
+    expect(movePathProblem("a/../b.png")).toBeNull();
+    expect(movePathProblem("../outside.png")).toMatch(/leaves the project/);
+    expect(movePathProblem("a/../../x")).toMatch(/leaves the project/);
+    expect(movePathProblem("/etc/x")).toMatch(/relative/);
+    expect(movePathProblem("")).toBeNull();
   });
 });

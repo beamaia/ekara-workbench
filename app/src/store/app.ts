@@ -99,11 +99,12 @@ const editTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const editPromises = new Map<string, Promise<unknown>>();
 const EDIT_DEBOUNCE_MS = 400;
 
-function readFlag(key: string): boolean {
+function readFlag(key: string, fallback = true): boolean {
   try {
-    return localStorage.getItem(key) !== "0";
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v !== "0";
   } catch {
-    return true;
+    return fallback;
   }
 }
 
@@ -139,8 +140,12 @@ export function agentErrorText(e: unknown, model?: string): string {
   }
 }
 
+/** User-facing error text. Error codes are for developers: they go to the console, not the toast (DES-r1-20). */
 export function errorText(e: unknown): string {
-  if (e instanceof RpcError) return e.data?.kind && e.data.kind !== "app" ? `${e.message} (${e.data.kind})` : e.message;
+  if (e instanceof RpcError) {
+    if (e.data?.kind && e.data.kind !== "app") console.warn(`[ekara] ${e.data.kind}: ${e.message}`);
+    return e.message;
+  }
   if (e instanceof Error) return e.message;
   return String(e);
 }
@@ -184,7 +189,8 @@ export const useApp = create<AppState>((set, get) => {
     theme: readTheme(),
     bottomTab: "runlog",
     bottomOpen: readFlag("ekara.open.bottom"),
-    leftOpen: readFlag("ekara.open.left"),
+    // Narrow windows start with the files column closed unless the user opened it before (DES-r1-01).
+    leftOpen: readFlag("ekara.open.left", typeof window === "undefined" || window.innerWidth >= 1180),
     bottomMax: false,
     toggleBottomMax() {
       set((s) => ({ bottomMax: !s.bottomMax, bottomOpen: true }));
@@ -219,8 +225,13 @@ export const useApp = create<AppState>((set, get) => {
             return { notebooks: { ...s.notebooks, [e.path]: { ...nb, states } } };
           });
           if (e.status === "dead" && !get().kernelLost[e.path]) {
+            // The core sends one "dead" per death. The cell's own card says what happened, so a toast is
+            // only needed when that cell isn't on screen (DES-r1-12).
+            const nb = get().notebooks[e.path];
+            // The died run may land before or after this status: the dying cell is the running one, or the dead one.
+            const dying = nb ? (nb.cells.find((c) => nb.states[c.id] === "running") ?? nb.cells.find((c) => nb.states[c.id] === "dead"))?.id : undefined;
             set((s) => ({ kernelLost: { ...s.kernelLost, [e.path]: true } }));
-            get().toast(`The kernel for ${e.path} died. All variables are lost; it restarts fresh, so run the cells you need again.`, "error");
+            if (e.path !== get().activePath || !cellOnScreen(dying)) get().toast(`The kernel for ${e.path} died; all variables are lost.`, "error");
           }
         }
         if (method === "notebook.changed") {
@@ -613,6 +624,15 @@ export const useApp = create<AppState>((set, get) => {
     return p;
   }
 });
+
+function cellOnScreen(id: string | undefined): boolean {
+  if (!id || typeof document === "undefined") return false;
+  const el = document.querySelector(`[data-cell-id="${id}"]`);
+  const scroller = document.getElementById("nb-scroll");
+  if (!el || !scroller) return false;
+  const a = el.getBoundingClientRect(), b = scroller.getBoundingClientRect();
+  return a.bottom > b.top + 24 && a.top < b.bottom - 24;
+}
 
 export function resolvedTheme(t: ThemePref): "light" | "dark" {
   if (t !== "system") return t;

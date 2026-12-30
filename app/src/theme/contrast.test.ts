@@ -31,7 +31,9 @@ const TEXT = ["ek-text", "ek-text-muted", "ek-text-faint", "ek-accent-text", "ek
 const ON_SOFT: [string, string][] = [["ek-ok", "ek-ok-soft"], ["ek-stale", "ek-stale-soft"], ["ek-error", "ek-error-soft"],
   ["ek-running", "ek-running-soft"], ["ek-queued", "ek-queued-soft"], ["ek-never", "ek-never-soft"], ["ek-accent-text", "ek-accent-soft"],
   ["ek-actor-agent", "ek-actor-agent-soft"], ["ek-actor-user", "ek-actor-user-soft"], ["ek-diff-add-text", "ek-diff-add"],
-  ["ek-diff-del-text", "ek-diff-del"], ["ek-text-on-accent", "ek-accent"]];
+  ["ek-diff-del-text", "ek-diff-del"], ["ek-text-on-accent", "ek-accent"],
+  // round 5: path tags (DES-r1-21) and tiles on the raised surface
+  ["ek-text-muted", "ek-surface-3"], ["ek-text", "ek-surface-3"]];
 
 for (const [name, t] of [["light", light], ["dark", dark]] as const) {
   describe(`${name} theme contrast`, () => {

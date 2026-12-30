@@ -117,6 +117,10 @@ export interface ColumnProfile {
   max?: unknown;
   mean?: number;
   std?: number;
+  /** quantiles, when the core sends them (asked for in round 5); otherwise the UI estimates them from the histogram */
+  p25?: number;
+  p50?: number;
+  p75?: number;
   top?: [unknown, number][];
   histogram?: { bins: number[]; counts: number[] };
 }

@@ -77,3 +77,24 @@ function sameStyle(a: Omit<AnsiSpan, "text">, b: Omit<AnsiSpan, "text">) {
 export function stripAnsi(s: string): string {
   return applyCarriageReturns(s).replace(ESC, "");
 }
+
+/**
+ * Kernel noise in stderr and tracebacks (DES-r1-21): the scratch file the kernel compiles a cell into, and
+ * "Cell In[25]". Both are rewritten for display to "cell" references; copy keeps the raw text.
+ */
+export type PathPart = string | { tag: string; raw: string };
+const SCRATCH = /(?:[^\s"'():]*\/)?(?:\.ekara\/scratch\/[^\s"':]*?\/)?ipykernel_\d+\/\d+\.py:(\d+)|Cell In\[\d+\], line (\d+)|(?:[^\s"'(]*\/)site-packages\//g;
+export function shortenKernelPaths(text: string, cellId?: string): PathPart[] {
+  const out: PathPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(SCRATCH)) {
+    const i = m.index ?? 0;
+    if (i > last) out.push(text.slice(last, i));
+    if (m[1]) out.push({ tag: `cell:${m[1]}`, raw: m[0] });
+    else if (m[2]) out.push({ tag: cellId ? `cell ${cellId}, line ${m[2]}` : `this cell, line ${m[2]}`, raw: m[0] });
+    else out.push({ tag: "site-packages/", raw: m[0] });
+    last = i + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}

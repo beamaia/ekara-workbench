@@ -1,3 +1,4 @@
+import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Actor, CellState } from "../../rpc/types";
@@ -43,6 +44,8 @@ export interface MenuItem {
   disabled?: boolean;
   onSelect?: () => void;
   separator?: boolean;
+  /** a checkable item (menuitemcheckbox) that keeps the menu open when toggled */
+  checked?: boolean;
 }
 
 /** A popup menu anchored to an element; closes on outside click and Escape. */
@@ -77,12 +80,13 @@ export function Menu({ anchor, items, onClose, align = "left", className = "" }:
           const k = selectable.indexOf(active);
           const next = e.key === "ArrowDown" ? selectable[(k + 1) % selectable.length] : selectable[(k - 1 + selectable.length) % selectable.length];
           setActive(next);
-        } else if (e.key === "Enter" && active >= 0) { e.preventDefault(); items[active].onSelect?.(); onClose(); }
+        } else if ((e.key === "Enter" || e.key === " ") && active >= 0) { e.preventDefault(); items[active].onSelect?.(); if (items[active].checked === undefined) onClose(); }
       }}>
       {items.map((it, i) =>
         it.separator ? <div key={i} className="menu-sep" /> : (
-          <button key={i} role="menuitem" type="button" disabled={it.disabled} className={`menu-item${it.danger ? " danger" : ""}${i === active ? " active" : ""}`}
-            onMouseEnter={() => setActive(i)} onClick={() => { it.onSelect?.(); onClose(); }}>
+          <button key={i} role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked} type="button" disabled={it.disabled} className={`menu-item${it.danger ? " danger" : ""}${i === active ? " active" : ""}`}
+            onMouseEnter={() => setActive(i)} onClick={() => { it.onSelect?.(); if (it.checked === undefined) onClose(); }}>
+            {it.checked !== undefined && <span className={`menu-check${it.checked ? " on" : ""}`} aria-hidden>{it.checked && <Icon name="check" size={11} />}</span>}
             {it.icon && <Icon name={it.icon} size={14} />}
             {it.label}
             {it.hint && <span className="menu-hint">{it.hint}</span>}
@@ -112,9 +116,14 @@ export function Dialog({ title, onClose, children, footer, width }: { title: str
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>("input, select, textarea, button:not(.dialog-close)");
+    const node = ref.current;
+    const first = node?.querySelector<HTMLElement>("input, select, textarea, button:not(.dialog-close)");
     first?.focus();
-    return () => prev?.focus?.();
+    // Give focus back only if it is still in the dialog or was lost; never steal it from where the user went.
+    return () => {
+      const now = document.activeElement;
+      if (!now || now === document.body || node?.contains(now)) prev?.focus?.();
+    };
   }, []);
   return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
@@ -132,7 +141,7 @@ export function Dialog({ title, onClose, children, footer, width }: { title: str
   );
 }
 
-export function DrawerShell({ title, subtitle, onClose, children, actions }: { title: ReactNode; subtitle?: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+export function DrawerShell({ title, subtitle, onClose, children, actions, className = "" }: { title: ReactNode; subtitle?: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode; className?: string }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -140,7 +149,7 @@ export function DrawerShell({ title, subtitle, onClose, children, actions }: { t
   }, [onClose]);
   return createPortal(
     <div className="drawer-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
+      <aside className={`drawer ${className}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
         <div className="drawer-head">
           <div style={{ minWidth: 0, flex: 1 }}>
             <h2>{title}</h2>
@@ -182,4 +191,13 @@ export function useElapsed(since: number | undefined): number | undefined {
     return () => clearInterval(t);
   }, [since]);
   return since === undefined ? undefined : (Date.now() - since) / 1000;
+}
+
+/** A native select drawn like the rest of Ekara's controls: no OS arrow, a token-coloured chevron (DES-r1-05). */
+export function Select({ className = "", wrapClassName = "", ...rest }: React.SelectHTMLAttributes<HTMLSelectElement> & { wrapClassName?: string }) {
+  return (
+    <span className={`select-wrap${className.includes("sm") ? " sm" : ""} ${wrapClassName}`}>
+      <select className={`select ${className}`} {...rest} />
+    </span>
+  );
 }

@@ -8,12 +8,16 @@ body {
   color: var(--ek-text);
   background: var(--ek-bg);
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "cv11", "ss01", "tnum" 0;
+  font-feature-settings: "cv11", "ss01";
   overflow: hidden;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 code, pre, kbd, .mono { font-family: var(--ek-font-mono); font-size: var(--ek-fs-code); }
+[hidden] { display: none !important; }
 .num { font-variant-numeric: tabular-nums; }
+/* Figures that line up (DES-r1-11). font-feature-settings on body must not switch tnum off, or this is void. */
+.kpi-v, .kv dd, .tl-time, .cell-dur, .ctx-tokens, .hbar-v, .rec-table td, .fg-count, .file-meta, .spend strong, .zoom-pct, .tv-n,
+.gc, .stat-v, .turn-foot, .ctx-meter, .estimate, .pill, .rowcount, .grid-bar { font-variant-numeric: tabular-nums; }
 a { color: var(--ek-accent-text); }
 :focus-visible { outline: 2px solid var(--ek-focus); outline-offset: 1px; border-radius: var(--ek-radius-sm); }
 ::selection { background: var(--ek-code-selection); }
@@ -70,6 +74,21 @@ kbd, .kbd {
   font-size: var(--ek-fs-md);
 }
 .textarea { height: auto; padding: 8px 10px; resize: vertical; }
+.select { appearance: none; -webkit-appearance: none; padding-right: 28px; cursor: pointer; }
+.select.sm { padding-right: 24px; }
+.select-wrap { position: relative; display: inline-flex; min-width: 0; }
+.select-wrap > .select, .select-wrap > .input { width: 100%; }
+.select-wrap.combo { display: flex; }
+.select-wrap.combo > .input { padding-right: 28px; }
+.select-wrap.combo > .input::-webkit-calendar-picker-indicator { opacity: 0; cursor: pointer; }
+.select-wrap::after {
+  content: ""; position: absolute; right: 9px; top: 50%; width: 10px; height: 10px; margin-top: -5px;
+  background: var(--ek-text-faint); pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>") center / contain no-repeat;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>") center / contain no-repeat;
+}
+.select-wrap.sm::after { right: 7px; width: 9px; height: 9px; margin-top: -4.5px; }
+.select-wrap:hover::after { background: var(--ek-text-muted); }
 .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--ek-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ek-focus) 22%, transparent); }
 .input::placeholder, .textarea::placeholder { color: var(--ek-text-faint); }
 .input.sm, .select.sm { height: 24px; font-size: var(--ek-fs-sm); padding: 0 6px; }
@@ -94,7 +113,8 @@ label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--
 .pill.s-never_run { background: var(--ek-never-soft); color: var(--ek-never); }
 .pill.s-interrupted { background: var(--ek-stale-soft); color: var(--ek-stale); }
 .pill.s-interrupted .dot { border-radius: 1px; }
-.pill.s-dead { background: var(--ek-error); color: var(--ek-surface); }
+.pill.s-dead { background: var(--ek-error-soft); color: var(--ek-error); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ek-error) 50%, transparent); }
+.pill.s-dead .dot { border-radius: 1px; }
 .pill.s-running .dot { animation: ek-pulse 1s ease-in-out infinite; }
 @keyframes ek-pulse { 50% { opacity: 0.25; } }
 @keyframes ek-spin { to { transform: rotate(360deg); } }
@@ -134,6 +154,8 @@ label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--
 .menu-item:hover, .menu-item.active { background: var(--ek-surface-3); }
 .menu-item.danger { color: var(--ek-error); }
 .menu-item .menu-hint { margin-left: auto; color: var(--ek-text-faint); font-size: var(--ek-fs-xs); }
+.menu-check { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--ek-border-strong); border-radius: 3px; flex: none; }
+.menu-check.on { background: var(--ek-accent); border-color: var(--ek-accent); color: var(--ek-text-on-accent); }
 .menu-sep { height: 1px; margin: 4px 2px; background: var(--ek-border); }
 .menu-label { padding: 6px 8px 2px; font-size: var(--ek-fs-xs); font-weight: 600; color: var(--ek-text-faint); text-transform: uppercase; letter-spacing: 0.04em; }
 
@@ -169,13 +191,18 @@ label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--
 
 /* Toasts */
 .toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 70; display: grid; gap: 8px; }
+/* Toasts are surface cards; errors get a red rail and icon, not a saturated slab (DES-r1-08). */
 .toast {
   display: flex; align-items: center; gap: 10px; min-width: 280px; max-width: 560px;
   padding: 9px 12px; border-radius: var(--ek-radius-lg);
-  background: var(--ek-text); color: var(--ek-surface); box-shadow: var(--ek-shadow-pop); font-size: var(--ek-fs-md);
+  background: var(--ek-surface); color: var(--ek-text); border: 1px solid var(--ek-border-strong);
+  box-shadow: var(--ek-shadow-pop); font-size: var(--ek-fs-md);
 }
-.toast.error { background: var(--ek-error); color: var(--ek-surface); }
-.toast .icon-btn { color: inherit; margin-left: auto; }
+.toast > svg { flex: none; color: var(--ek-text-muted); }
+.toast.ok > svg { color: var(--ek-ok); }
+.toast.error { border-color: color-mix(in srgb, var(--ek-error) 45%, var(--ek-border)); box-shadow: inset 3px 0 0 var(--ek-error), var(--ek-shadow-pop); }
+.toast.error > svg { color: var(--ek-error); }
+.toast .icon-btn { margin-left: auto; }
 
 .empty { display: grid; place-items: center; align-content: center; gap: 8px; padding: 32px 16px; text-align: center; color: var(--ek-text-faint); font-size: var(--ek-fs-md); }
 .empty strong { color: var(--ek-text-muted); font-weight: 600; }
@@ -220,3 +247,7 @@ pre.code-block {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+.field-error { color: var(--ek-error); }
+/* One-line absolute path that keeps its tail (the file name) visible (DES-r1-17). */
+.abs-path { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; font-size: var(--ek-fs-xs); }
+.abs-path bdi { direction: ltr; unicode-bidi: isolate; }

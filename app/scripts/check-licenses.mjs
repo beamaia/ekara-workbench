@@ -4,8 +4,12 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const ALLOWED = /^(MIT|ISC|BSD-2-Clause|BSD-3-Clause|0BSD|Apache-2\.0|BlueOak-1\.0\.0|CC0-1\.0|Unlicense|Python-2\.0|CC-BY-4\.0)$/;
-// Reviewed exceptions: neither is shipped in the built bundle.
+// Reviewed exceptions. Code licences below are not shipped in the built bundle; the two font packages are
+// shipped as font files only, under the SIL Open Font License 1.1, which permits bundling and redistribution
+// with software (the licence travels with the fonts; DES-r1-23).
 const EXCEPTIONS = {
+  "@fontsource-variable/inter": "OFL-1.1; Inter (latin, variable) woff2 bundled as a font file; OFL permits bundling",
+  "@fontsource/jetbrains-mono": "OFL-1.1; JetBrains Mono (latin 400/600) woff2 bundled as font files; OFL permits bundling",
   argparse: "PSF-2.0 (permissive); used only by markdown-it's CLI entry, not bundled",
   lightningcss: "MPL-2.0; Vite build-time CSS tool, dev dependency, not shipped",
   "axe-core": "MPL-2.0; accessibility checker used only by the Playwright tests (UI-05), not shipped",

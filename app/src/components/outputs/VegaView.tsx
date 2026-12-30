@@ -13,23 +13,33 @@ export function vegaConfig() {
   const v = (n: string) => cs.getPropertyValue(n).trim();
   const palette = Array.from({ length: 8 }, (_, i) => v(`--ek-chart-${i + 1}`));
   const font = v("--ek-font-sans");
+  const grid = v("--ek-chart-grid");
+  const axisInk = v("--ek-chart-axis");
   return {
     background: "transparent",
     font,
     padding: 4,
-    view: { stroke: "transparent" },
+    // Ekara's chart look (DES-r1-03): no domain lines or ticks, a soft dashed y grid, horizontal category
+    // labels, rounded value-sorted bars, and heatmap tiles separated by the surface colour.
+    view: { stroke: "transparent", continuousWidth: 560, continuousHeight: 240 },
     range: { category: palette, ramp: [v("--ek-ramp-lo"), v("--ek-ramp-hi")], heatmap: [v("--ek-ramp-lo"), v("--ek-ramp-hi")] },
     mark: { color: palette[0] },
     line: { strokeWidth: 2 },
     point: { size: 28, filled: true },
+    bar: { cornerRadiusEnd: 3, discreteBandSize: { band: 0.72 } },
+    rect: { stroke: v("--ek-surface"), strokeWidth: 1.5 },
     axis: {
-      domainColor: v("--ek-chart-grid"), gridColor: v("--ek-chart-grid"), tickColor: v("--ek-chart-grid"),
-      labelColor: v("--ek-chart-axis"), titleColor: v("--ek-text-muted"), labelFont: font, titleFont: font,
-      labelFontSize: 11, titleFontSize: 11, titleFontWeight: 600,
+      domain: false, ticks: false,
+      domainColor: grid, gridColor: grid, tickColor: grid,
+      labelColor: axisInk, titleColor: v("--ek-text-muted"), labelFont: font, titleFont: font,
+      labelFontSize: 11.5, titleFontSize: 11, titleFontWeight: 600, labelPadding: 6, titlePadding: 10,
     },
-    legend: { labelColor: v("--ek-chart-axis"), titleColor: v("--ek-text-muted"), labelFont: font, titleFont: font },
-    title: { color: v("--ek-text"), font, fontSize: 13, fontWeight: 600, anchor: "start" },
-    header: { labelColor: v("--ek-chart-axis"), titleColor: v("--ek-text-muted") },
+    axisBand: { labelAngle: 0, labelLimit: 140, labelOverlap: "greedy", labelPadding: 6, grid: false },
+    axisX: { grid: false },
+    axisY: { gridDash: [2, 3] },
+    legend: { labelColor: axisInk, titleColor: v("--ek-text-muted"), labelFont: font, titleFont: font, labelFontSize: 11, titleFontSize: 11 },
+    title: { color: v("--ek-text"), font, fontSize: 13, fontWeight: 600, anchor: "start", offset: 10 },
+    header: { labelColor: axisInk, titleColor: v("--ek-text-muted") },
   };
 }
 
@@ -89,7 +99,7 @@ function ChartError({ message, spec }: { message: string; spec: Spec }) {
   const json = JSON.stringify(spec, null, 2);
   return (
     <div className="err-out chart-err" role="alert" data-testid="chart-error">
-      <div className="err-head"><Icon name="alert" size={14} /><span className="err-name">Chart failed to render</span></div>
+      <div className="err-head"><Icon name="alert" size={14} /><span className="err-title">Chart failed to render</span></div>
       <div className="err-msg mono">{message}</div>
       <div className="hint">The cell ran; the Vega-Lite spec it produced could not be drawn. The data is under Show data.</div>
       <div className="err-actions">

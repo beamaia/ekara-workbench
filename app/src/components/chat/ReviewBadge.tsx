@@ -19,7 +19,8 @@ export function ReviewBadge({ review }: { review?: ReviewSummary }) {
   if (review.status === "pending")
     return <div className="review r-pending" data-testid="review"><Icon name="restart" size={12} className="spin" /> <b>review pending</b><span className="hint">You can accept before it finishes.</span></div>;
   if (review.status === "unavailable")
-    return <div className="review r-none" data-testid="review"><Icon name="info" size={12} /> <b>no reviewer available</b><span className="hint">{(review.reason ?? "").replace(/^no reviewer available:?\s*/i, "") || "Set a review model in Settings for a second opinion."}</span></div>;
+    // One quiet line, not a box: the absence of a reviewer is information, not an event (DES-r1-09).
+    return <div className="review-none" data-testid="review" title={`${(review.reason ?? "").replace(/^no reviewer available:?\s*/i, "") || "no review model is configured"}. Set a review model in Settings for a second opinion.`}><Icon name="info" size={11} /> No reviewer configured</div>;
   if (review.status === "error")
     return <div className="review r-error" data-testid="review"><Icon name="alert" size={12} /> <b>review failed</b><span className="hint">{review.reason}</span></div>;
   const findings = review.findings ?? [];

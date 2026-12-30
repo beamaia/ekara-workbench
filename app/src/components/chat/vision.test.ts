@@ -33,3 +33,14 @@ describe("v0.4 images on tool calls", () => {
     expect(d.turns.t.tools.k.images).toEqual({ count: 2, seen: false, note: "This model can't see images; it got their size and type only." });
   });
 });
+
+import { toolSummary } from "./ChatPanel";
+describe("toolSummary (DES-r1-15)", () => {
+  it("names what a tool call does instead of printing JSON", () => {
+    expect(toolSummary("propose_cells", { cells: [{ kind: "python", source: "x" }] })).toBe("1 python cell");
+    expect(toolSummary("propose_cells", { cells: [{ kind: "python" }, { kind: "sql" }] })).toBe("2 mixed cells");
+    expect(toolSummary("cell_read_output", { cell_id: "cb83717" })).toBe("cb83717");
+    expect(toolSummary("notebook_read", {})).toBe("");
+    expect(toolSummary("x", { limit: 5, deep: { a: 1 } })).toBe("limit 5");
+  });
+});

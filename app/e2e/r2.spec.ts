@@ -31,7 +31,7 @@ test("grid sorts the full frame (MLE-r1-01, DA-r1-04)", async ({ page }) => {
   await v.click();
   await v.click(); // descending
   await expect(cell.getByTestId("grid-badge")).toContainText("sorted over 200,000 rows");
-  await expect(cell.locator(".grid-row").first().locator(".gc.numc")).toHaveText("99990");
+  await expect(cell.locator(".grid-row").first().locator(".gc.numc")).toHaveText("99,990");
 });
 
 test("images: gallery, lightbox, stored large image (CV-r1-01/02/03)", async ({ page }) => {
@@ -44,7 +44,7 @@ test("images: gallery, lightbox, stored large image (CV-r1-01/02/03)", async ({ 
   await expect(lb).toContainText("3 of 20");
   await page.keyboard.press("ArrowRight");
   await expect(lb).toContainText("4 of 20");
-  await lb.getByRole("button", { name: "100%" }).click();
+  await lb.getByRole("button", { name: "1:1" }).click();
   await expect(lb.locator(".zoom-pct")).toHaveText("100%");
   await page.keyboard.press("Escape");
   await expect(lb).toBeHidden();
@@ -104,6 +104,7 @@ test("interrupt, kernel death, uses before definition, SQL name (MLE-r1-03/04, D
   await expect(long.getByTestId("kernel-died")).toBeVisible({ timeout: 30_000 });
   await expect(long.locator("[data-state=dead]")).toBeVisible();
   // Pre-crash output survival is the core's job and races with the exit; reported as a backend ask.
-  await expect(page.getByTestId("kernel-lost")).toBeVisible();
+  // One standing signal: the kernel status (DES-r1-12).
+  await expect(page.getByTestId("kernel-status")).toContainText(/died|variables lost/);
   await page.screenshot({ path: join(SHOTS, "e2e-kernel-died.png") });
 });

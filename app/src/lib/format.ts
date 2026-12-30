@@ -93,3 +93,55 @@ export function actorTitle(a: Actor | undefined): string {
   if (a.kind === "reviewer") return `Reviewer · ${[a.provider, a.model].filter(Boolean).join("/")}`;
   return "External program (editor, git, other tools)";
 }
+
+/** Detail views: "2026-12-29 20:20:44" in local time (DES-r1-22). Lists use clockTime (HH:mm). */
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+const GROUP = new Intl.NumberFormat("en-US", { useGrouping: "min2" } as Intl.NumberFormatOptions);
+const SIG4 = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, useGrouping: "min2" } as Intl.NumberFormatOptions);
+
+/**
+ * Grid cells (DES-r1-22): integers of 10,000 or more are grouped, except identifier columns, which stay raw so
+ * ids read and copy exactly. Summary (describe-style) frames show 4 significant figures; the full value is in the
+ * cell's title.
+ */
+export function formatGridValue(v: unknown, opts: { id?: boolean; summary?: boolean } = {}): string {
+  if (typeof v === "number" && Number.isFinite(v)) {
+    if (Number.isInteger(v)) return opts.id ? String(v) : GROUP.format(v);
+    if (opts.summary) return SIG4.format(v);
+  }
+  return formatNumber(v);
+}
+
+/** Statistics (profile drawer): 4 significant figures, grouped. */
+export function formatStat(v: unknown): string {
+  if (typeof v === "number" && Number.isFinite(v)) return Number.isInteger(v) ? GROUP.format(v) : SIG4.format(v);
+  return v === null || v === undefined ? "—" : formatNumber(v);
+}
+
+/** Lists: HH:mm today, "Dec 28 HH:mm" on other days. */
+export function listTime(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const t = clockTime(iso);
+  return d.toDateString() === now.toDateString() ? t : `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${t}`;
+}
+
+/** Why a move destination is refused before it is sent (DES-r1-20); null when it looks fine. */
+export function movePathProblem(dst: string): string | null {
+  const d = dst.trim();
+  if (!d) return null;
+  if (d.startsWith("/") || /^[A-Za-z]:[\\/]/.test(d) || d.startsWith("~")) return "Use a path relative to the project; absolute paths are refused.";
+  let depth = 0;
+  for (const part of d.split(/[\\/]+/)) {
+    if (part === "..") depth--;
+    else if (part && part !== ".") depth++;
+    if (depth < 0) return "That path leaves the project folder; paths outside the project are refused.";
+  }
+  return null;
+}

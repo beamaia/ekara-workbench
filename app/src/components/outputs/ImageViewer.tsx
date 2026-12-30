@@ -14,6 +14,8 @@ export interface ViewerImage {
   /** Project-relative path when the image is a file (image-ref media, file preview). */
   path?: string;
   filename?: string;
+  /** has an alpha channel (matplotlib figures): drawn without a card edge */
+  transparent?: boolean;
 }
 
 /** Zoomable, pannable image surface (CV-r1-02). Used by the lightbox and the file preview drawer. */
@@ -101,12 +103,15 @@ export function ZoomToolbar({ surface, info, img, onOpenFile }: { surface: () =>
   const send = (a: string) => surface()?.dispatchEvent(new CustomEvent("ek-zoom", { detail: a }));
   return (
     <div className="zoom-bar">
-      <button type="button" className="btn sm" onClick={() => send("fit")} title="Fit (0)">Fit</button>
-      <button type="button" className="btn sm" onClick={() => send("100")} title="Actual size (1)">100%</button>
-      <button type="button" className="icon-btn sm" onClick={() => send("out")} aria-label="Zoom out" title="Zoom out (−)"><Icon name="chevronDown" size={13} /></button>
+      {/* [Fit | 1:1]  −  zoom%  +  (DES-r1-14) */}
+      <span className="seg seg-sm" role="group" aria-label="Zoom presets">
+        <button type="button" className="seg-btn" onClick={() => send("fit")} title="Fit (0)">Fit</button>
+        <button type="button" className="seg-btn" onClick={() => send("100")} title="Actual size (1)">1:1</button>
+      </span>
+      <button type="button" className="icon-btn sm" onClick={() => send("out")} aria-label="Zoom out" title="Zoom out (−)"><Icon name="minus" size={13} /></button>
       <span className="zoom-pct num" aria-live="polite">{Math.round(info.zoom * 100)}%</span>
-      <button type="button" className="icon-btn sm" onClick={() => send("in")} aria-label="Zoom in" title="Zoom in (+)"><Icon name="chevronUp" size={13} /></button>
-      <span className="zoom-meta num">{info.w ? `${info.w} × ${info.h}` : ""}{img.bytes ? ` · ${formatBytes(img.bytes)}` : ""}</span>
+      <button type="button" className="icon-btn sm" onClick={() => send("in")} aria-label="Zoom in" title="Zoom in (+)"><Icon name="plus" size={13} /></button>
+      {img.bytes ? <span className="zoom-meta num">{formatBytes(img.bytes)}</span> : null}
       <span style={{ flex: 1 }} />
       <button type="button" className="btn sm" onClick={() => downloadImage(img)}><Icon name="download" size={12} /> Download</button>
       {onOpenFile && <button type="button" className="btn sm" onClick={onOpenFile}><Icon name="folder" size={12} /> Show in files</button>}
@@ -141,7 +146,8 @@ export function Lightbox({ images, index, onClose, onOpenFile }: { images: Viewe
   return createPortal(
     <div className="lightbox" role="dialog" aria-modal="true" aria-label={`Image viewer: ${img.alt}`} ref={wrap} tabIndex={-1} onKeyDown={onKey} data-testid="lightbox">
       <div className="lightbox-head">
-        <span className="lightbox-title">{img.alt}{images.length > 1 ? ` · ${i + 1} of ${images.length}` : ""}</span>
+        <span className="lightbox-title">{images.length > 1 ? `Image ${i + 1} of ${images.length}` : img.alt}</span>
+        {info.w > 0 && <span className="zoom-meta num">{info.w} × {info.h} px</span>}
         <ZoomToolbar surface={surface} info={info} img={img} onOpenFile={img.path && onOpenFile ? () => { onOpenFile(img.path!); onClose(); } : undefined} />
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close viewer"><Icon name="x" /></button>
       </div>
@@ -150,7 +156,7 @@ export function Lightbox({ images, index, onClose, onOpenFile }: { images: Viewe
         <ZoomSurface key={img.src} img={img} onInfo={setInfo} />
         {images.length > 1 && <button type="button" className="lb-nav next" disabled={i === images.length - 1} onClick={() => setI(i + 1)} aria-label="Next image"><Icon name="chevronRight" size={18} /></button>}
       </div>
-      <div className="lightbox-hint hint">Scroll to zoom · drag to pan · double-click toggles fit / 100% · ← → for other images · Esc closes</div>
+      <div className="lightbox-hint hint fade-out">Scroll to zoom · drag to pan · double-click toggles fit / 1:1 · ← → for other images · Esc closes</div>
     </div>,
     document.body,
   );

@@ -1,3 +1,4 @@
+import type React from "react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { Output, RowCountData, TableData } from "../../rpc/types";
 import { MIME_IMAGE_REF, MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE, type ImageRef } from "../../rpc/types";
@@ -28,6 +29,16 @@ export interface OutputCtx {
 
 const str = (v: unknown) => (Array.isArray(v) ? v.join("") : typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
+/** True when a base64 PNG's IHDR colour type carries alpha (4 = grey+alpha, 6 = RGBA). */
+export function pngHasAlpha(b64: string): boolean {
+  try {
+    const head = atob(b64.slice(0, 40));
+    return head.charCodeAt(25) === 4 || head.charCodeAt(25) === 6;
+  } catch {
+    return false;
+  }
+}
+
 /** The image carried by an output, if any (PNG, JPEG, SVG, or a v0.2 image-ref to a stored file). */
 export function imageOf(o: Output, i: number): ViewerImage | null {
   if (o.output_type !== "display_data" && o.output_type !== "execute_result") return null;
@@ -38,7 +49,11 @@ export function imageOf(o: Output, i: number): ViewerImage | null {
     const m = /^\/media\/([^/]+)\/(.+)$/.exec(r.url);
     return { src: mediaUrl(r.url), alt, width: r.width ?? undefined, height: r.height ?? undefined, bytes: r.bytes, mime: r.mime, path: m ? `.ekara/runs/${m[1]}/media/${m[2]}` : undefined };
   }
-  if (d["image/png"]) return { src: `data:image/png;base64,${str(d["image/png"]).trim()}`, alt, mime: "image/png" };
+  if (d["image/png"]) {
+    const b64 = str(d["image/png"]).trim();
+    const figure = /^<(Figure|matplotlib)/.test(str(d["text/plain"] ?? ""));
+    return { src: `data:image/png;base64,${b64}`, alt, mime: "image/png", transparent: figure || pngHasAlpha(b64) };
+  }
   if (d["image/jpeg"]) return { src: `data:image/jpeg;base64,${str(d["image/jpeg"]).trim()}`, alt, mime: "image/jpeg" };
   if (d["image/svg+xml"]) return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(str(d["image/svg+xml"]))}`, alt, mime: "image/svg+xml" };
   return null;
@@ -47,7 +62,7 @@ export function imageOf(o: Output, i: number): ViewerImage | null {
 function ImageOut({ img, onOpen }: { img: ViewerImage; onOpen: () => void }) {
   return (
     <div className="img-wrap">
-      <button type="button" className={`img-out${img.mime === "image/svg+xml" ? "" : " raster"}`} onClick={onOpen} title="Open in the viewer (zoom, pan, download)" data-testid="image-output">
+      <button type="button" className={`img-out${img.mime === "image/svg+xml" ? "" : " raster"}${img.transparent ? "" : " opaque"}`} onClick={onOpen} title="Open in the viewer (zoom, pan, download)" data-testid="image-output">
         <img src={img.src} alt={img.alt} width={img.width} height={img.height} />
       </button>
       {img.bytes !== undefined && <div className="img-ref-meta hint num" title={img.path}>{img.width ? `${img.width} × ${img.height} · ` : ""}{formatBytes(img.bytes)} · stored as a file</div>}
@@ -59,27 +74,35 @@ function ImageOut({ img, onOpen }: { img: ViewerImage; onOpen: () => void }) {
 function Gallery({ images, onOpen }: { images: ViewerImage[]; onOpen: (i: number) => void }) {
   const [all, setAll] = useState(false);
   // "Show all" only when two rows can't hold every thumbnail (CV-r3-04).
-  const [perRow, setPerRow] = useState(6);
+  // Tiles fill the row (no ragged edge, DES-r1-13): columns of at least 96 px share the width; the
+  // measured tile size keeps them square and the collapsed view exactly two rows.
+  const [grid, setGrid] = useState({ perRow: 6, size: 104 });
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setPerRow(Math.max(1, Math.floor((el.clientWidth + 6) / 110))));
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const perRow = Math.max(1, Math.floor((w + 6) / 102));
+      setGrid({ perRow, size: Math.floor((w - (perRow - 1) * 6) / perRow) });
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const perRow = grid.perRow;
   const hidden = images.length > perRow * 2;
   return (
     <div className="gallery-wrap" data-testid="image-gallery">
       <div className="gallery-head hint">{images.length} images · click one to zoom; ← → in the viewer to step through</div>
-      <div className={`gallery${all ? " all" : ""}`} ref={ref}>
+      <div className={`gallery${all ? " all" : ""}`} ref={ref} style={{ "--thumb": `${grid.size}px` } as React.CSSProperties}>
         {images.map((img, i) => (
           <button key={i} type="button" className="thumb" onClick={() => onOpen(i)} title={`${img.alt}${img.width ? ` · ${img.width}×${img.height}` : ""}`}>
             <img src={img.src} alt={img.alt} loading="lazy" />
+            <span className="thumb-cap" aria-hidden>#{i + 1}{img.width ? ` · ${img.width}×${img.height}` : ""}</span>
           </button>
         ))}
       </div>
-      {(hidden || all) && <button type="button" className="btn ghost sm" onClick={() => setAll(!all)} data-testid="gallery-toggle">{all ? "Show fewer" : `Show all ${images.length}`}</button>}
+      {(hidden || all) && <button type="button" className="btn sm" onClick={() => setAll(!all)} data-testid="gallery-toggle"><Icon name={all ? "chevronUp" : "chevronDown"} size={11} /> {all ? "Show fewer" : `Show all ${images.length}`}</button>}
     </div>
   );
 }
@@ -125,9 +148,9 @@ export const OutputArea = memo(function OutputArea({ outputs, ctx }: { outputs: 
         if (o.output_type === "stream") {
           // The banner above already says what was truncated; don't print the marker a second time (CV-r2-08).
           const text = markerText ? joinText(o.text).replace(/\n?\[ekara\] output truncated[^\n]*\n?/, "\n").replace(/^\n$/, "") : joinText(o.text);
-          return text ? <AnsiText key={i} text={text} className={o.name === "stderr" ? "stderr" : "stdout"} /> : null;
+          return text ? <AnsiText key={i} text={text} className={o.name === "stderr" ? "stderr" : "stdout"} cellId={ctx.cellId} /> : null;
         }
-        if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} />;
+        if (o.output_type === "error") return <ErrorOutput key={i} ename={o.ename} evalue={o.evalue} traceback={o.traceback ?? []} onAskAgent={ctx.onAskAgent} cellId={ctx.cellId} />;
         if (o.output_type === "display_data" || o.output_type === "execute_result")
           return <div key={i} className="out-item"><ErrorBoundary label={`Output ${i + 1} (${Object.keys(o.data ?? {})[0] ?? "empty"})`} compact><Rich data={o.data ?? {}} ctx={c2} index={i} /></ErrorBoundary></div>;
         return <pre key={i} className="code-block">{JSON.stringify(o, null, 2)}</pre>;

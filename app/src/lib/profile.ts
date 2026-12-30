@@ -32,3 +32,18 @@ export function profileTable(t: TableData): ColumnProfile[] {
   });
 }
 
+
+/** Estimate a quantile from histogram bins by linear interpolation inside the bin that holds it. */
+export function histQuantile(h: { bins: number[]; counts: number[] } | undefined, q: number): number | undefined {
+  if (!h || !h.counts.length || h.bins.length !== h.counts.length + 1) return undefined;
+  const total = h.counts.reduce((a, b) => a + b, 0);
+  if (!total) return undefined;
+  const target = q * total;
+  let acc = 0;
+  for (let i = 0; i < h.counts.length; i++) {
+    const c = h.counts[i];
+    if (acc + c >= target && c > 0) return h.bins[i] + ((target - acc) / c) * (h.bins[i + 1] - h.bins[i]);
+    acc += c;
+  }
+  return h.bins[h.bins.length - 1];
+}

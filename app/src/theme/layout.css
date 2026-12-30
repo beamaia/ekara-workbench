@@ -31,7 +31,9 @@
 .conn-banner.closed { background: var(--ek-error-soft); color: var(--ek-error); }
 .fake-badge { font-size: var(--ek-fs-xs); font-weight: 600; color: var(--ek-queued); background: var(--ek-queued-soft); padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
 
-.columns { display: flex; min-height: 0; min-width: 0; }
+.columns { display: flex; min-height: 0; min-width: 0; position: relative; }
+.columns.narrow .col-left { position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; box-shadow: var(--ek-shadow-pop); }
+.left-scrim { position: absolute; inset: 0; z-index: 29; border: 0; padding: 0; background: var(--ek-overlay); cursor: default; }
 .col { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ek-surface); }
 .col-left { flex: none; border-right: 1px solid var(--ek-border); }
 .col-center { flex: 1; background: var(--ek-bg); }
@@ -80,3 +82,7 @@ body.resizing-h { cursor: row-resize; user-select: none; }
 .bottom-panel.max { flex: 1; height: auto; border-top: 0; }
 .right-split[hidden] { display: none; }
 .tablist { display: flex; align-items: stretch; gap: 2px; }
+button.kernel-status { border: 0; background: transparent; padding: 2px 6px; margin: -2px -6px; border-radius: var(--ek-radius-sm); cursor: pointer; font: inherit; font-size: var(--ek-fs-sm); }
+button.kernel-status:hover { background: var(--ek-surface-3); }
+.kernel-status.k-lost { color: var(--ek-stale); }
+.kernel-status.k-lost .kdot { background: var(--ek-stale); }
