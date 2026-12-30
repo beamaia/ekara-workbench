@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../../store/app";
-import { ghostAnchors } from "../../store/reducers";
+import { ghostAnchors, planAnchors } from "../../store/reducers";
+import { PlanView } from "../chat/PlanView";
+import { useCollapsed } from "../../store/app";
+import { deriveSections, hiddenCells, stateSummary, stateTone, type Section } from "../../lib/sections";
+import type { SectionInfo } from "./Cell";
+
+/** A collapsed section's "+ Section" gap goes after its last (hidden) cell, so the new one follows the block. */
+function lastVisibleOf(id: string, sections: Section[], info: Record<string, SectionInfo>): string {
+  if (!info[id]?.collapsed) return id;
+  const sec = sections.find((x) => x.id === id);
+  return sec ? sec.cell_ids[sec.cell_ids.length - 1] : id;
+}
 import { Cell } from "./Cell";
 import { ProposalView } from "../chat/ProposalView";
 import { Icon } from "../common/Icon";
@@ -17,6 +28,40 @@ function AddBar({ after }: { after: string | null }) {
       <button type="button" className="btn ghost sm" onClick={() => add("python")} data-testid="add-python"><Icon name="plus" size={12} /> Python</button>
       <button type="button" className="btn ghost sm" onClick={() => add("sql")}><Icon name="plus" size={12} /> SQL</button>
       <button type="button" className="btn ghost sm" onClick={() => add("markdown")}><Icon name="plus" size={12} /> Markdown</button>
+      <button type="button" className="btn ghost sm add-section" data-testid="add-section" onClick={() => useApp.getState().setTemplatePicker({ after })}><Icon name="layers" size={12} /> Section</button>
+    </div>
+  );
+}
+
+/** "+ Section" between cells (spec 15): a hover line that opens the template picker. */
+function GapAdd({ after }: { after: string }) {
+  return (
+    <div className="gap-add">
+      <button type="button" className="gap-add-btn" title="Add a section here from a template" aria-label="Add a section here"
+        onClick={() => useApp.getState().setTemplatePicker({ after })}><Icon name="plus" size={11} /> Section</button>
+    </div>
+  );
+}
+
+/** The empty notebook offers the bundled templates (NB-14): one click inserts all of a template's cells. */
+function TemplateStrip({ after }: { after: string | null }) {
+  const templates = useApp((s) => s.templates);
+  const load = useApp((s) => s.loadTemplates);
+  const insertMany = useApp((s) => s.insertMany);
+  useEffect(() => { void load(); }, [load]);
+  return (
+    <div className="template-strip" data-testid="template-strip">
+      <div className="template-strip-head"><Icon name="layers" size={13} /> Start from a template</div>
+      <div className="template-grid">
+        {(templates ?? []).map((t) => (
+          <button key={t.id} type="button" className="template-card" data-testid="template" onClick={() => void insertMany(after, t.cells)}>
+            <span className="template-title">{t.title}</span>
+            <span className="template-desc">{t.description}</span>
+            <span className="template-meta">{t.cells.length} cells</span>
+          </button>
+        ))}
+        {!templates && <span className="hint">Loading templates…</span>}
+      </div>
     </div>
   );
 }
@@ -88,6 +133,22 @@ export function NotebookPane() {
   const project = useApp((s) => s.hello?.project.name ?? "");
   const [confirmRestart, setConfirmRestart] = useState(false);
   const ghosts = useMemo(() => (nb && path ? ghostAnchors({ turns, turnOrder, proposals } as never, path, nb.cells) : {}), [nb, path, turns, turnOrder, proposals]);
+  const plans = useApp((s) => s.plans);
+  const planGhosts = useMemo(() => (nb && path ? planAnchors({ turns, turnOrder, plans } as never, path, nb.cells) : {}), [nb, path, turns, turnOrder, plans]);
+  // Sections are derived from headings (spec 15); collapse is kept per notebook.
+  const collapsedIds = useCollapsed(path);
+  const sections = useMemo(() => (nb ? deriveSections(nb.cells, nb.states) : []), [nb]);
+  const sectionInfo = useMemo(() => {
+    const coll = new Set(collapsedIds);
+    const out: Record<string, SectionInfo> = {};
+    for (const sec of sections) {
+      if (sec.id === "preamble" || sec.level === 0) continue;
+      const sib = sections.filter((x) => x.id !== "preamble" && x.parent === sec.parent);
+      const i = sib.findIndex((x) => x.id === sec.id);
+      out[sec.id] = { title: sec.title, level: sec.level as 1 | 2 | 3, summary: stateSummary(sec.states), tone: stateTone(sec.states), inner: sec.cell_ids.length - 1, collapsed: coll.has(sec.id), canUp: i > 0, canDown: i < sib.length - 1 };
+    }
+    return { info: out, hidden: hiddenCells(sections, coll) };
+  }, [sections, collapsedIds]);
 
   if (!path || !nb) {
     return (
@@ -144,15 +205,20 @@ export function NotebookPane() {
         </div>
       )}
         <div className="nb-cells">
-          {nb.cells.length === 0 && <div className="empty"><strong>Empty notebook</strong><span>Add a cell to start.</span></div>}
-          {nb.cells.map((c, i) => (
-            <div key={c.id} className="cell-wrap">
+          {nb.cells.length === 0 && <div className="empty"><strong>Empty notebook</strong><span>Add a cell, or start from a template below.</span></div>}
+          {nb.cells.map((c, i) => sectionInfo.hidden.has(c.id) ? null : (
+            <div key={c.id} className={`cell-wrap${sectionInfo.info[c.id] ? " sec-start" : ""}`}>
               <Cell cell={c} index={i} count={nb.cells.length} path={path} state={nb.states[c.id] ?? "never_run"} outputs={nb.outputs[c.id] ?? []}
-                lastRun={nb.lastRuns[c.id]} startedAt={nb.startedAt[c.id]} selected={selected === c.id} editing={editing === c.id} warnings={nb.warnings?.[c.id]} readOnly={!!nb.readOnly} />
+                lastRun={nb.lastRuns[c.id]} startedAt={nb.startedAt[c.id]} selected={selected === c.id} editing={editing === c.id} warnings={nb.warnings?.[c.id]} readOnly={!!nb.readOnly}
+                section={sectionInfo.info[c.id]} />
               {ghosts[c.id]?.map((p) => <ProposalView key={p.proposal_id} p={p} variant="ghost" />)}
+              {planGhosts[c.id]?.map((pl) => <PlanView key={pl.plan_id} pl={pl} variant="ghost" />)}
+              {!nb.readOnly && i < nb.cells.length - 1 && <GapAdd after={lastVisibleOf(c.id, sections, sectionInfo.info)} />}
             </div>
           ))}
           {ghosts.__end__?.map((p) => <ProposalView key={p.proposal_id} p={p} variant="ghost" />)}
+          {planGhosts.__end__?.map((pl) => <PlanView key={pl.plan_id} pl={pl} variant="ghost" />)}
+          {!nb.readOnly && (nb.cells.length === 0 || (nb.cells.length === 1 && !nb.cells[0].source.trim())) && <TemplateStrip after={nb.cells[0]?.id ?? null} />}
           {!nb.readOnly && <AddBar after={nb.cells[nb.cells.length - 1]?.id ?? null} />}
           {!nb.readOnly && <div className="nb-keys hint">
             <span><kbd>⇧</kbd><kbd>↵</kbd> run</span><span><kbd>Esc</kbd> command mode</span><span><kbd>A</kbd>/<kbd>B</kbd> insert</span><span><kbd>D</kbd><kbd>D</kbd> delete</span><span><kbd>M</kbd>/<kbd>Y</kbd>/<kbd>S</kbd> kind</span><span><kbd>Ctrl</kbd><kbd>K</kbd> commands</span>

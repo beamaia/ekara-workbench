@@ -11,6 +11,7 @@ import { imageOf } from "../outputs/OutputArea";
 import { Icon, type IconName } from "../common/Icon";
 import { MenuButton } from "../common/bits";
 import { ProposalView } from "./ProposalView";
+import { PlanView } from "./PlanView";
 import { ContextMeter } from "./ContextMeter";
 
 /**
@@ -103,6 +104,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
     return undefined;
   }));
   const proposals = useApp((s) => s.proposals);
+  const plans = useApp((s) => s.plans);
   const openDrawer = useApp((s) => s.openDrawer);
   const autoRun = useApp((s) => s.settings?.auto_run_accepted);
   const send = useApp((s) => s.sendMessage);
@@ -133,6 +135,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
         {t.items.map((it, i) => {
           if (it.type === "tool") return t.tools[it.id] ? <ToolRow key={it.id} t={t.tools[it.id]} /> : null;
           if (it.type === "proposal") return proposals[it.id] ? <ProposalView key={it.id} p={proposals[it.id]} variant="card" /> : null;
+          if (it.type === "plan") return plans[it.id] ? <PlanView key={it.id} pl={plans[it.id]} variant="card" /> : null;
           if (finished && t.answer) return i === lastTextIdx ? <div key={i} className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} /> : null;
           return <div key={i} className="prose answer streaming" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />;
         })}

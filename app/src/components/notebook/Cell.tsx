@@ -6,6 +6,7 @@ import { OutputArea } from "../outputs/OutputArea";
 import { Avatar, MenuButton, StateBadge, copyText, useElapsed, type MenuItem } from "../common/bits";
 import { Icon } from "../common/Icon";
 import { renderMarkdown } from "../../lib/markdown";
+import { bodyWithoutHeading, deriveSections } from "../../lib/sections";
 import { copyCitation } from "../../lib/citations";
 import { actorTitle, formatDuration, relativeTime } from "../../lib/format";
 
@@ -25,6 +26,20 @@ export interface CellProps {
   warnings?: string[];
   /** MLE-rc-01: an .ipynb is read-only in Ekara */
   readOnly?: boolean;
+  /** Spec 15 (NB-13): set on a heading cell, which then renders as a section header. */
+  section?: SectionInfo;
+}
+
+export interface SectionInfo {
+  title: string;
+  level: 1 | 2 | 3;
+  summary: string;
+  tone: string;
+  /** cells in the section besides the heading */
+  inner: number;
+  collapsed: boolean;
+  canUp: boolean;
+  canDown: boolean;
 }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -78,7 +93,7 @@ function CellWarnings({ warnings }: { warnings: string[] }) {
   );
 }
 
-export const Cell = memo(function Cell({ cell, index, count, path, state, outputs, lastRun, startedAt, selected, editing, warnings, readOnly = false }: CellProps) {
+export const Cell = memo(function Cell({ cell, index, count, path, state, outputs, lastRun, startedAt, selected, editing, warnings, readOnly = false, section }: CellProps) {
   const select = useApp((s) => s.select);
   const editSource = useApp((s) => s.editSource);
   const runCells = useApp((s) => s.runCells);
@@ -94,7 +109,15 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
   const isMd = cell.kind === "markdown";
   // MLE-rc-01: an .ipynb opens read-only; markdown stays rendered, code shows in a read-only editor.
   const showEditor = !isMd || (editing && !readOnly) || !cell.source.trim();
-  const mdHtml = useMemo(() => (isMd && !showEditor ? renderMarkdown(cell.source) : ""), [isMd, showEditor, cell.source]);
+  // A section heading shows its title in the header bar; the rest of the cell is its body.
+  const mdBody = section ? bodyWithoutHeading(cell.source) : cell.source;
+  const mdHtml = useMemo(() => (isMd && !showEditor && mdBody.trim() ? renderMarkdown(mdBody) : ""), [isMd, showEditor, mdBody]);
+  const toggleCollapse = useApp((s) => s.toggleCollapse);
+  const runSection = useApp((s) => s.runSection);
+  const moveSection = useApp((s) => s.moveSection);
+  const deleteSection = useApp((s) => s.deleteSection);
+  const setCollapsed = useApp((s) => s.setCollapsed);
+  const setTemplatePicker = useApp((s) => s.setTemplatePicker);
 
   const advance = async (insert: boolean) => {
     const cells = cellsNow();
@@ -141,11 +164,11 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
   return (
     <div
       ref={ref}
-      className={`cell k-${cell.kind} st-${state}${selected ? " selected" : ""}${editing ? " editing" : ""}`}
+      className={`cell k-${cell.kind} st-${state}${selected ? " selected" : ""}${editing ? " editing" : ""}${section ? ` section-head lvl-${section.level}${section.collapsed ? " collapsed" : ""}` : ""}`}
       data-cell-id={cell.id}
       data-testid="cell"
       tabIndex={-1}
-      aria-label={`Cell ${index + 1}, ${cell.kind}, ${state.replace("_", " ")}`}
+      aria-label={section ? `Section ${section.title}, cell ${index + 1}` : `Cell ${index + 1}, ${cell.kind}, ${state.replace("_", " ")}`}
       onMouseDown={(e) => {
         // Only presses on the cell's own DOM count: portals (lightbox, menus, drawers) bubble through React too.
         if (!ref.current?.contains(e.target as Node)) return;
@@ -161,6 +184,30 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
         <span className="cell-num num">{index + 1}</span>
       </div>
       <div className="cell-main">
+        {section ? (
+          <div className="cell-head section-bar" data-testid="section-header">
+            <button type="button" className="section-toggle" aria-expanded={!section.collapsed} data-testid="section-toggle"
+              title={section.collapsed ? "Expand section (])" : "Collapse section ([)"} aria-label={`${section.collapsed ? "Expand" : "Collapse"} section ${section.title}`}
+              onClick={() => toggleCollapse(cell.id)}>
+              <Icon name={section.collapsed ? "chevronRight" : "chevronDown"} size={13} />
+            </button>
+            <span className={`section-title lvl-${section.level}`} onDoubleClick={() => { if (!readOnly) select(cell.id, true); }} title={readOnly ? section.title : "Double-click to edit"}>{section.title}</span>
+            <span className={`section-sum t-${section.tone}`} data-testid="section-summary"><span className="dot" aria-hidden />{section.summary}</span>
+            {section.collapsed && <span className="section-count" data-testid="section-count">{section.inner} cell{section.inner === 1 ? "" : "s"} hidden</span>}
+            <span style={{ flex: 1 }} />
+            <button type="button" className="btn ghost sm section-run" data-testid="section-run" title="Run every code cell in this section, top to bottom (Shift+Enter on the header)" onClick={() => void runSection(cell.id)}>
+              <Icon name="play" size={10} /> Run section
+            </button>
+            <MenuButton className="icon-btn sm" align="right" label={`Section actions: ${section.title}`} testId="section-menu" items={() => [
+              { label: "Move section up", icon: "chevronUp", disabled: readOnly || !section.canUp, onSelect: () => void moveSection(cell.id, -1) },
+              { label: "Move section down", icon: "chevronDown", disabled: readOnly || !section.canDown, onSelect: () => void moveSection(cell.id, 1) },
+              { label: "Collapse others", icon: "layers", onSelect: () => setCollapsed(sectionsNow().filter((x) => x.id !== "preamble" && x.id !== cell.id && !x.cell_ids.includes(cell.id) && !sectionsNow().find((y) => y.id === cell.id)?.cell_ids.includes(x.id)).map((x) => x.id)) },
+              { label: "Add section below…", icon: "plus", disabled: readOnly, onSelect: () => { const sec = sectionsNow().find((x) => x.id === cell.id); setTemplatePicker({ after: sec?.cell_ids[sec.cell_ids.length - 1] ?? cell.id }); } },
+              { separator: true, label: "" },
+              { label: "Delete section", icon: "trash", danger: true, disabled: readOnly, hint: "undoable", onSelect: () => void deleteSection(cell.id) },
+            ]}><Icon name="more" size={14} /></MenuButton>
+          </div>
+        ) : (
         <div className="cell-head">
           {readOnly ? <span className={`tag k-${cell.kind}`} title={`Cell kind ${cell.kind}`}>{cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}</span> : (
             <MenuButton items={kindMenu} className="tag-btn" title="Cell kind (M markdown, Y python, S sql)" label={`${cell.kind === "python" ? "py" : cell.kind === "markdown" ? "md" : "sql"}: cell kind ${cell.kind}`}>
@@ -195,6 +242,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
             <MenuButton items={menu} className="icon-btn sm" title="More" align="right" label="Cell actions"><Icon name="more" size={14} /></MenuButton>
           </div>
         </div>
+        )}
         {warnings && warnings.length > 0 && <CellWarnings warnings={warnings} />}
         {showEditor ? (
           <div className="cell-src">
@@ -220,7 +268,7 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
               }}
             />
           </div>
-        ) : (
+        ) : section && (section.collapsed || !mdHtml) ? null : (
           <div className="cell-md prose" onDoubleClick={() => { if (!readOnly) select(cell.id, true); }} title={readOnly ? undefined : "Double-click to edit"} dangerouslySetInnerHTML={{ __html: mdHtml }} />
         )}
         {!isMd && outputs.length > 0 && (state === "stale" || state === "never_run") && (
@@ -238,6 +286,12 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
     </div>
   );
 });
+
+function sectionsNow() {
+  const s = useApp.getState();
+  const n = s.activePath ? s.notebooks[s.activePath] : undefined;
+  return n ? deriveSections(n.cells, n.states) : [];
+}
 
 function cellsNow() {
   const s = useApp.getState();

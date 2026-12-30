@@ -219,6 +219,8 @@ export interface TurnSummary {
   model?: string;
   started_at?: string;
   finished_at?: string;
+  /** v0.7: plans in turn history */
+  plans?: (PlanEvent & { status?: string; accepted_section_keys?: string[] })[];
   proposals?: (ProposalEvent & { status?: string; accepted_cell_ids?: string[]; edits?: { index: number; cell_id?: string; agent_source: string; user_source: string }[] })[];
   tool_calls?: Omit<ToolCallEvent, "turn_id">[];
   message?: string;
@@ -282,6 +284,14 @@ export interface Methods {
   "agent.threads": [{ path: string }, { thread_id: string; title: string; turns: TurnSummary[] }[]];
   "proposal.accept": [{ proposal_id: string; run?: boolean; edits?: { index: number; source: string }[] }, { cells: Cell[]; revision: number; job_id?: string }];
   "proposal.reject": [{ proposal_id: string }, Record<string, never>];
+  // v0.7 (spec 15): sections, many-cell inserts, templates, agent plans
+  "section.run": [{ path: string; section_id: string; stop_on_error?: boolean }, { job_id: string }];
+  "section.move": [{ path: string; section_id: string; after: string | null }, { revision: number }];
+  "section.delete": [{ path: string; section_id: string }, { revision: number; deleted: Cell[] }];
+  "cells.insert_many": [{ path: string; after: string | null; cells: { kind: CellKind; source: string; meta?: Record<string, string> }[] }, { cells: Cell[]; revision: number }];
+  "templates.list": [Record<string, never> | undefined, Template[]];
+  "plan.accept": [{ plan_id: string; section_keys?: string[]; cell_indexes?: Record<string, number[]>; edits?: Record<string, { index: number; source: string }[]>; run?: boolean }, { cells: Cell[]; revision: number; job_id?: string }];
+  "plan.reject": [{ plan_id: string }, Record<string, never>];
   "turn.get": [{ turn_id: string }, { turn: TurnSummary & Record<string, unknown>; context: ContextBlock[]; request_payload: unknown; usage: UsageRecord[]; note?: string }];
   "files.list": [{ limit?: number; collapse?: boolean }, FileEvent[]];
   "files.preview": [{ path: string }, { kind: "text" | "image" | "table" | "binary"; text?: string; data_url?: string; table?: TableData; size: number }];
@@ -333,6 +343,19 @@ export interface Estimate {
   blocks: { label: string; kind: string; tokens: number }[];
 }
 
+/** v0.7 (spec 15, AG-09): a multi-section plan proposed at once. */
+export interface PlanSection { section_key: string; heading: string; purpose: string; cells: { kind: CellKind; source: string }[] }
+export interface PlanEvent {
+  turn_id: string;
+  plan_id: string;
+  path?: string;
+  title: string;
+  sections: PlanSection[];
+  after: string | null;
+  review?: ReviewSummary;
+}
+export interface Template { id: string; title: string; description: string; cells: { kind: CellKind; source: string }[] }
+
 export interface ProposalEvent {
   review?: ReviewSummary;
   turn_id: string;
@@ -361,14 +384,16 @@ export interface Events {
   "cell.finished": { path: string; id: string; run: RunSummary; outputs: Output[] };
   "cell.states": { path: string; states: Record<string, CellState>; warnings?: Record<string, string[]> };
   "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent"; conflicts?: string[] };
-  "review.finished": { proposal_id: string; review: ReviewSummary };
-  "proposal.updated": { proposal_id: string; status: "accepted" | "rejected"; cell_ids?: string[] };
+  "review.finished": { proposal_id?: string; plan_id?: string; review: ReviewSummary };
+  /** v0.7: also covers plans (plan_id, partially_accepted, accepted_section_keys) */
+  "proposal.updated": { proposal_id?: string; plan_id?: string; status: "pending" | "partially_accepted" | "accepted" | "rejected"; cell_ids?: string[]; accepted_section_keys?: string[] };
   "kernel.status": { path: string; status: KernelStatus };
   /** Not in contract v0; sent by the server at the start of every turn, including automatic continuations. */
   "agent.turn_started": { turn_id: string; thread_id: string; path: string; kind?: string; message?: string; continuation_of?: string | null };
   "agent.delta": { turn_id: string; text: string };
   "agent.tool_call": ToolCallEvent;
   "agent.proposal": ProposalEvent;
+  "agent.plan": PlanEvent;
   "agent.turn_finished": TurnFinishedEvent;
   "file.changed": { event: FileEvent };
   "usage.recorded": { record: UsageRecord };

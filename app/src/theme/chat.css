@@ -127,3 +127,37 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 /* When space is short the key hints give way first; the meter and the estimate stay whole. */
 .composer-hint > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .composer-hint .ctx-meter, .composer-hint .estimate { flex: none; }
+
+/* Plan card and ghost block (spec 15, AG-09) */
+.plan { gap: 10px; }
+.plan-title { font-size: var(--ek-fs-lg); font-weight: 600; letter-spacing: -0.015em; color: var(--ek-text); margin-top: -2px; }
+.plan-status { margin-left: auto; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; }
+.plan-status.some { color: var(--ek-ok); }
+.plan-sections { display: grid; gap: 6px; }
+.plan-sec { border-radius: var(--ek-radius-ctl); background: var(--ek-surface); box-shadow: inset 0 0 0 1px var(--ek-border); overflow: hidden; }
+.plan-sec.accepted { box-shadow: inset 0 0 0 1px var(--ek-ok-edge); background: linear-gradient(180deg, var(--ek-ok-soft), var(--ek-surface) 80%); }
+.plan-sec.skipped { box-shadow: inset 0 0 0 1px var(--ek-border); background: transparent; }
+.plan-sec-head { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 6px 4px 4px; }
+.plan-sec-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ek-text); cursor: pointer; text-align: left; }
+.plan-sec-toggle:hover { background: var(--ek-surface-3); }
+.plan-sec-toggle svg { color: var(--ek-text-faint); flex: none; }
+.plan-sec-heading { font-weight: 600; font-size: var(--ek-fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.plan-sec-count { font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; }
+.plan-check { margin: 0 2px 0 6px; width: 14px; height: 14px; flex: none; accent-color: var(--ek-accent); cursor: pointer; }
+.plan-check:disabled { cursor: default; }
+.plan-cell-bar .plan-check { margin-left: 0; }
+.plan-sec.skipped .plan-sec-heading { color: var(--ek-text-muted); }
+.plan-cell.off .proposal-code { opacity: 0.45; }
+.plan-cell.off .tag { opacity: 0.6; }
+.plan-sec-state { display: inline-flex; align-items: center; gap: 4px; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; padding-right: 4px; }
+.plan-sec-state.ok { color: var(--ek-ok); }
+.plan-sec-body { display: grid; gap: 8px; padding: 0 10px 10px 28px; }
+.plan-purpose { font-size: var(--ek-fs-sm); color: var(--ek-text-muted); }
+.plan-cell { display: grid; gap: 4px; }
+.plan-cell-bar { display: flex; align-items: center; gap: 6px; }
+.plan-cell-bar .btn.sm { height: 22px; padding: 0 7px; font-size: var(--ek-fs-xs); }
+.proposal-code.editing { border-color: var(--ek-accent-ring); }
+.plan.ghost { margin-top: 2px; }
+.plan .proposal-actions { flex-wrap: wrap; row-gap: 6px; }
+.plan-reject { margin-left: auto; }
+.plan.done { background: var(--ek-surface); }

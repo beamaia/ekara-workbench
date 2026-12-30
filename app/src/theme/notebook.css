@@ -86,9 +86,10 @@
 .cell.k-markdown .cell-src { background: var(--ek-surface); }
 .cell-editor .cm-editor { max-height: 70vh; }
 
-.add-bar { display: flex; gap: 6px; justify-content: center; padding: 4px 0 0; opacity: 0.8; transition: opacity var(--ek-dur); }
-.add-bar:hover { opacity: 1; }
+/* No fade on the bar itself: faded muted text falls below 4.5:1 on the light page (axe). */
+.add-bar { display: flex; gap: 6px; justify-content: center; padding: 4px 0 0; }
 .add-bar .btn { color: var(--ek-text-muted); }
+.add-bar .btn:hover { color: var(--ek-text); }
 .nb-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; padding: 16px 0 0; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
 .nb-keys kbd { margin: 0 1px; }
 
@@ -189,3 +190,60 @@
 @container (max-width: 1020px) { .ro-banner { margin-left: 56px; margin-right: 24px; } }
 .ro-banner b { color: var(--ek-text); font-weight: 600; }
 .tag.k-ipynb { font-size: 10.5px; color: var(--ek-stale); background: var(--ek-stale-soft); }
+
+/* ---------- Sections (spec 15, NB-13) ---------- */
+/* A heading cell renders as a section header: the bar is always in flow (no layout shift on selection). */
+.cell.section-head .cell-head.section-bar {
+  position: static; opacity: 1; pointer-events: auto; box-shadow: none; background: transparent; border-radius: 0;
+  height: auto; min-height: 44px; padding: 6px 8px 6px 8px; gap: 8px; border-bottom: 1px solid transparent; font-family: var(--ek-font-sans);
+}
+.cell.section-head:not(.collapsed) .cell-head.section-bar:has(+ .cell-md, + .cell-src) { border-bottom-color: var(--ek-border); }
+.cell.section-head .cell-head.section-bar > * { display: inline-flex; }
+.cell.section-head .cell-main { background: linear-gradient(180deg, var(--ek-surface-3), var(--ek-surface) 70%); }
+.cell.section-head.collapsed .cell-main { background: var(--ek-surface); }
+.section-toggle { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ek-text-muted); cursor: pointer; flex: none; transition: background var(--ek-dur) var(--ek-ease); }
+.section-toggle:hover { background: var(--ek-surface-4); color: var(--ek-text); }
+.section-title { font-weight: 600; color: var(--ek-text); letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; cursor: text; }
+.section-title.lvl-1 { font-size: 22px; }
+.section-title.lvl-2 { font-size: 17px; }
+.section-title.lvl-3 { font-size: 14.5px; }
+.section-sum { align-items: center; gap: 6px; font: var(--ek-fs-meta) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; flex: none; }
+.section-sum .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ek-decor); }
+.section-sum.t-ok .dot { background: var(--ek-ok); box-shadow: 0 0 6px var(--ek-ok-glow); }
+.section-sum.t-error .dot { background: var(--ek-error); }
+.section-sum.t-stale .dot { background: var(--ek-stale); }
+.section-sum.t-running .dot { background: var(--ek-running); animation: ek-pulse 1s infinite; }
+.section-sum.t-never_run .dot { background: var(--ek-never); }
+.section-count { font: var(--ek-fs-meta) var(--ek-font-mono); color: var(--ek-text-muted); padding: 1px 7px; border-radius: 6px; background: var(--ek-surface-3); box-shadow: inset 0 0 0 1px var(--ek-border); white-space: nowrap; }
+.section-run { color: var(--ek-text-muted); }
+.section-run:hover:not(:disabled) { color: var(--ek-text); }
+.cell.section-head .cell-md { padding-top: 10px; }
+.cell-wrap.sec-start { margin-top: 10px; }
+.cell-wrap.sec-start:first-child { margin-top: 0; }
+
+/* "+ Section" between cells: a quiet line that shows on hover */
+.gap-add { position: relative; height: 0; margin: -5px 0; z-index: 3; display: flex; justify-content: center; }
+.gap-add-btn {
+  position: relative; top: -10px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border: 0; border-radius: 6px;
+  background: var(--ek-surface-3); box-shadow: inset 0 0 0 1px var(--ek-border); color: var(--ek-text-muted); font: var(--ek-fs-xs) var(--ek-font-mono); cursor: pointer;
+  opacity: 0; transition: opacity var(--ek-dur) var(--ek-ease);
+}
+.cell-wrap:hover > .gap-add .gap-add-btn, .gap-add-btn:focus-visible { opacity: 1; }
+.gap-add-btn:hover { color: var(--ek-text); box-shadow: inset 0 0 0 1px var(--ek-accent-edge); }
+
+/* Templates (NB-14) */
+.template-strip { display: grid; gap: 10px; padding: 14px; border: 1px dashed var(--ek-border-strong); border-radius: var(--ek-radius-lg); }
+.template-strip-head { display: flex; align-items: center; gap: 6px; font: 500 var(--ek-fs-meta) var(--ek-font-mono); color: var(--ek-text-faint); }
+.template-strip-head svg { color: var(--ek-accent-text); }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.template-card {
+  display: grid; gap: 4px; align-content: start; text-align: left; padding: 11px 12px; border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--ek-surface); box-shadow: inset 0 0 0 1px var(--ek-border); color: var(--ek-text); transition: box-shadow var(--ek-dur) var(--ek-ease), background var(--ek-dur) var(--ek-ease);
+}
+.template-card:hover { box-shadow: inset 0 0 0 1px var(--ek-accent-ring), 0 0 0 4px var(--ek-accent-halo); background: var(--ek-surface-3); }
+.template-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--ek-fs-md); }
+.template-desc { font-size: var(--ek-fs-sm); color: var(--ek-text-muted); line-height: 1.45; }
+.template-meta { font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
+.template-card.blank { box-shadow: inset 0 0 0 1px var(--ek-border-strong); border: 0; }
+.template-grid.picker { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.add-section svg { color: var(--ek-accent-text); }

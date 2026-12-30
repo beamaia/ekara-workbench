@@ -1,11 +1,13 @@
 import { useApp, type LeftView } from "../../store/app";
 import { Icon, type IconName } from "../common/Icon";
 import { LeftColumn } from "./LeftColumn";
+import { Outline } from "./Outline";
 import { RunLog, UsagePanel } from "../bottom/BottomPanel";
 import { ErrorBoundary } from "../common/ErrorBoundary";
 
 const ITEMS: { view: LeftView; icon: IconName; label: string; aria: string }[] = [
   { view: "files", icon: "layers", label: "Notebooks & files", aria: "Toggle files column" },
+  { view: "outline", icon: "list", label: "Outline: the notebook's sections", aria: "Outline" },
   { view: "activity", icon: "activity", label: "Activity: runs, agent tool calls and file events", aria: "Activity" },
   { view: "runlog", icon: "clock", label: "Run log: cell runs", aria: "Run log" },
   { view: "usage", icon: "dollar", label: "Usage and spend", aria: "Usage" },
@@ -36,7 +38,7 @@ export function Rail() {
   );
 }
 
-const TITLES: Record<LeftView, string> = { files: "Notebooks and files", activity: "Activity", runlog: "Run log", usage: "Usage" };
+const TITLES: Record<LeftView, string> = { files: "Notebooks and files", outline: "Outline", activity: "Activity", runlog: "Run log", usage: "Usage" };
 
 /** The flyout's content: today's panels, with a pin (dock beside the notebook) and a close button. */
 export function Flyout({ narrow }: { narrow: boolean }) {
@@ -61,6 +63,7 @@ export function Flyout({ narrow }: { narrow: boolean }) {
       <div className="flyout-body">
         <ErrorBoundary label={TITLES[view]}>
           {view === "files" ? <LeftColumn />
+            : view === "outline" ? <Outline />
             : view === "activity" ? <RunLog key="activity" initialKinds={{ run: true, tool: true, file: true, profile: true }} />
             : view === "runlog" ? <RunLog key="runlog" initialKinds={{ run: true, tool: false, file: false, profile: false }} />
             : <UsagePanel />}

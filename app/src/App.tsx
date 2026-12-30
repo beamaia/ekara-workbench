@@ -12,12 +12,13 @@ import { Drawers } from "./components/shell/Drawers";
 import { CommandPalette } from "./components/notebook/CommandPalette";
 import { SettingsDialog } from "./components/chat/SettingsDialog";
 import { ImportDialog } from "./components/shell/ImportDialog";
+import { TemplatePicker } from "./components/notebook/TemplatePicker";
 import { Toasts } from "./components/shell/Toasts";
 import { useGlobalKeys } from "./components/notebook/keys";
 import { Icon } from "./components/common/Icon";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 
-const FLYOUT_LABEL = { files: "Notebooks and files", activity: "Activity", runlog: "Run log", usage: "Usage" } as const;
+const FLYOUT_LABEL = { files: "Notebooks and files", outline: "Outline", activity: "Activity", runlog: "Run log", usage: "Usage" } as const;
 
 function useViewportWidth(): number {
   const [w, setW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
@@ -51,6 +52,7 @@ export function App() {
   const [bottom, setBottom] = usePersistedSize(`ekara.size.bottom.${key}`, bottomDefault);
   const narrow = vw < 1180;
   const importOpen = useApp((s) => s.importOpen);
+  const templatePicker = useApp((s) => s.templatePicker);
   const leftOpen = useApp((s) => s.leftOpen);
   const leftView = useApp((s) => s.leftView);
   const leftPinned = useApp((s) => s.leftPinned);
@@ -156,6 +158,7 @@ export function App() {
       {paletteOpen && <CommandPalette />}
       {settingsOpen && <SettingsDialog />}
       {importOpen && <ImportDialog />}
+      {templatePicker && <TemplatePicker />}
       <Toasts />
     </div>
   );

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { useApp, errorText } from "../../store/app";
+import { useApp, errorText, collapsedFor } from "../../store/app";
 import { overlayOpen } from "../common/overlay";
+import { deriveSections, hiddenCells, sectionOfCell } from "../../lib/sections";
 
 function inTextField(el: Element | null): boolean {
   if (!el) return false;
@@ -46,6 +47,21 @@ export function useGlobalKeys() {
       });
       if (e.altKey || e.metaKey || (e.ctrlKey && e.key !== "Enter")) return;
       const k = e.key;
+      // Spec 15: on a section header, Shift+Enter runs the whole section; [ and ] collapse and expand.
+      const secs = deriveSections(cells, nb.states);
+      if (k === "Enter" && e.shiftKey && cur && secs.some((x) => x.id === cur.id && x.id !== "preamble")) {
+        e.preventDefault();
+        void s.runSection(cur.id);
+        return;
+      }
+      if ((k === "[" || k === "]") && cur) {
+        const sec = secs.find((x) => x.id === cur.id && x.id !== "preamble") ?? sectionOfCell(secs, cur.id);
+        if (!sec) return;
+        e.preventDefault();
+        s.toggleCollapse(sec.id, k === "[");
+        if (k === "[" && sec.id !== cur.id) { s.select(sec.id); focusSel(); }
+        return;
+      }
       if (k === "Enter" && e.shiftKey) {
         e.preventDefault();
         if (!cur) return;
@@ -62,9 +78,14 @@ export function useGlobalKeys() {
         if (nb.readOnly && cur.kind === "markdown") return;
         s.select(cur.id, true);
       } else if (k === "ArrowDown" || k === "j") {
-        if (i < cells.length - 1) { e.preventDefault(); s.select(cells[i + 1].id); focusSel(); }
+        // Cells inside a collapsed section are skipped.
+        const hidden = hiddenCells(secs, new Set(collapsedFor(s, s.activePath)));
+        const next = cells.slice(i + 1).find((c) => !hidden.has(c.id));
+        if (next) { e.preventDefault(); s.select(next.id); focusSel(); }
       } else if (k === "ArrowUp" || k === "k") {
-        if (i > 0) { e.preventDefault(); s.select(cells[i - 1].id); focusSel(); }
+        const hidden = hiddenCells(secs, new Set(collapsedFor(s, s.activePath)));
+        const prev = [...cells.slice(0, Math.max(0, i))].reverse().find((c) => !hidden.has(c.id));
+        if (prev) { e.preventDefault(); s.select(prev.id); focusSel(); }
       } else if (k === "a") {
         e.preventDefault();
         void s.insertCell(i > 0 ? cells[i - 1].id : null, "python", "", false).then(focusSel);

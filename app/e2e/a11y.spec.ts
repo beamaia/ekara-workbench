@@ -89,3 +89,49 @@ for (const theme of ["light", "dark"] as const) {
     expect(out, out.join("\n")).toEqual([]);
   });
 }
+
+// Spec 15: section headers (one collapsed), the empty-notebook template strip, the template picker, the Outline
+// flyout, and a plan's card and ghost with the selection checkboxes, before and after the one accept.
+for (const theme of ["light", "dark"] as const) {
+  test(`axe: sections and plans in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await page.goto(server.url);
+    await page.getByTestId(`theme-${theme}`).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.getByTestId("new-notebook").click();
+    await page.getByTestId("new-notebook-input").fill(`sections-${theme}.py`);
+    await page.keyboard.press("Enter");
+    const out: string[] = [];
+    const strip = page.getByTestId("template-strip");
+    await expect(strip).toBeVisible();
+    out.push(...await scan(page, "template strip"));
+    await strip.getByTestId("template").first().click();
+    await expect(page.getByTestId("section-header").first()).toBeVisible();
+    await page.getByTestId("add-section").click();
+    const picker = page.getByTestId("template-picker");
+    await expect(picker).toBeVisible();
+    out.push(...await scan(page, "template picker"));
+    await picker.getByTestId("template").nth(1).click();
+    await expect(page.getByTestId("section-header")).toHaveCount(2);
+    await page.getByTestId("section-header").first().getByTestId("section-toggle").click();
+    await expect(page.getByTestId("section-count").first()).toBeVisible();
+    out.push(...await scan(page, "section headers"));
+    await page.getByTestId("rail-outline").click();
+    await expect(page.getByTestId("outline")).toBeVisible();
+    out.push(...await scan(page, "outline flyout"));
+    await page.keyboard.press("Escape");
+    await page.getByTestId("composer").fill("Make a plan: load, explore and summarise, step by step");
+    await page.keyboard.press("Enter");
+    const card = page.getByTestId("plan-card");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.locator(".plan-sec-toggle").first().click();
+    await card.getByTestId("plan-section-check").last().uncheck();
+    await page.waitForTimeout(300);
+    out.push(...await scan(page, "plan card and ghost"));
+    await page.screenshot({ path: join(SHOTS, `a11y-plan-${theme}.png`) });
+    await card.getByTestId("plan-accept-all").click();
+    await expect(card.getByTestId("plan-status")).toHaveText(/sections accepted/, { timeout: 20_000 });
+    out.push(...await scan(page, "plan accepted"));
+    expect(out, out.join("\n")).toEqual([]);
+  });
+}

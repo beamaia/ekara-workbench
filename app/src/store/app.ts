@@ -1,15 +1,17 @@
+import { useMemo } from "react";
 import { create } from "zustand";
 import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
-import type { Cell, ColumnProfile, NotebookView } from "../rpc/types";
-import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
+import type { Cell, ColumnProfile, NotebookView, Template } from "../rpc/types";
+import { deriveSections, moveTarget } from "../lib/sections";
+import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, planCellOn, planOpen, planSelection, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
 
 export type ThemePref = "system" | "light" | "dark";
 export type BottomTab = "runlog" | "context" | "usage" | "files";
 /** What the rail's flyout shows (Night shift): notebooks & files, the run log or usage. */
-export type LeftView = "files" | "activity" | "runlog" | "usage";
+export type LeftView = "files" | "outline" | "activity" | "runlog" | "usage";
 
 export type Drawer =
   | { kind: "run"; run_id: string }
@@ -91,6 +93,30 @@ export interface AppState extends Data {
   sendMessage(message: string): Promise<void>;
   interruptTurn(turn_id: string): Promise<void>;
   acceptProposal(id: string, run: boolean): Promise<void>;
+
+  // ----- v0.7 (spec 15): sections, templates, plans -----
+  /** collapsed section ids per notebook (kept in localStorage) */
+  collapsed: Record<string, string[]>;
+  toggleCollapse(sectionId: string, force?: boolean): void;
+  setCollapsed(ids: string[]): void;
+  runSection(sectionId: string): Promise<void>;
+  moveSection(sectionId: string, dir: -1 | 1): Promise<void>;
+  deleteSection(sectionId: string): Promise<void>;
+  insertMany(after: string | null, cells: { kind: CellKind; source: string; meta?: Record<string, string> }[], path?: string): Promise<Cell[] | null>;
+  /** Re-reads a notebook from the core (after block operations), keeping the selection. */
+  reloadNotebook(path: string): Promise<void>;
+  templates: Template[] | null;
+  loadTemplates(): Promise<void>;
+  /** The template picker: open with the cell to insert after (null = top), or closed. */
+  templatePicker: { after: string | null } | null;
+  setTemplatePicker(p: { after: string | null } | null): void;
+  editPlanCell(planId: string, key: string, index: number, source: string | undefined): void;
+  /** Selection model (contract v0.7): include or leave out a whole section, or one cell of it. */
+  selectPlanSection(planId: string, key: string, on: boolean): void;
+  selectPlanCell(planId: string, key: string, index: number, on: boolean): void;
+  /** One `plan.accept` with the whole selection; the plan then ends accepted or partially accepted. */
+  acceptPlan(planId: string, opts: { run: boolean }): Promise<void>;
+  rejectPlan(planId: string): Promise<void>;
   editProposal(id: string, draft: string[] | undefined): void;
   rejectProposal(id: string): Promise<void>;
   newThread(): void;
@@ -127,6 +153,22 @@ let toastId = 0;
 const editTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const editPromises = new Map<string, Promise<unknown>>();
 const EDIT_DEBOUNCE_MS = 400;
+
+function readCollapsed(path: string): string[] {
+  try { return JSON.parse(localStorage.getItem(`ekara.collapsed.${path}`) ?? "[]") as string[]; } catch { return []; }
+}
+function writeCollapsed(path: string, ids: string[]) {
+  try { localStorage.setItem(`ekara.collapsed.${path}`, JSON.stringify(ids)); } catch { /* ignore */ }
+}
+export function collapsedFor(s: { collapsed: Record<string, string[]> }, path: string | null): string[] {
+  return path ? s.collapsed[path] ?? readCollapsed(path) : [];
+}
+const NONE: string[] = [];
+/** The collapsed section ids of a notebook, stable between renders (store first, else localStorage). */
+export function useCollapsed(path: string | null): string[] {
+  const stored = useApp((s) => (path ? s.collapsed[path] : undefined));
+  return useMemo(() => (stored ?? (path ? readCollapsed(path) : NONE)), [stored, path]);
+}
 
 function readFlag(key: string, fallback = true): boolean {
   try {
@@ -236,6 +278,9 @@ export const useApp = create<AppState>((set, get) => {
     settingsOpen: false,
     importOpen: false,
     importPreset: null,
+    collapsed: {},
+    templates: null,
+    templatePicker: null,
     composerDraft: "",
     toasts: [],
     pendingEdits: {},
@@ -431,6 +476,175 @@ export const useApp = create<AppState>((set, get) => {
       patchNb(n.path, (x) => ({ ...x, revision: r.revision }));
       // Destructive shortcuts are undoable (CV-rc-01).
       get().toast("Cell deleted", "info", { ttl: 8000, action: { label: "Undo", run: () => void get().restoreCell(snap) } });
+    },
+
+    toggleCollapse(sectionId, force) {
+      const path = get().activePath;
+      if (!path) return;
+      const cur = new Set(get().collapsed[path] ?? readCollapsed(path));
+      const on = force ?? !cur.has(sectionId);
+      if (on) cur.add(sectionId); else cur.delete(sectionId);
+      writeCollapsed(path, [...cur]);
+      set((s) => ({ collapsed: { ...s.collapsed, [path]: [...cur] } }));
+    },
+    setCollapsed(ids) {
+      const path = get().activePath;
+      if (!path) return;
+      writeCollapsed(path, ids);
+      set((s) => ({ collapsed: { ...s.collapsed, [path]: ids } }));
+    },
+    async runSection(sectionId) {
+      const n = nb();
+      if (!n) return;
+      if (get().kernelLost[n.path]) get().dismissKernelLost(n.path);
+      await get().flushEdits();
+      const sec = deriveSections(n.cells, n.states).find((x) => x.id === sectionId);
+      const code = (sec?.cell_ids ?? []).filter((id) => n.cells.find((c) => c.id === id)?.kind !== "markdown");
+      if (!code.length) { get().toast("This section has no code cells to run.", "info"); return; }
+      patchNb(n.path, (x) => ({ ...x, states: { ...x.states, ...Object.fromEntries(code.map((id) => [id, x.states[id] === "running" ? "running" : "queued"])) } }));
+      await guard(get().call("section.run", { path: n.path, section_id: sectionId, stop_on_error: true }), "Run section failed");
+    },
+    async moveSection(sectionId, dir) {
+      const n = nb();
+      if (!n || get().refuseReadOnly(n.path)) return;
+      await get().flushEdits();
+      const secs = deriveSections(n.cells, n.states);
+      const sec = secs.find((x) => x.id === sectionId);
+      if (!sec) return;
+      const after = moveTarget(n.cells, secs, sec, dir);
+      if (after === undefined) return;
+      const r = await guard(get().call("section.move", { path: n.path, section_id: sectionId, after }), "Move section failed");
+      if (r) await get().reloadNotebook(n.path);
+    },
+    async deleteSection(sectionId) {
+      const n = nb();
+      if (!n || get().refuseReadOnly(n.path)) return;
+      await get().flushEdits();
+      const order = n.cells.map((c) => c.id);
+      const sec = deriveSections(n.cells, n.states).find((x) => x.id === sectionId);
+      if (!sec) return;
+      const at = order.indexOf(sec.cell_ids[0]);
+      const after = at > 0 ? order[at - 1] : null;
+      const r = await guard(get().call("section.delete", { path: n.path, section_id: sectionId }), "Delete section failed");
+      if (!r) return;
+      await get().reloadNotebook(n.path);
+      const path = n.path;
+      // Undoable: the deleted cells go back in one cells.insert_many, at the same place (one revision).
+      get().toast(`Section deleted · ${r.deleted.length} cell${r.deleted.length === 1 ? "" : "s"}`, "info", { ttl: 8000, action: { label: "Undo", run: () => void (async () => {
+        const back = await get().insertMany(after && get().notebooks[path]?.cells.some((c) => c.id === after) ? after : null, r.deleted.map((c) => ({ kind: c.kind, source: c.source, meta: Object.fromEntries(Object.entries(c.meta ?? {}).filter(([, v]) => typeof v === "string")) as Record<string, string> })), path);
+        if (back) get().toast("Section restored", "ok");
+      })() } });
+    },
+    async insertMany(after, cells, path) {
+      const p = path ?? get().activePath;
+      if (!p || get().refuseReadOnly(p)) return null;
+      await get().flushEdits();
+      const r = await guard(get().call("cells.insert_many", { path: p, after, cells }), "Insert failed");
+      if (!r) return null;
+      await get().reloadNotebook(p);
+      if (r.cells[0] && get().activePath === p) set({ selectedCell: r.cells[0].id, editingCell: null });
+      return r.cells;
+    },
+    async reloadNotebook(path) {
+      const view = await guard(get().call("notebook.open", { path }), `Could not reload ${path}`);
+      if (!view) return;
+      set((s) => {
+        const prev = s.notebooks[path];
+        const next = notebookFromView(view, prev?.kernel ?? "idle");
+        return { notebooks: { ...s.notebooks, [path]: prev ? { ...next, currentRun: prev.currentRun, startedAt: prev.startedAt } : next } };
+      });
+    },
+    async loadTemplates() {
+      if (get().templates) return;
+      const t = await guard(get().call("templates.list", {}), "Could not load templates");
+      if (t) set({ templates: t });
+    },
+    setTemplatePicker(p) {
+      set({ templatePicker: p });
+      if (p) void get().loadTemplates();
+    },
+    editPlanCell(planId, key, index, source) {
+      set((s) => {
+        const pl = s.plans[planId];
+        if (!pl) return {};
+        const sec = pl.sections.find((x) => x.section_key === key);
+        if (!sec) return {};
+        const drafts = { ...pl.drafts };
+        if (source === undefined) delete drafts[key];
+        else drafts[key] = (drafts[key] ?? sec.cells.map((c) => c.source)).map((x, i) => (i === index ? source : x));
+        return { plans: { ...s.plans, [planId]: { ...pl, drafts } } };
+      });
+    },
+    selectPlanSection(planId, key, on) {
+      set((s) => {
+        const pl = s.plans[planId];
+        if (!pl || !planOpen(pl)) return {};
+        const skipped = on ? pl.skipped.filter((k) => k !== key) : [...new Set([...pl.skipped, key])];
+        const deselected = { ...pl.deselected };
+        delete deselected[key];
+        return { plans: { ...s.plans, [planId]: { ...pl, skipped, deselected } } };
+      });
+    },
+    selectPlanCell(planId, key, index, on) {
+      set((s) => {
+        const pl = s.plans[planId];
+        const sec = pl?.sections.find((x) => x.section_key === key);
+        if (!pl || !sec || !planOpen(pl)) return {};
+        const n = sec.cells.length;
+        // Turning a cell on in a left-out section keeps that cell only; turning the last cell off leaves the section out.
+        let off = pl.skipped.includes(key) ? sec.cells.map((_, i) => i) : [...(pl.deselected[key] ?? [])];
+        off = on ? off.filter((i) => i !== index) : [...new Set([...off, index])];
+        const deselected = { ...pl.deselected };
+        let skipped = pl.skipped.filter((k) => k !== key);
+        if (n && off.length >= n) { skipped = [...skipped, key]; delete deselected[key]; }
+        else if (off.length) deselected[key] = off.sort((a, b) => a - b);
+        else delete deselected[key];
+        return { plans: { ...s.plans, [planId]: { ...pl, skipped, deselected } } };
+      });
+    },
+    async acceptPlan(planId, { run }) {
+      const pl = get().plans[planId];
+      if (!pl || !planOpen(pl)) return;
+      const path = pl.path ?? get().turns[pl.turn_id]?.path ?? get().activePath;
+      if (path && get().refuseReadOnly(path)) return;
+      const { section_keys, cell_indexes } = planSelection(pl);
+      if (!section_keys.length) return;
+      // Per-cell edits of kept cells go with the accept, so the record keeps both texts (as for proposals).
+      const edits: Record<string, { index: number; source: string }[]> = {};
+      for (const k of section_keys) {
+        const d = pl.drafts[k];
+        const sec = pl.sections.find((x) => x.section_key === k);
+        if (!d || !sec) continue;
+        const ch = d.map((src, index) => ({ index, source: src }))
+          .filter((e) => e.source !== sec.cells[e.index]?.source && planCellOn(pl, k, e.index));
+        if (ch.length) edits[k] = ch;
+      }
+      const prevStatus = pl.status;
+      set((s) => ({ plans: { ...s.plans, [planId]: { ...pl, status: "accepting", error: undefined } } }));
+      try {
+        await get().flushEdits();
+        await get().call("plan.accept", {
+          plan_id: planId, section_keys,
+          ...(Object.keys(cell_indexes).length ? { cell_indexes } : {}),
+          ...(Object.keys(edits).length ? { edits } : {}), run,
+        });
+        // proposal.updated normally lands first; this covers a reply that beats the event.
+        set((s) => {
+          const cur = s.plans[planId];
+          if (!cur || cur.status !== "accepting") return {};
+          const status = section_keys.length >= cur.sections.length ? "accepted" : "partially_accepted";
+          return { plans: { ...s.plans, [planId]: { ...cur, accepted: section_keys, status } } };
+        });
+        if (path) await get().reloadNotebook(path);
+      } catch (e) {
+        set((s) => ({ plans: { ...s.plans, [planId]: { ...s.plans[planId], status: prevStatus === "accepting" ? "pending" : prevStatus, error: errorText(e) } } }));
+      }
+    },
+    async rejectPlan(planId) {
+      const pl = get().plans[planId];
+      if (!pl) return;
+      const r = await guard(get().call("plan.reject", { plan_id: planId }), "Reject failed");
+      if (r) set((s) => ({ plans: { ...s.plans, [planId]: { ...s.plans[planId], status: "rejected" } } }));
     },
 
     refuseReadOnly(path) {
