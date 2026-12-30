@@ -387,6 +387,23 @@ def _vl_type(series):
     return "nominal"
 
 
+def _apply_sort(enc, mark, sort):
+    """Sort the category axis of a bar chart (DES-r1-03)."""
+    mark_type = mark.get("type") if isinstance(mark, dict) else mark
+    for cat, val in (("x", "y"), ("y", "x")):
+        c, v = enc.get(cat), enc.get(val)
+        if not isinstance(c, dict) or not isinstance(v, dict) or "sort" in c:
+            continue
+        if c.get("type") != "nominal" or v.get("type") != "quantitative":
+            continue
+        if sort is _DEFAULT_SORT:
+            if mark_type == "bar":
+                c["sort"] = f"-{val}"
+        elif sort is not None:
+            c["sort"] = sort
+        return
+
+
 TEXT_COLOR_FIELD = "__ekara_text_color"
 # Vega's "viridis" scheme, 11 stops from low to high.
 _VIRIDIS = ["#440154", "#482475", "#414487", "#355f8d", "#2a788e", "#21918c",
@@ -431,8 +448,17 @@ class Chart:
         return self.spec
 
 
-def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None, **encoding):
+_DEFAULT_SORT = object()
+
+
+def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None,
+          sort=_DEFAULT_SORT, **encoding):
     """Build a Vega-Lite chart from a DataFrame.
+
+    Bars on a nominal axis are sorted by value, largest first (`sort="-y"`, or
+    `"-x"` for horizontal bars). Pass `sort=None` to keep the data's order, or any
+    Vega-Lite sort for the category axis (`"x"`, `"-y"`, a list of values).
+    Ordinal and temporal axes keep their own order.
 
     `x`, `y` and `color` name columns; append `:Q`, `:N`, `:O` or `:T` to force a type.
     `text=True` adds a layer that writes each value on the mark (the `color` field,
@@ -465,6 +491,7 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None, **e
         enc[channel] = {"field": name, "type": types_.get(t.upper(), None) or _vl_type(data[name])}
     for channel, value in encoding.items():
         enc[channel] = value
+    _apply_sort(enc, mark, sort)
     truncated = len(data) > CHART_MAX_ROWS
     values = json.loads(
         data.head(CHART_MAX_ROWS).to_json(orient="records", date_format="iso", double_precision=15, default_handler=str)
@@ -730,6 +757,71 @@ def slice(name, expected_shape, offset, limit, sort, filter):
 # ---- install ---------------------------------------------------------------------------
 
 
+MPL_INK = "#7d838a"  # mid-grey: >= 3.9:1 on white, 4.4:1 on the dark surface
+MPL_STYLE = {
+    "figure.facecolor": "none",
+    "axes.facecolor": "none",
+    "savefig.facecolor": "none",
+    "savefig.transparent": True,
+    "figure.edgecolor": "none",
+    "axes.edgecolor": MPL_INK,
+    "axes.labelcolor": MPL_INK,
+    "xtick.color": MPL_INK,
+    "ytick.color": MPL_INK,
+    "text.color": MPL_INK,
+    "axes.titlecolor": MPL_INK,
+    "legend.labelcolor": MPL_INK,
+    "legend.frameon": False,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.grid": True,
+    "axes.grid.axis": "y",
+    "grid.color": MPL_INK,
+    "grid.alpha": 0.25,
+    "axes.titleweight": 600,
+    "axes.titlelocation": "left",
+    "font.size": 10,
+    "figure.dpi": 110,
+}
+# The app's light chart palette (--ek-chart-1 … 8), readable on both themes.
+MPL_COLORS = ["#2f6db5", "#c76a12", "#138a7c", "#b23a7a", "#6b5bc4", "#8a7a12", "#c2413a",
+              "#5f6b78"]
+
+
+def _apply_mpl_style():
+    """A theme-neutral matplotlib style (DES-r1-04): transparent backgrounds and
+    mid-grey ink that read on light and dark. Only applied when the user has not
+    configured matplotlib (no MATPLOTLIBRC, no matplotlibrc of their own); opt out with
+    EKARA_MPL_STYLE=off or `matplotlib.rcdefaults()` in a cell."""
+    import os
+
+    if os.environ.get("EKARA_MPL_STYLE", "").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    if os.environ.get("MATPLOTLIBRC") or os.environ.get("MPLRC"):
+        return False
+    try:
+        import matplotlib
+    except ImportError:
+        return False
+    try:
+        bundled = os.path.join(matplotlib.get_data_path(), "matplotlibrc")
+        if os.path.realpath(matplotlib.matplotlib_fname()) != os.path.realpath(bundled):
+            return False  # the user's own matplotlibrc wins
+        from cycler import cycler
+
+        style = dict(MPL_STYLE)
+        style["axes.prop_cycle"] = cycler(color=MPL_COLORS)
+        sans = [f for f in matplotlib.rcParams["font.sans-serif"] if f != "Inter"]
+        style["font.family"] = ["sans-serif"]
+        style["font.sans-serif"] = ["Inter", *sans]
+        matplotlib.rcParams.update(style)
+    except Exception as e:  # noqa: BLE001 - a style must never break the kernel
+        _state["last_error"] = repr(e)
+        return False
+    _state["mpl_style"] = True
+    return True
+
+
 def _patch_os_exit():
     """`os._exit` kills the kernel before ipykernel's I/O thread has sent what was
     printed just before. Flush and give the sockets a moment first (T6)."""
@@ -778,6 +870,7 @@ def install(ip):
         if TABLE_MIME not in active:
             df_fmt.active_types = active + [TABLE_MIME]
     _patch_os_exit()
+    _apply_mpl_style()
     ip.events.register("pre_run_cell", _pre_run_cell)
     ip.events.register("post_run_cell", _post_run_cell)
 

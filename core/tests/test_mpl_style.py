@@ -1,0 +1,53 @@
+"""DES-r1-04: a theme-neutral matplotlib style, unless the user configured their own."""
+
+import base64
+import io
+
+import pytest
+from ekara_core.kernel import KernelSession
+from ekara_core.kernel_ext import loader_code
+from PIL import Image
+
+pytestmark = pytest.mark.kernel
+
+PLOT = (
+    "import matplotlib, matplotlib.pyplot as plt\n"
+    "fig, ax = plt.subplots(); ax.bar(['a', 'b'], [1, 2]); plt.show()\n"
+    "print(matplotlib.rcParams['figure.facecolor'], matplotlib.rcParams['axes.edgecolor'],"
+    " matplotlib.rcParams['axes.spines.top'])"
+)
+
+
+def _run(tmp_path):
+    with KernelSession(cwd=tmp_path) as k:
+        assert k.execute(loader_code(), silent=True).status == "ok"
+        r = k.execute(PLOT)
+    assert r.status == "ok", r.error
+    text = "".join(o.get("text", "") for o in r.outputs if o["output_type"] == "stream")
+    png = next(o["data"]["image/png"] for o in r.outputs if "image/png" in o.get("data", {}))
+    return text, Image.open(io.BytesIO(base64.b64decode(png)))
+
+
+def test_style_is_transparent_and_neutral(tmp_path, monkeypatch):
+    monkeypatch.delenv("MATPLOTLIBRC", raising=False)
+    monkeypatch.delenv("EKARA_MPL_STYLE", raising=False)
+    text, im = _run(tmp_path)
+    assert text.split() == ["none", "#7d838a", "False"]
+    assert "matplotlib" not in text.lower()  # no font warnings
+    assert im.mode == "RGBA" and im.getpixel((2, 2))[3] == 0  # transparent corner
+
+
+def test_user_configuration_wins(tmp_path, monkeypatch):
+    rc = tmp_path / "rc"
+    rc.mkdir()
+    (rc / "matplotlibrc").write_text("axes.edgecolor: red\n")
+    monkeypatch.setenv("MATPLOTLIBRC", str(rc))
+    text, _im = _run(tmp_path)
+    assert text.split()[:2] == ["white", "red"]
+
+
+def test_opt_out(tmp_path, monkeypatch):
+    monkeypatch.delenv("MATPLOTLIBRC", raising=False)
+    monkeypatch.setenv("EKARA_MPL_STYLE", "off")
+    text, im = _run(tmp_path)
+    assert text.split()[0] == "white" and im.getpixel((2, 2))[3] == 255

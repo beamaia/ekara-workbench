@@ -97,3 +97,23 @@ def test_image_cap_has_one_marker_and_text_survives(monkeypatch):
     markers = [o for o in c.outputs if o.get("text", "").startswith("[ekara] 3 more image(s)")]
     assert len(images) == 5 and len(markers) == 1
     assert c.outputs[-1]["text"] == "still here\n" and c.truncated
+
+
+def test_kernel_death_is_announced_once(project):
+    """Round 5 (DES-r1-12): one kernel.status "dead" and one died run per death."""
+    with Connected(project) as rpc:
+        rpc.call("notebook.open", {"path": "nb.py"})
+        rpc.call("cell.run", {"path": "nb.py", "ids": ["c000003"]})
+        rpc.wait_for("cell.finished", lambda p: p["id"] == "c000003")
+        for death in (1, 2):
+            rpc.call("cell.run", {"path": "nb.py", "ids": ["c000002"]})
+            rpc.wait_for("cell.finished", lambda p, n=death: p["id"] == "c000002"
+                         and sum(e["id"] == "c000002" for e in rpc.events("cell.finished")) == n)
+            # the next run restarts the kernel; it must not announce the death again
+            rpc.call("cell.run", {"path": "nb.py", "ids": ["c000003"]})
+            rpc.wait_for("cell.finished", lambda p, n=death: p["id"] == "c000003"
+                         and sum(e["id"] == "c000003" for e in rpc.events("cell.finished")) == n + 1)
+        statuses = [e["status"] for e in rpc.events("kernel.status")]
+        assert statuses.count("dead") == 2, statuses
+        died = [e for e in rpc.events("cell.finished") if e["run"]["status"] == "died"]
+        assert len(died) == 2
