@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlanData } from "../../store/reducers";
-import type { Cell, CellState } from "../../rpc/types";
+import type { Cell, CellState, RunSummary } from "../../rpc/types";
 import { planCellOn, planOpen, planSelection } from "../../store/reducers";
 import { useApp } from "../../store/app";
 import { Icon } from "../common/Icon";
@@ -11,16 +11,21 @@ const KIND_SHORT = { python: "py", sql: "sql", markdown: "md" } as const;
 
 /**
  * What happened to an accepted section's code (CV-r5 minor 3, DA-r5 minor 1): a stopped run must not read as
- * "accepted and run". From the notebook's states of the cells the plan inserted.
+ * "accepted and run". From the notebook's states of the cells the plan inserted, and, for a cell this kernel
+ * has not run, its last stored run: after a restart the sections ran "in an earlier session", not "not run"
+ * (DA-r5c minor 2).
  */
-export function sectionRun(cellIds: string[] | undefined, cells: Cell[], states: Record<string, CellState | undefined>): { tone: "ok" | "error" | "running" | "never_run" | "partial" | "none"; text: string } | null {
+export function sectionRun(cellIds: string[] | undefined, cells: Cell[], states: Record<string, CellState | undefined>, lastRuns: Record<string, RunSummary | undefined> = {}): { tone: "ok" | "earlier" | "error" | "running" | "never_run" | "partial" | "none"; text: string } | null {
   if (!cellIds) return null;
   const code = cellIds.filter((id) => { const c = cells.find((x) => x.id === id); return c && c.kind !== "markdown"; });
   if (!code.length) return { tone: "none", text: "no code" };
   const st = code.map((id) => states[id] ?? "never_run");
   if (st.some((s) => s === "running" || s === "queued")) return { tone: "running", text: "running" };
   if (st.some((s) => s === "error" || s === "dead" || s === "interrupted")) return { tone: "error", text: "error" };
-  const notRun = st.filter((s) => s === "never_run").length;
+  const before = code.map((id, i) => (st[i] === "never_run" ? lastRuns[id] : undefined));
+  if (before.some((r) => r && r.status !== "ok")) return { tone: "error", text: "error in an earlier session" };
+  if (before.every((r, i) => r || st[i] !== "never_run") && before.some(Boolean)) return { tone: "earlier", text: "ran in an earlier session" };
+  const notRun = st.filter((s, i) => s === "never_run" && !before[i]).length;
   if (notRun === code.length) return { tone: "never_run", text: code.length === 1 ? "not run" : `${code.length} cells not run` };
   if (notRun) return { tone: "partial", text: `${code.length - notRun} of ${code.length} cells ran` };
   return { tone: "ok", text: "ran" };
@@ -70,6 +75,7 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
   const autoRun = useApp((s) => s.settings?.auto_run_accepted);
   const nbCells = useApp((s) => (pl.path ? s.notebooks[pl.path]?.cells : undefined));
   const nbStates = useApp((s) => (pl.path ? s.notebooks[pl.path]?.states : undefined));
+  const nbLastRuns = useApp((s) => (pl.path ? s.notebooks[pl.path]?.lastRuns : undefined));
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Record<string, boolean>>({});
   const busy = pl.status === "accepting";
@@ -79,7 +85,7 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
   const sel = planSelection(pl);
   const nSel = sel.section_keys.length;
   const nAccepted = pl.accepted.length;
-  const runs = Object.fromEntries(pl.accepted.map((k) => [k, nbCells && nbStates ? sectionRun(pl.sectionCells[k], nbCells, nbStates) : null]));
+  const runs = Object.fromEntries(pl.accepted.map((k) => [k, nbCells && nbStates ? sectionRun(pl.sectionCells[k], nbCells, nbStates, nbLastRuns) : null]));
   const notRun = pl.accepted.filter((k) => runs[k]?.tone === "never_run" || runs[k]?.tone === "partial").length;
   const missing = live ? missingInputs(pl) : {};
   const statusText = pl.status === "rejected" ? "rejected"
@@ -123,6 +129,7 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
                   <span className="plan-sec-count">{count}{edited ? " · edited" : ""}</span>
                 </button>
                 {done && accepted && (!run || run.tone === "ok" || run.tone === "none" || run.tone === "running") && <span className="plan-sec-state ok" data-testid="plan-sec-state"><Icon name="check" size={11} /> accepted{run?.tone === "running" ? " · running" : ""}</span>}
+                {done && accepted && run?.tone === "earlier" && <span className="plan-sec-state ok" data-testid="plan-sec-state" title="Its cells ran before the kernel was restarted; their stored results are what the reply cites"><Icon name="check" size={11} /> accepted · {run.text}</span>}
                 {done && accepted && run && (run.tone === "never_run" || run.tone === "partial" || run.tone === "error") && (
                   <span className={`plan-sec-state ${run.tone === "error" ? "err" : "warn"}`} data-testid="plan-sec-state" title={run.tone === "error" ? "Accepted; its run stopped at an error" : "Accepted, but the run stopped before it: run the section to get its results"}>
                     <Icon name={run.tone === "error" ? "alert" : "clock"} size={11} /> accepted · {run.text}
