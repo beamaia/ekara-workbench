@@ -29,7 +29,7 @@ def crate_packages(metadata: dict) -> list[dict[str, str]]:
 def main() -> int:
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path", str(MANIFEST)],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout
     packages = crate_packages(json.loads(out))
     violations = find_violations(packages)

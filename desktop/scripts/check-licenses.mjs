@@ -2,9 +2,10 @@
 // same allowed list as app/scripts/check-licenses.mjs. Rust crates: scripts/check_cargo_licenses.py.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ALLOWED = /^(MIT|ISC|BSD-2-Clause|BSD-3-Clause|0BSD|Apache-2\.0|CC0-1\.0|Unlicense)$/;
-const nm = new URL("../node_modules", import.meta.url).pathname;
+const nm = fileURLToPath(new URL("../node_modules", import.meta.url));
 const bad = [];
 let count = 0;
 function check(dir) {
@@ -23,4 +24,5 @@ for (const e of existsSync(nm) ? readdirSync(nm) : []) {
 }
 for (const b of bad) console.log(b);
 console.log(`${count} packages checked, ${bad.length} disallowed`);
-process.exit(bad.length ? 1 : 0);
+// No packages found means the check looked in the wrong place, not that everything is allowed.
+process.exit(bad.length || !count ? 1 : 0);
