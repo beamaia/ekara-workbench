@@ -572,6 +572,18 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None,
         enc[channel] = {"field": name, "type": vl_type}
     for channel, value in encoding.items():
         enc[channel] = value
+    # Bars from x to x2 with a quantitative y are a histogram from bin edges. Vega-Lite reads
+    # x/x2 as a ranged horizontal bar and draws a 5 px dash at each y, on a scale without zero
+    # (MLE-r5b-01). The second edge at zero makes them vertical bars from the zero line; the
+    # same holds the other way round. (`bin: "binned"` also works in plain Vega-Lite, but it
+    # stacks, and stacked bars with the app's rounded ends draw with no width.)
+    if mark_type == "bar":
+        for along, across in (("x", "y"), ("y", "x")):
+            a_enc, c_enc = enc.get(along), enc.get(across)
+            if (f"{along}2" in enc and f"{across}2" not in enc and isinstance(a_enc, dict)
+                    and isinstance(c_enc, dict) and c_enc.get("type") == "quantitative"
+                    and "bin" not in a_enc and "aggregate" not in c_enc):
+                enc[f"{across}2"] = {"datum": 0}
     _apply_sort(enc, mark, sort, data)
     truncated = len(data) > CHART_MAX_ROWS
     values = json.loads(

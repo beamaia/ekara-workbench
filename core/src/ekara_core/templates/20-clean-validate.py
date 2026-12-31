@@ -1,5 +1,5 @@
 # ruff: noqa  (a notebook template: cells use names defined in other sections)
-# description: Check nulls, dtypes and duplicate rows in `df`, then drop exact duplicates.
+# description: Check nulls, dtypes and duplicate rows in `df`, then drop exact duplicates from `df`.
 
 # %% [markdown]
 # ## Clean & validate
@@ -15,6 +15,9 @@ nulls.sort_values("nulls", ascending=False)
 df.dtypes.rename("dtype").to_frame()
 
 # %%
-dupes = df.duplicated()
-print(f"{int(dupes.sum()):,} duplicate rows")
-clean = df.drop_duplicates()
+# Exact duplicates are dropped from `df` itself, so the sections after this one (Explore,
+# Train, Report) work on the cleaned rows (DA-r5b N2). Keep a copy first if you need it.
+n_dupes = int(df.duplicated().sum())
+rows_before = len(df)
+df = df.drop_duplicates().reset_index(drop=True)
+print(f"{n_dupes:,} duplicate rows dropped: df has {len(df):,} rows (was {rows_before:,})")

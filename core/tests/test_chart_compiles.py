@@ -13,6 +13,7 @@ from ekara_core.kernel_ext import ext
 
 APP = Path(__file__).resolve().parents[2] / "app"
 VEGA_LITE = APP / "node_modules" / "vega-lite" / "build" / "index.js"
+VEGA = APP / "node_modules" / "vega" / "build" / "vega.module.js"
 
 COMPILE_JS = """
 import * as vl from %(path)s;
@@ -24,6 +25,84 @@ specs.forEach(([label, spec]) => {
 });
 process.stdout.write(JSON.stringify(failures));
 """
+
+# Compiles each spec and reports every bar that does not grow from zero: a bar mark must
+# have a second edge (y2 or x2) at the value 0, or on a scale whose domain includes 0.
+# A ranged bar along x with a fixed 5 px height (the "floating dashes" of MLE-r5b-01) fails.
+BASELINE_JS = """
+import * as vl from %(path)s;
+import * as vega from %(vega)s;
+import { readFileSync } from "node:fs";
+// The app's own bar look (VegaView.tsx vegaConfig): rounded ends interact with stacking.
+const CONFIG = { bar: { cornerRadiusEnd: 4, discreteBandSize: { band: 0.78 } } };
+const specs = JSON.parse(readFileSync(0, "utf8"));
+const failures = [];
+const walk = (node, marks, scales) => {
+  (node.scales || []).forEach((s) => scales.set(s.name, s));
+  (node.marks || []).forEach((m) => { marks.push(m); walk(m, marks, scales); });
+};
+const sceneMarks = (node, names, out) => {
+  if (!node) return out;
+  if (node.marktype && names.has(node.name)) out.push(node);
+  (node.items || []).forEach((i) => sceneMarks(i, names, out));
+  return out;
+};
+for (const [label, spec] of specs) {
+  let v;
+  try { v = vl.compile({ ...spec, width: 400, height: 200 }, { config: CONFIG }).spec; }
+  catch (e) { failures.push([label, "compile: " + (e && e.message || e)]); continue; }
+  const marks = [], scales = new Map();
+  walk(v, marks, scales);
+  const bars = marks.filter((m) => m.type === "rect" && [].concat(m.style || []).includes("bar"));
+  if (!bars.length) { failures.push([label, "no bar mark"]); continue; }
+  const dirs = new Map();
+  for (const m of bars) {
+    const u = (m.encode && m.encode.update) || {};
+    // The bar's length runs along y (vertical) or x (horizontal). Its far edge must be the
+    // value 0 or sit on a scale that includes 0, and its thickness must not be a fixed
+    // number of pixels (a fixed 5 px height is how the dashes drew).
+    const dir = ["y", "x"].find((ch) => {
+      const edge = u[ch + "2"];
+      const thick = u[ch === "y" ? "width" : "height"];
+      if (!edge || (thick && typeof thick.value === "number")) return false;
+      if (edge.value === 0) return true;
+      const sc = scales.get(edge.scale);
+      return !!sc && sc.type !== "band" && sc.type !== "point" && sc.zero === true;
+    });
+    if (!dir) failures.push([label, "bar not from zero: " + JSON.stringify({ y: u.y, y2: u.y2, x2: u.x2, height: u.height })]);
+    else dirs.set(m.name, dir);
+  }
+  if (dirs.size !== bars.length) continue;
+  // Then draw it: every bar has a thickness, and its base sits on the zero line.
+  const view = new vega.View(vega.parse(v), { renderer: "none" });
+  await view.runAsync();
+  const drawn = sceneMarks(view.scenegraph().root, new Set(dirs.keys()), []);
+  const items = drawn.flatMap((m) => m.items.map((i) => [dirs.get(m.name), i]));
+  if (!items.length) failures.push([label, "no bars drawn"]);
+  for (const [dir, i] of items) {
+    const thick = dir === "y" ? i.width : i.height;
+    const zero = view.scale(dir)(0);
+    const ends = dir === "y" ? [i.y, i.y + i.height] : [i.x, i.x + i.width];
+    if (!(thick > 0.5)) failures.push([label, "bar drawn with no thickness: " + JSON.stringify({ x: i.x, y: i.y, width: i.width, height: i.height })]);
+    else if (!ends.some((e) => Math.abs(e - zero) < 1)) failures.push([label, "bar base off the zero line: " + JSON.stringify({ ends, zero })]);
+  }
+}
+process.stdout.write(JSON.stringify(failures));
+"""
+
+
+def assert_bars_from_zero(script: Path, specs: list[tuple[str, dict]]) -> None:
+    """Every bar in these specs starts at zero once compiled by the app's vega-lite."""
+    node = shutil.which("node")
+    if node is None or not VEGA_LITE.is_file() or not VEGA.is_file():
+        pytest.skip("node or app/node_modules/vega-lite is not available")
+    script.write_text(BASELINE_JS % {"path": json.dumps(VEGA_LITE.as_uri()), "vega": json.dumps(VEGA.as_uri())})
+    proc = subprocess.run([node, str(script)], input=json.dumps(specs, default=str),
+                          capture_output=True, text=True, timeout=120, check=False)
+    assert proc.returncode == 0, proc.stderr
+    failures = json.loads(proc.stdout)
+    assert failures == [], failures
+
 
 MARKS = ["bar", "line", "point", "area", "rect", "tick", "circle", "square", "text"]
 
@@ -159,3 +238,14 @@ def test_heatmap_with_integer_labels_uses_discrete_axes():
     assert spec["encoding"]["x"]["type"] == "quantitative"
     assert ext.chart(m, mark="point", x="predicted", y="actual").to_dict()["encoding"]["x"]["type"] == "quantitative"
     assert spec["encoding"]["color"]["type"] == "quantitative"
+
+
+def test_histogram_from_bin_edges_draws_bars_from_zero(tmp_path):
+    """MLE-r5b-01, CV-r5b M1, DA-r5b N1: bars from x to x2 with a count on y are a
+    histogram. They must compile to vertical bars from zero, not 5 px dashes."""
+    h = pd.DataFrame({"start": [0.0, 0.5, 1.0], "end": [0.5, 1.0, 1.5], "count": [3, 9, 4]})
+    spec = ext.chart(h, mark="bar", x="start:Q", x2={"field": "end"}, y="count:Q").to_dict()
+    assert spec["encoding"]["y2"] == {"datum": 0}
+    plain = ext.chart(pd.DataFrame({"c": ["a", "b"], "v": [2, 5]}), mark="bar", x="c", y="v").to_dict()
+    horiz = ext.chart(pd.DataFrame({"c": ["a", "b"], "v": [2, 5]}), mark="bar", x="v", y="c").to_dict()
+    assert_bars_from_zero(tmp_path / "baseline.mjs", [("histogram", spec), ("bars", plain), ("horizontal", horiz)])
