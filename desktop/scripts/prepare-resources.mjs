@@ -2,6 +2,7 @@
 //   bin/uv[.exe]          the uv binary (EKARA_UV_BIN, or the `uv` found on PATH; UV_VERSION names it
 //                         when it cannot run here)
 //   wheels/ekara_core-*.whl  built from ../core with `uv build`
+//   wheels/constraints.txt   the versions pinned by core/uv.lock
 //   licenses/             licence texts (desktop/licenses, the repo LICENSE, the uv version)
 // and refreshes ui/tokens.css from app/src/theme/tokens.css.
 // Usage: node scripts/prepare-resources.mjs
@@ -72,6 +73,10 @@ if (wheels.length !== 1) {
   process.exit(1);
 }
 console.log(`bundled wheel ${wheels[0]}`);
+// The versions core/uv.lock pins, as constraints: first-launch installs get the tested versions.
+execFileSync(hostUv, ["export", "--project", join(repo, "core"), "--frozen", "--no-dev", "--no-emit-project", "--no-hashes",
+  "--format", "requirements-txt", "--output-file", join(res, "wheels", "constraints.txt")], { stdio: ["ignore", "ignore", "inherit"] });
+console.log("bundled constraints.txt (from core/uv.lock)");
 
 // 3. licences
 fresh(join(res, "licenses"));

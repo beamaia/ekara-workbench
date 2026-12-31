@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -127,6 +127,8 @@ pub struct CoreProcess {
     stdin: Mutex<Option<ChildStdin>>,
     stopping: Arc<AtomicBool>,
     exited: Arc<AtomicBool>,
+    /// Set by the reader thread once it has logged the exit and run `on_exit`.
+    reader_done: Arc<(Mutex<bool>, Condvar)>,
 }
 
 enum ReaderEvent {
@@ -217,6 +219,7 @@ impl CoreProcess {
         let child = Arc::new(Mutex::new(child));
         let stopping = Arc::new(AtomicBool::new(false));
         let exited = Arc::new(AtomicBool::new(false));
+        let reader_done = Arc::new((Mutex::new(false), Condvar::new()));
 
         let (tx, rx) = mpsc::channel::<ReaderEvent>();
         {
@@ -224,6 +227,7 @@ impl CoreProcess {
             let stopping = Arc::clone(&stopping);
             let exited = Arc::clone(&exited);
             let log_token = token.clone();
+            let reader_done = Arc::clone(&reader_done);
             thread::Builder::new()
                 .name(format!("core-{pid}"))
                 .spawn(move || {
@@ -252,6 +256,7 @@ impl CoreProcess {
                         code,
                         if expected { ", requested" } else { "" }
                     );
+                    let _ = log.flush();
                     if ready_seen {
                         on_exit(ExitInfo {
                             code,
@@ -261,6 +266,9 @@ impl CoreProcess {
                     } else {
                         let _ = tx.send(ReaderEvent::Exited(code));
                     }
+                    let (done, cv) = &*reader_done;
+                    *done.lock().unwrap() = true;
+                    cv.notify_all();
                 })
                 .map_err(|e| e.to_string())?;
         }
@@ -274,6 +282,7 @@ impl CoreProcess {
             stdin: Mutex::new(stdin),
             stopping,
             exited,
+            reader_done,
         };
         match rx.recv_timeout(timeout) {
             Ok(ReaderEvent::Ready(info)) => {
@@ -312,6 +321,15 @@ impl CoreProcess {
     /// Stops the core: closes its stdin (it then shuts down its kernels and exits), waits
     /// up to `grace`, then SIGTERM, then kill. Safe to call more than once.
     pub fn stop(&self, grace: Duration) -> Option<ExitStatus> {
+        let status = self.stop_process(grace);
+        // Let the reader thread log the exit before the caller (maybe the app exiting) goes on.
+        let (done, cv) = &*self.reader_done;
+        let guard = done.lock().unwrap();
+        let _ = cv.wait_timeout_while(guard, Duration::from_secs(3), |d| !*d);
+        status
+    }
+
+    fn stop_process(&self, grace: Duration) -> Option<ExitStatus> {
         self.stopping.store(true, Ordering::SeqCst);
         drop(self.stdin.lock().ok().and_then(|mut s| s.take()));
         if let Some(status) = wait_exit(&self.child, Some(grace)) {
@@ -496,9 +514,14 @@ mod tests {
         assert_eq!(core.port, 4567);
         let status = core.stop(Duration::from_secs(5)).expect("exited");
         assert!(status.success());
-        let exit = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // stop() returns after the exit was reported and logged.
+        let exit = rx.try_recv().expect("on_exit ran before stop() returned");
         assert!(exit.expected);
         let log = std::fs::read_to_string(&spec.log_path).unwrap();
+        assert!(
+            log.contains("core exited (code Some(0), requested)"),
+            "{log}"
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join("token.txt")).unwrap(),
             core.token

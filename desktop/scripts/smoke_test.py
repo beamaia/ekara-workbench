@@ -10,7 +10,8 @@ It drives the real app binary with xdotool and checks, from the outside:
 6. a crashed core shows the error screen, and Restart brings the UI back;
 7. reopening an open project (second launch) focuses it: still one core;
 8. Ctrl+Q stops the core and its kernel: no process is left;
-9. a killed app (SIGKILL) still leaves no core or kernel behind.
+9. a killed app (SIGKILL) still leaves no core or kernel behind;
+10. an app update (another bundled wheel) reinstalls ekara-core and keeps user packages.
 
 Usage (from the repo root, with the core's venv for `websockets`; `dbus-run-session` gives the
 app a session bus, which Linux single-instance detection needs, as on a real desktop):
@@ -382,6 +383,27 @@ class Smoke:
         self.proc.wait(30)
         left = self.wait_gone(30)
         self.check("SIGKILL of the app: core and kernel exit by themselves", not left, str(left))
+
+        # 10. an app update (a different bundled wheel) upgrades ekara-core in place and keeps
+        #     the user's own packages
+        py = str(self.data / "runtime" / "venv" / "bin" / "python")
+        pip = subprocess.run([py, "-m", "pip", "install", "-q", "iniconfig"], check=False, capture_output=True, text=True)
+        self.check("pip install into the runtime works", pip.returncode == 0, pip.stderr[-300:])
+        marker_path = self.data / "runtime" / "ekara-runtime.json"
+        marker = json.loads(marker_path.read_text())
+        marker["bundle_sha256"] = "an-older-bundle"
+        marker_path.write_text(json.dumps(marker))
+        mark = len(self.log_text())
+        self.proc = self.launch(str(self.project))
+        self.wait_log(r"ready on 127\.0\.0\.1:(\d+) \(pid (\d+)\)", timeout=300, after=mark)
+        setup = (self.logs / "runtime-setup.log").read_text().rsplit("=== ", 2)
+        kept = subprocess.run([py, "-c", "import iniconfig, ekara_core"], check=False)
+        self.check("an update reinstalls ekara-core in the same environment, user packages kept",
+                   "runtime setup (Upgrade)" in "".join(setup) and kept.returncode == 0
+                   and json.loads(marker_path.read_text())["bundle_sha256"] != "an-older-bundle")
+        self.keys(self.window("smoke-analysis — Ekara"), "ctrl+q")
+        self.proc.wait(40)
+        self.check("quit after the update leaves nothing behind", not self.wait_gone(10))
         return self.finish(0)
 
 

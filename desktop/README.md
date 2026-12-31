@@ -55,7 +55,8 @@ and they install into the same environment as the kernel.
 
 - **First launch.** The app creates this environment with the bundled [uv](https://github.com/astral-sh/uv).
   uv downloads a standalone Python 3.12 if needed, then installs the bundled `ekara-core`
-  wheel and its packages. The welcome window shows the progress. This needs an internet
+  wheel and its packages, at the versions pinned in `core/uv.lock` (bundled as
+  `constraints.txt`). The welcome window shows the progress. This needs an internet
   connection and usually takes under a minute or two.
 - **Later launches.** The app reuses the environment.
 - **App updates.** When an update brings a different `ekara-core`, only that package is
@@ -134,7 +135,8 @@ npm run build               # = node scripts/prepare-resources.mjs && tauri buil
 `prepare-resources` does the following:
 
 - copies `uv` from your `PATH`, or from `EKARA_UV_BIN`, into `src-tauri/resources/bin/`;
-- builds the `ekara-core` wheel from `../core` into `src-tauri/resources/wheels/`;
+- builds the `ekara-core` wheel from `../core` into `src-tauri/resources/wheels/`, next to a
+  `constraints.txt` exported from `core/uv.lock`;
 - copies the licence texts.
 
 The installers end up in `src-tauri/target/release/bundle/`. To build some formats only, run

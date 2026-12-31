@@ -49,12 +49,15 @@ pub enum RuntimeStatus {
 pub struct Bundled {
     pub uv: PathBuf,
     pub wheel: PathBuf,
+    /// `constraints.txt` next to the wheel (versions from core/uv.lock), if bundled.
+    pub constraints: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Marker {
     pub wheel: String,
-    pub wheel_sha256: String,
+    #[serde(alias = "wheel_sha256")]
+    pub bundle_sha256: String,
     pub python_version: String,
     pub ekara_version: String,
 }
@@ -135,7 +138,15 @@ pub fn locate_bundled(resource_dir: Option<&Path>) -> Result<Bundled, String> {
     if !wheel.is_file() {
         return Err(format!("the bundled wheel is missing: {}", wheel.display()));
     }
-    Ok(Bundled { uv, wheel })
+    let constraints = wheel
+        .parent()
+        .map(|d| d.join("constraints.txt"))
+        .filter(|p| p.is_file());
+    Ok(Bundled {
+        uv,
+        wheel,
+        constraints,
+    })
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
@@ -171,7 +182,7 @@ pub enum Plan {
 pub fn plan(root: &Path, sha: &str) -> Plan {
     let python_ok = venv_python(&root.join("venv")).is_file();
     match (python_ok, read_marker(root)) {
-        (true, Some(m)) if m.wheel_sha256 == sha => Plan::Reuse,
+        (true, Some(m)) if m.bundle_sha256 == sha => Plan::Reuse,
         (true, Some(_)) => Plan::Upgrade,
         _ => Plan::Create,
     }
@@ -303,7 +314,12 @@ pub fn ensure(
 ) -> Result<Ready, String> {
     let venv = root.join("venv");
     let python = venv_python(&venv);
-    let sha = sha256_file(&bundled.wheel).map_err(|e| format!("cannot read the wheel: {e}"))?;
+    let mut sha = sha256_file(&bundled.wheel).map_err(|e| format!("cannot read the wheel: {e}"))?;
+    if let Some(c) = &bundled.constraints {
+        // New pinned versions count as an update too.
+        let c = sha256_file(c).map_err(|e| format!("cannot read the constraints: {e}"))?;
+        sha = format!("{sha}+{c}");
+    }
     let plan = plan(root, &sha);
     if plan == Plan::Reuse {
         let m = read_marker(root).expect("marker checked by plan");
@@ -371,8 +387,12 @@ pub fn ensure(
     let mut cmd = uv_command(&bundled.uv, root);
     cmd.args(["pip", "install", "--python"])
         .arg(&python)
-        .args(["--reinstall-package", "ekara-core"])
-        .arg(&bundled.wheel);
+        .args(["--reinstall-package", "ekara-core"]);
+    if let Some(c) = &bundled.constraints {
+        // The tested versions (core/uv.lock); packages the user added later are not pinned.
+        cmd.arg("--constraints").arg(c);
+    }
+    cmd.arg(&bundled.wheel);
     run_logged(cmd, &mut log, &|l| step(2, title, l)).map_err(|e| {
         format!("could not install Ekara into the environment (the first launch needs an internet connection): {e}")
     })?;
@@ -385,7 +405,7 @@ pub fn ensure(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        wheel_sha256: sha,
+        bundle_sha256: sha,
         python_version: python_version.clone(),
         ekara_version: ekara_version.clone(),
     };
@@ -441,7 +461,7 @@ mod tests {
         );
         let m = Marker {
             wheel: "ekara_core-0.1.0-py3-none-any.whl".into(),
-            wheel_sha256: "abc".into(),
+            bundle_sha256: "abc".into(),
             python_version: "3.12.13".into(),
             ekara_version: "0.1.0".into(),
         };
