@@ -126,7 +126,7 @@ interface UsageRecord { ts; feature; turn_id?; provider; model; context: {used: 
 
 The mock provider is `model = "mock/ekara-mock"`. It follows the agent loop's tool protocol:
 1. On a user message, it calls `notebook_read`. If a DataFrame variable exists in the outputs (`application/vnd.ekara.table+json` with `name`), it calls `propose_cells` with one Python cell, `<name>.describe()`. Otherwise it proposes `print("hello from mock")`. It then finishes with "I proposed one cell. Accept it to run."
-2. When the turn is a continuation after accepted cells ran (the loop continues automatically when `auto_run_accepted` is on, or the user sends "continue"), it calls `cell_read_output` and answers with one figure from that output followed by `⟦run:<run_id>⟧`.
+2. When the turn is a continuation after accepted cells ran (the loop continues automatically when `auto_run_accepted` is on, or the user sends "continue"), it calls `cell_read_output` and answers with one figure from that output followed by `⟦run:<run_id>⟧`. When the message also says "twice", it cites the same run again for a figure the output lacks (`987,654.32`): one valid and one invalid citation to one run (round 6).
 3. It reports fake usage of `{input: 100, output: 20}`, priced from `prices.toml`'s `mock/ekara-mock` row at $0.
 
 It never makes network calls.
@@ -226,6 +226,11 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Round 6 notes (no shape changes; still v0.7.1)
+
+- **Citations are per marker, in order.** `citations` has one entry per `⟦run:…⟧` marker in `answer`, in the order the markers appear, code spans and code blocks included. Markers that cite the same run are the same string, so a client matches the n-th occurrence of a marker to the n-th citation with that `marker`, never the first citation with that marker or run. A marker with no citation of its own is shown as not verified. The app does this in `app/src/lib/citations.ts` (`CiteCursor`); `core/tests/test_citations_contract.py` renders the core's verdicts with the app's renderer and checks each chip against its citation.
+- **Uncited figures.** Small whole numbers (≤ 1000, no sign, separator, decimals or %) right after `class`, `label`, `id`, `cell`, `step`, `epoch`, `fold`, `row` or `column` name something rather than measure it ("class 0", "epoch 12", "row #5") and are not listed as uncited. A client does not mark a figure as uncited when the valid chip right after it verifies that figure, even if the same string is uncited elsewhere in the answer.
 
 ## Changes in v0.7.1 (review round 5 fixes; additive)
 

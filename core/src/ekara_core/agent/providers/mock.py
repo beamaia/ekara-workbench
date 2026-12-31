@@ -7,7 +7,9 @@ never makes a network call:
    "I proposed one cell. Accept it to run."
 2. On a continuation (accepted cells ran, or the user says "continue") it calls
    `cell_read_output` and answers with one figure from that output followed by
-   `⟦run:<run_id>⟧`.
+   `⟦run:<run_id>⟧`. When that message also says "twice", it cites the same run a
+   second time, for a figure the output does not hold (987,654.32): one right and one
+   wrong citation to one run, for the UI's per-citation verdicts (DA-r6 M1).
 3. Every call reports usage of 100 input and 20 output tokens.
 4. Plans (design doc 15): when the message asks for a "plan", an "outline" or "step by
    step", or names two or more of load / clean / explore / model / evaluate / report,
@@ -160,6 +162,8 @@ class MockProvider:
                 text = f"The cell ran without a numeric result ⟦run:{run_id}⟧."
             else:
                 text = f"The first value in the output is {_fmt(value)} ⟦run:{run_id}⟧."
+                if "twice" in request:
+                    text = text[:-1] + f", and it is not {WRONG_FIGURE} ⟦run:{run_id}⟧."
             return [{"type": "text", "text": text}], "end_turn"
         return [{"type": "text", "text": "Done."}], "end_turn"
 
@@ -200,6 +204,9 @@ _PLAN_LINE = re.compile(
     r"^- (.+?): (c[0-9a-f]{6}) → run ([0-9a-f]{8,64}) \((\w+)\)(?:; (\d+ of \d+ cells ran))?$",
     re.MULTILINE)
 _NOT_RUN_LINE = re.compile(r"^- (.+?): not run \((\d+ cells?); (the run stopped .+)\)$", re.MULTILINE)
+
+
+WRONG_FIGURE = "987,654.32"
 
 
 def _wants_plan(request: str) -> bool:

@@ -161,3 +161,23 @@ def test_scientific_notation_is_one_figure():
     assert [(x["figure"], x["valid"]) for x in cites] == [("1.198e+06", True)]
     assert uncited == ["2.5E-3"]
     assert not figure_in_outputs("1.21e+06", runs["e" * 32][1])
+
+
+def test_class_ids_are_not_uncited_figures():
+    """CV-r6 minor 4: "class 0" and "class 2" were counted as uncited and buried 93.5%."""
+    _, uncited = verify(
+        "Recall is lowest for class 0 and class 2; accuracy is 93.5%. Epoch 12 had the best "
+        "loss, on fold 3, row #5 and column 4 look odd, label 1 is rarer, id 7, step 2, cell 3.",
+        "", get)
+    assert uncited == ["93.5%"]
+
+
+def test_the_identifier_rule_stays_narrow():
+    # A wrongly ignored figure is worse than a wrongly flagged one: only a plain whole number
+    # up to 1000, right after one of the words, is left out.
+    _, uncited = verify(
+        "class 0.5 of the data; class -1; class 12% share; class 1,200 rows; class 1001; "
+        "there are 3 classes; 4 rows; subclass 7; classes 8 and 9; the class has 400 rows; "
+        "class: 6; epochs 10.", "", get)
+    assert uncited == ["0.5", "-1", "12%", "1,200", "1001", "3", "4", "7", "8", "9", "400", "6",
+                       "10"]

@@ -2,7 +2,8 @@ import markdownit from "markdown-it";
 import type { MarkdownIt, StateBlock, StateCore, StateInline } from "markdown-it";
 import katex from "katex";
 import type { Citation } from "../rpc/types";
-import { segmentAnswer } from "./citations";
+import { newCursor, segmentAnswer, skipMarkers } from "./citations";
+import type { CiteCursor } from "./citations";
 
 function renderTex(src: string, display: boolean): string {
   try {
@@ -94,6 +95,8 @@ export interface AnswerEnv {
   citations: Citation[];
   uncited: string[];
   verified: boolean;
+  /** Set by renderAnswer: one per render, so markers match their own citations in order. */
+  cursor?: CiteCursor;
 }
 
 /** Markdown for agent answers: citation markers become chips, uncited figures get an amber mark. */
@@ -101,12 +104,19 @@ const answerMd = (() => {
   const md = base();
   md.core.ruler.push("ekara_citations", (state: StateCore) => {
     const env = state.env as unknown as AnswerEnv;
+    const cursor = env.cursor ?? newCursor();
     for (const block of state.tokens) {
-      if (block.type !== "inline" || !block.children) continue;
+      // Markers in code are shown as written, but the core counted them: count them too (DA-r6 M1).
+      if (block.type !== "inline" || !block.children) { if (block.content) skipMarkers(block.content, cursor); continue; }
       const out: typeof block.children = [];
       for (const tok of block.children) {
-        if (tok.type !== "text") { out.push(tok); continue; }
-        const segs = segmentAnswer(tok.content, env.citations ?? [], env.uncited ?? [], env.verified ?? true);
+        if (tok.type !== "text") {
+          skipMarkers(tok.content ?? "", cursor);
+          for (const ch of tok.children ?? []) skipMarkers(ch.content ?? "", cursor);
+          out.push(tok);
+          continue;
+        }
+        const segs = segmentAnswer(tok.content, env.citations ?? [], env.uncited ?? [], env.verified ?? true, cursor);
         if (segs.length === 1 && segs[0].type === "text") { out.push(tok); continue; }
         for (const s of segs) {
           if (s.type === "text") {
@@ -132,5 +142,5 @@ const answerMd = (() => {
 })();
 
 export function renderAnswer(src: string, env: AnswerEnv): string {
-  return answerMd.render(src, { ...env });
+  return answerMd.render(src, { ...env, cursor: newCursor() });
 }

@@ -12,8 +12,12 @@ whenever the run exists, whatever its status; a citation of a run that did not f
 `ok` carries `run_status`.
 
 Figures without a valid citation are listed as uncited, except numbers that already
-appear in the user's own message and small counts of app objects ("1 cell",
-"2 proposals", "3 files"; DA-r1-05).
+appear in the user's own message, small counts of app objects ("1 cell",
+"2 proposals", "3 files"; DA-r1-05), and small whole numbers that name something
+rather than measure it: "class 0", "epoch 12", "fold 3", "row 5" (CV-r6 minor 4). That
+rule is kept narrow on purpose, because a figure wrongly left out is worse than one
+wrongly flagged: the word comes right before the number, the number is a plain whole
+number up to 1000 (no sign, separator, decimals or %), and only these words count.
 """
 
 from __future__ import annotations
@@ -38,6 +42,11 @@ _UI_COUNT = re.compile(
     re.IGNORECASE,
 )
 UI_COUNT_MAX = 100
+# "class 0", "epoch #12", "fold 3": the word right before, then a plain whole number.
+_IDENT_BEFORE = re.compile(
+    r"\b(?:class|label|id|cell|step|epoch|fold|row|column)\s+#?$", re.IGNORECASE
+)
+IDENT_MAX = 1000
 
 
 def parse_figure(token: str) -> tuple[float, int, bool] | None:
@@ -168,7 +177,7 @@ def verify(
             continue
         if _norm(m.group()) in user_figs:
             continue
-        if is_ui_count(answer, m):
+        if is_ui_count(answer, m) or is_identifier(answer, m):
             continue
         uncited.append(m.group())
     return citations, uncited
@@ -180,6 +189,14 @@ def is_ui_count(text: str, m: re.Match) -> bool:
     if not token.isdigit() or int(token) > UI_COUNT_MAX:
         return False
     return bool(_UI_COUNT.match(text, m.end()))
+
+
+def is_identifier(text: str, m: re.Match) -> bool:
+    """A small whole number that names a class, label, row, fold... ("class 0", "epoch 12")."""
+    token = m.group()
+    if not token.isdigit() or int(token) > IDENT_MAX:
+        return False
+    return bool(_IDENT_BEFORE.search(text, max(0, m.start() - 12), m.start()))
 
 
 def _norm(token: str) -> str:

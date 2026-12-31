@@ -1,6 +1,7 @@
 import type { Citation } from "../rpc/types";
 
-export const MARKER_RE = /⟦run:([A-Za-z0-9_\-.:]+)⟧/g;
+/** The core's marker pattern (core/src/ekara_core/agent/citations.py `MARKER`), so both count the same markers. */
+export const MARKER_RE = /⟦run:([^⟧\s]*)⟧/g;
 
 export type AnswerSegment =
   | { type: "text"; text: string }
@@ -8,19 +9,42 @@ export type AnswerSegment =
   | { type: "uncited"; text: string };
 
 /**
+ * Where an answer is up to, across the pieces it is rendered in (markdown splits it into many text runs).
+ * The core returns one citation per marker, in the order the markers appear in the answer. Markers to the
+ * same run are the same string, so a marker is matched by occurrence: the n-th `⟦run:x⟧` in the answer is
+ * the n-th citation whose marker is `⟦run:x⟧` (DA-r6 M1, MLE-r6-02: matching by string gave every chip the
+ * first verdict, and a wrong number the green check of a right one).
+ */
+export interface CiteCursor { seen: Map<string, number> }
+export const newCursor = (): CiteCursor => ({ seen: new Map() });
+
+function nextCitation(marker: string, citations: Citation[], cursor: CiteCursor): Citation | undefined {
+  const n = cursor.seen.get(marker) ?? 0;
+  cursor.seen.set(marker, n + 1);
+  return citations.filter((c) => c.marker === marker)[n];
+}
+
+/** Counts the markers in text that is shown without chips (code), so later chips keep their place. */
+export function skipMarkers(text: string, cursor: CiteCursor): void {
+  for (const m of text.matchAll(MARKER_RE)) cursor.seen.set(m[0], (cursor.seen.get(m[0]) ?? 0) + 1);
+}
+
+/**
  * Splits an agent answer into text, citation chips and uncited figures.
- * - A marker matching a citation uses that citation's verdict.
- * - A marker with no matching citation is shown as invalid ("not verified").
- * - Each string in `uncited` is highlighted wherever it appears outside markers.
+ * - A marker takes the verdict of its own citation (by occurrence, see `CiteCursor`); pass one cursor to
+ *   every piece of one answer, in order.
+ * - A marker with no citation of its own is shown as invalid ("not verified"): never another marker's verdict.
+ * - Each string in `uncited` is highlighted wherever it appears outside markers, except the figure that a
+ *   valid chip right after it verifies.
  * - v0.7.1: a valid marker with `run_status` is a reference to a run that did not finish ok (no figure is claimed
  *   from it): it renders as a neutral chip, neither verified nor invalid (CV-r5 minor 4).
  */
-export function segmentAnswer(text: string, citations: Citation[] = [], uncited: string[] = [], verified = true): AnswerSegment[] {
+export function segmentAnswer(text: string, citations: Citation[] = [], uncited: string[] = [], verified = true, cursor: CiteCursor = newCursor()): AnswerSegment[] {
   const out: AnswerSegment[] = [];
   let last = 0;
   for (const m of text.matchAll(MARKER_RE)) {
-    if (m.index! > last) out.push(...splitUncited(text.slice(last, m.index), uncited));
-    const c = citations.find((x) => x.marker === m[0]) ?? citations.find((x) => x.run_id === m[1]);
+    const c = nextCitation(m[0], citations, cursor);
+    if (m.index! > last) out.push(...splitUncited(text.slice(last, m.index), uncited, c?.valid && !c.run_status ? c.figure : undefined));
     out.push(
       c
         ? { type: "cite", run_id: m[1], marker: m[0], valid: c.valid, reason: c.reason, figure: c.figure, ...(c.run_status ? { runStatus: c.run_status } : {}) }
@@ -29,10 +53,36 @@ export function segmentAnswer(text: string, citations: Citation[] = [], uncited:
     last = m.index! + m[0].length;
   }
   if (last < text.length) out.push(...splitUncited(text.slice(last), uncited));
+  return mergeText(out);
+}
+
+function mergeText(segs: AnswerSegment[]): AnswerSegment[] {
+  const out: AnswerSegment[] = [];
+  for (const s of segs) {
+    const prev = out[out.length - 1];
+    if (s.type === "text" && prev?.type === "text") out[out.length - 1] = { type: "text", text: prev.text + s.text };
+    else out.push(s);
+  }
   return out;
 }
 
-function splitUncited(text: string, uncited: string[]): AnswerSegment[] {
+/** The core allows this many characters between a figure and its marker (`_MAX_GAP`). */
+const MAX_GAP = 24;
+
+function splitUncited(text: string, uncited: string[], verifiedFigure?: string): AnswerSegment[] {
+  if (verifiedFigure) {
+    // The figure this chunk ends with is the one the next chip verifies: never mark it uncited, even when
+    // the same string is uncited elsewhere in the answer.
+    const at = text.lastIndexOf(verifiedFigure);
+    if (at !== -1 && text.length - (at + verifiedFigure.length) <= MAX_GAP) {
+      const end = at + verifiedFigure.length;
+      return [
+        ...(at > 0 ? splitUncited(text.slice(0, at), uncited) : []),
+        { type: "text", text: verifiedFigure },
+        ...(end < text.length ? splitUncited(text.slice(end), uncited) : []),
+      ];
+    }
+  }
   const figs = [...new Set(uncited.filter(Boolean))].sort((a, b) => b.length - a.length);
   if (!figs.length) return [{ type: "text", text }];
   const re = new RegExp(`(?<![\\w.])(${figs.map(escapeRe).join("|")})(?![\\w])`, "g");
