@@ -6,6 +6,7 @@ import { Avatar, MenuButton, Select, copyText } from "../common/bits";
 import { Files } from "../shell/LeftColumn";
 import { clockTime, formatDuration, formatTokens, formatUsd, shortId, formatDateTime, listTime } from "../../lib/format";
 import { API_EQ_NOTE, groupTokens, isApiEquivalent, sumUsage, usageCsv } from "../../lib/usage";
+import { limitName } from "../../lib/claudeCode";
 import { buildRunLog, type LogKind } from "../../lib/runlog";
 
 type ActorFilter = "all" | "user" | "agent" | "external";
@@ -198,8 +199,9 @@ export function UsagePanel() {
   const tokens = sum ? sumUsage(sum.records) : null;
   const unpriced = sum?.records.filter((r) => r.cost.source === "unpriced").length ?? 0;
   // v0.8 (08b): Claude Code on the user's plan reports an API-equivalent cost; Ekara bills none of it.
-  const apiEq = tokens?.apiEquivalentUsd ?? 0;
-  const hasCc = !!sum?.records.some(isApiEquivalent);
+  // v0.8: the core sums records Ekara doesn't bill in api_equivalent_usd; older cores: add them up here.
+  const apiEq = sum?.api_equivalent_usd ?? tokens?.apiEquivalentUsd ?? 0;
+  const hasCc = apiEq > 0 || !!sum?.records.some(isApiEquivalent);
   const ccLimits = useApp((s) => s.usageLimits["claude-code"]);
   const ccOn = useApp((s) => !!s.providers?.find((p) => p.id === "claude-code")?.available);
   return (
@@ -235,8 +237,8 @@ export function UsagePanel() {
         <div className="usage-limits" data-testid="usage-limits">
           <span className="ul-k"><Icon name="terminal" size={12} /> Claude Code plan limits</span>
           {ccLimits?.reported && ccLimits.windows?.length ? ccLimits.windows.map((w) => (
-            <span key={w.name} className="ul-w" title={w.resets_at ? `resets ${formatDateTime(w.resets_at)}` : undefined}>
-              {w.name} <b className="num">{w.used_pct === null || w.used_pct === undefined ? "—" : `${Math.round(w.used_pct)}%`}</b>{w.resets_at ? <span className="hint"> · resets {listTime(w.resets_at)}</span> : null}
+            <span key={w.name} className="ul-w" data-testid="usage-limit-window" title={w.resets_at ? `resets ${formatDateTime(w.resets_at)}` : undefined}>
+              {limitName(w.name)} <b className="num">{w.used_pct === null || w.used_pct === undefined ? "—" : `${Math.round(w.used_pct)}%`}</b>{w.resets_at ? <span className="hint"> · resets {listTime(w.resets_at)}</span> : null}
             </span>
           )) : <span className="hint" data-testid="usage-limits-none">not reported{ccLimits?.note && ccLimits.note !== "not reported" ? ` · ${ccLimits.note}` : ""}</span>}
         </div>
@@ -256,7 +258,7 @@ export function UsagePanel() {
           </div>
           <div className="usage-card">
             <h4>By model</h4>
-            <Bars rows={sum.by_model.map((m) => ({ k: m.model, v: m.usd, title: `${m.model}: ${m.model.startsWith("claude-code/") ? `${formatUsd(sumUsage(sum.records.filter((r) => `${r.provider}/${r.model}` === m.model)).apiEquivalentUsd)} API-equivalent, ${API_EQ_NOTE}` : formatUsd(m.usd)}${groupTokens(m.tokens) ? ` · ${formatTokens(groupTokens(m.tokens))} tokens${m.calls ? ` · ${m.calls} calls` : ""}` : ""}` })).sort((a, b) => b.v - a.v)} label="Spend by model" value="" fmt={(v) => formatUsd(v)} />
+            <Bars rows={sum.by_model.map((m) => ({ k: m.model, v: m.usd, title: `${m.model}: ${m.model.startsWith("claude-code/") ? `${formatUsd(m.api_equivalent_usd ?? sumUsage(sum.records.filter((r) => `${r.provider}/${r.model}` === m.model)).apiEquivalentUsd)} API-equivalent, ${API_EQ_NOTE}` : formatUsd(m.usd)}${groupTokens(m.tokens) ? ` · ${formatTokens(groupTokens(m.tokens))} tokens${m.calls ? ` · ${m.calls} calls` : ""}` : ""}` })).sort((a, b) => b.v - a.v)} label="Spend by model" value="" fmt={(v) => formatUsd(v)} />
             <h4 style={{ marginTop: 10 }}>By feature</h4>
             <Bars rows={sum.by_feature.map((m) => ({ k: m.feature, v: m.usd })).sort((a, b) => b.v - a.v)} label="Spend by feature" value="" fmt={(v) => formatUsd(v)} />
           </div>

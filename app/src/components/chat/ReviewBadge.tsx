@@ -38,7 +38,7 @@ export function ReviewBadge({ review }: { review?: ReviewSummary }) {
       {open && (
         <ul className="review-findings">
           {findings.map((f, i) => (
-            <li key={i}><span className={`sev sev-${f.severity}`}>{f.severity}</span>{f.line !== undefined && <span className="mono hint">line {f.line}</span>}<span className="mono hint">{f.kind}</span> {f.text}</li>
+            <li key={i}><span className={`sev sev-${f.severity}`}>{f.severity}</span>{f.path && <span className="mono hint">{f.path}</span>}{f.line !== undefined && <span className="mono hint">line {f.line}</span>}<span className="mono hint">{f.kind}</span> {f.text}</li>
           ))}
         </ul>
       )}

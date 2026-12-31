@@ -1,6 +1,6 @@
 // Starts `ekara serve` for a test file on its own temp project and stops it by PID.
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,10 +10,16 @@ export const SHOTS = process.env.EKARA_SHOTS ?? "/tmp/claude-0/-home-user/be3661
 
 export interface Server { url: string; project: string; proc: ChildProcess; stop(): Promise<void> }
 
-export async function startServer(port = Number(process.env.EKARA_E2E_PORT ?? 8766)): Promise<Server> {
+/**
+ * `env` is added to the core's environment. Unless a test sets EKARA_CLAUDE_CLI (cc-core.spec.ts points it at the
+ * core's fake `claude`), it points at a path that does not exist, so no e2e test ever runs the real Claude Code CLI.
+ */
+export async function startServer(port = Number(process.env.EKARA_E2E_PORT ?? 8766), opts: { env?: Record<string, string>; files?: Record<string, string> } = {}): Promise<Server> {
   mkdirSync(SHOTS, { recursive: true });
   const project = mkdtempSync(join(process.env.EKARA_E2E_TMP ?? tmpdir(), "ekara-uidev-e2e-"));
-  const proc = spawn("uv", ["run", "--project", "core", "ekara", "serve", "--project", project, "--port", String(port), "--no-browser"], { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] });
+  for (const [name, text] of Object.entries(opts.files ?? {})) writeFileSync(join(project, name), text);
+  const env = { ...process.env, EKARA_CLAUDE_CLI: join(project, ".no-claude-in-e2e"), ...opts.env };
+  const proc = spawn("uv", ["run", "--project", "core", "ekara", "serve", "--project", project, "--port", String(port), "--no-browser"], { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   const url = await new Promise<string>((ok, fail) => {
     const timer = setTimeout(() => fail(new Error(`ekara serve did not start:\n${log}`)), 60_000);

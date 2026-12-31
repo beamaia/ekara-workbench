@@ -61,6 +61,34 @@ function ClaudeCodeCard({ model, setModel, localOnly }: { model: string; setMode
         </div>
         <span className="hint">{localOnly ? "Off while Local-only is on." : !cc?.available ? "Available once the CLI is installed and signed in." : using ? "Used for the agent after Save." : "Pick one to use it for the agent."}</span>
       </div>
+      <PermissionMode />
+    </div>
+  );
+}
+
+/**
+ * v0.8: `claude_code.permission_mode`. "plan" starts Claude Code in its plan mode: it reads and plans, and asks
+ * (ExitPlanMode) before changing anything. Applied right away, like the checkboxes above; cores before v0.8 omit it.
+ */
+function PermissionMode() {
+  const cc = useApp((s) => s.settings?.claude_code);
+  const update = useApp((s) => s.updateSettings);
+  if (!cc) return null;
+  const modes = [
+    { id: "default", label: "Ask when needed", hint: "Reads and project edits go ahead; notebook edits become proposals; writes outside the project, network and unknown tools ask you." },
+    { id: "plan", label: "Plan first", hint: "Claude Code reads and plans, then asks you before it changes anything." },
+  ] as const;
+  const cur = modes.find((m) => m.id === cc.permission_mode) ?? modes[0];
+  return (
+    <div className="provider-use">
+      <span className="hint" id="cc-mode-l">Permissions</span>
+      <div className="seg seg-sm" role="radiogroup" aria-labelledby="cc-mode-l" aria-describedby="cc-mode-hint">
+        {modes.map((m) => (
+          <button key={m.id} type="button" role="radio" aria-checked={cur.id === m.id} className={`seg-btn${cur.id === m.id ? " on" : ""}`} data-testid={`cc-mode-${m.id}`}
+            onClick={() => void update({ claude_code: { ...cc, permission_mode: m.id } })}>{m.label}</button>
+        ))}
+      </div>
+      <span className="hint" id="cc-mode-hint">{cur.hint}</span>
     </div>
   );
 }

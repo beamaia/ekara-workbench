@@ -13,6 +13,7 @@ import { MenuButton } from "../common/bits";
 import { ProposalView } from "./ProposalView";
 import { PlanView } from "./PlanView";
 import { ContextMeter } from "./ContextMeter";
+import { ReviewBadge } from "./ReviewBadge";
 import { API_EQ_NOTE } from "../../lib/usage";
 import { CC_ID, CC_LABEL, deniedNotebookWrite, displayToolName, shortPath, toolPath } from "../../lib/claudeCode";
 import type { PermissionData } from "../../store/reducers";
@@ -35,6 +36,8 @@ export function toolSummary(_name: string, input: unknown): string {
   if (typeof a.notebook_path === "string") return a.notebook_path;
   if (typeof a.command === "string") return a.command.length > 48 ? a.command.slice(0, 48) + "…" : a.command;
   if (typeof a.pattern === "string") return a.pattern;
+  if (typeof a.url === "string") return a.url; // WebFetch
+  if (typeof a.plan === "string") { const first = a.plan.split("\n").find((l) => l.trim()) ?? ""; return first.length > 48 ? first.slice(0, 48) + "…" : first; } // ExitPlanMode
   if (typeof a.query === "string") return a.query.length > 40 ? a.query.slice(0, 40) + "…" : a.query;
   const scalars = Object.entries(a).filter(([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean");
   const out = scalars.map(([k, v]) => `${k} ${v}`).join(" · ");
@@ -81,6 +84,24 @@ function PermissionRow({ pr, root }: { pr: PermissionData; root?: string }) {
       <span className="tool-name mono">{displayToolName(pr.tool)}</span>
       <span className="perm-sum">{pr.path ? <span className="mono" title={pr.path}>{shortPath(pr.path, root)}</span> : pr.summary}</span>
       <span className={`pill ${tone}`}>{pr.status === "expired" && pr.by === "timeout" ? "no answer in time" : pr.status === "expired" && pr.by === "interrupt" ? "turn stopped" : PERMISSION_STATE[pr.status]}</span>
+    </div>
+  );
+}
+
+/**
+ * v0.8: when a Claude Code turn changed project files (not scratch), the core reviews those edits like a proposal.
+ * The edits are already on disk (the Files panel can restore them), so this is a second opinion, not a gate.
+ */
+function FileReview({ r, root }: { r: NonNullable<TurnData["fileReview"]>; root?: string }) {
+  const paths = r.paths ?? [];
+  return (
+    <div className="file-review" data-testid="file-review">
+      <div className="file-review-head">
+        <Icon name="file" size={12} />
+        <span>{paths.length === 1 ? "1 file" : `${paths.length} files`} changed by this turn</span>
+        {paths.length > 0 && <span className="file-review-paths mono">{paths.map((p) => shortPath(p, root)).join(", ")}</span>}
+      </div>
+      <ReviewBadge review={r} />
     </div>
   );
 }
@@ -153,6 +174,8 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
   const send = useApp((s) => s.sendMessage);
   const interruptTurn = useApp((s) => s.interruptTurn);
   const finished = t.status !== "streaming";
+  // v0.8: the turn ran on the user's own Claude Code (its usage records, or the model picked when it started).
+  const viaCc = useApp((s) => (t.usage[0] ? t.usage[0].provider === CC_ID : !finished && s.settings?.model.startsWith(`${CC_ID}/`)));
   // While streaming, show streamed text items in order; when finished, show the final answer (with chips) in place of the text.
   const answerHtml = useMemo(() => (finished && t.answer ? renderAnswer(t.answer, { citations: t.citations, uncited: t.uncited, verified: true }) : ""), [finished, t.answer, t.citations, t.uncited]);
   const hasAccepted = t.items.some((i) => i.type === "proposal" && proposals[i.id]?.status === "accepted" && !proposals[i.id]?.ranOnAccept);
@@ -174,7 +197,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
         <div className="msg-cont hint"><Icon name="zap" size={11} /> Continued after accepted cells ran</div>
       )}
       <div className="msg-agent" onClick={onClick}>
-        <div className="msg-meta"><b>agent</b>{!finished && <span className="typing" role="status" aria-label="working"><i /><i /><i /></span>}</div>
+        <div className="msg-meta"><b>agent</b>{viaCc && <span className="via-cc" data-testid="via-cc"><Icon name="terminal" size={11} /> via {CC_LABEL}</span>}{!finished && <span className="typing" role="status" aria-label="working"><i /><i /><i /></span>}</div>
         {t.items.map((it, i) => {
           if (it.type === "tool") {
             const tc = t.tools[it.id];
@@ -194,6 +217,7 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
         {(imageCalls.length ? !!unseen : sawImages && !visionOk) && (
           <div className="turn-note" data-testid="no-vision" role="note"><Icon name="eye" size={12} /> {unseen?.images?.note ?? "This model can't see images; it got their size and type only."} Pick a vision-capable model in Settings to ask about pictures.</div>
         )}
+        {t.fileReview && <FileReview r={t.fileReview} root={root} />}
         {finished && t.error && <div className="turn-error"><Icon name="alert" size={13} /> {t.error}</div>}
         {!finished && (
           <button type="button" className="btn ghost sm stop-btn" onClick={() => void interruptTurn(t.turn_id)}><Icon name="stop" size={9} /> Stop</button>

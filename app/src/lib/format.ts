@@ -82,6 +82,8 @@ export function shortId(id: string, n = 7): string {
 export function actorLabel(a: Actor | undefined): string {
   if (!a) return "unknown";
   if (a.kind === "user") return "you";
+  // v0.8: a write by the user's own Claude Code reads as that, not as a bare alias ("default", "opus").
+  if (a.kind === "agent" && a.provider === "claude-code") return `Claude Code${a.model ? ` · ${a.model}` : ""}`;
   if (a.kind === "agent") return a.model ? a.model : a.provider ?? "agent";
   return "external";
 }
@@ -89,6 +91,7 @@ export function actorLabel(a: Actor | undefined): string {
 export function actorTitle(a: Actor | undefined): string {
   if (!a) return "unknown actor";
   if (a.kind === "user") return a.via ? `You (${a.via})` : "You";
+  if (a.kind === "agent" && a.provider === "claude-code") return `Agent · Claude Code (your install)${a.model ? ` · ${a.model}` : ""}`;
   if (a.kind === "agent") return `Agent · ${[a.provider, a.model].filter(Boolean).join("/")}`;
   if (a.kind === "reviewer") return `Reviewer · ${[a.provider, a.model].filter(Boolean).join("/")}`;
   return "External program (editor, git, other tools)";

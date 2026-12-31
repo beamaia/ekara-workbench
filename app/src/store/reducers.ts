@@ -85,6 +85,8 @@ export interface TurnData {
   startedAt: string;
   finishedAt?: string;
   error?: string;
+  /** v0.8: a Claude Code turn that changed project files gets a review of those edits, with the paths reviewed */
+  fileReview?: ReviewSummary & { paths?: string[] };
 }
 
 /** One entry per path: the latest event, how many events, and where it went if moved (CV-r1-04, MLE-r1-07). */
@@ -167,6 +169,7 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
     thread_id: th.thread_id, path, message: t.kind === "continuation" ? "" : t.message ?? "", items, tools,
     status: t.status ?? "ok", answer: t.answer, citations: t.citations ?? [], uncited: t.uncited ?? [], usage: t.usage ?? [],
     startedAt: t.started_at ?? t.ts ?? new Date().toISOString(), finishedAt: t.finished_at,
+    fileReview: t.file_review ?? d.turns[t.turn_id]?.fileReview,
   });
   const exists = !!d.turns[t.turn_id];
   return { ...d, proposals, plans, permissions, turns: { ...d.turns, [t.turn_id]: turn }, turnOrder: exists ? d.turnOrder : [...d.turnOrder, t.turn_id] };
@@ -280,10 +283,13 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       const e = p as Events["agent.tool_call"];
       return patchTurn(d, e.turn_id, (t) => {
         const seen = !!t.tools[e.tool_call_id];
+        // v0.8: Claude Code can ask about a tool before its call is reported; the call still goes first.
+        const ask = seen ? -1 : t.items.findIndex((x) => x.type === "permission" && d.permissions[x.id]?.tool_call_id === e.tool_call_id);
+        const items = seen ? t.items : ask >= 0 ? [...t.items.slice(0, ask), { type: "tool" as const, id: e.tool_call_id }, ...t.items.slice(ask)] : [...t.items, { type: "tool" as const, id: e.tool_call_id }];
         return {
           ...t,
           tools: { ...t.tools, [e.tool_call_id]: { ...t.tools[e.tool_call_id], ...e, ts: t.tools[e.tool_call_id]?.ts ?? new Date().toISOString() } },
-          items: seen ? t.items : [...t.items, { type: "tool", id: e.tool_call_id }],
+          items,
         };
       });
     }
@@ -303,6 +309,10 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       if (e.plan_id) {
         const pl = d.plans[e.plan_id];
         return pl ? { ...d, plans: { ...d.plans, [e.plan_id]: { ...pl, review: e.review } } } : d;
+      }
+      if (e.kind === "files") {
+        if (!e.turn_id || !d.turns[e.turn_id]) return d;
+        return patchTurn(d, e.turn_id, (t) => ({ ...t, fileReview: { ...e.review, paths: e.paths ?? t.fileReview?.paths } }));
       }
       if (!e.proposal_id) return d;
       const pr = d.proposals[e.proposal_id];

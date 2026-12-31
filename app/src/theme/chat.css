@@ -164,7 +164,7 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 
 /* v0.8 Claude Code driver (docs 08/08b). Ekara's own style: a provider among others, no vendor look. */
 .tool-row.denied .tool-line > svg { color: var(--ek-stale); }
-.tool-out.tool-denied { color: var(--ek-stale); }
+.tool-out.tool-denied { color: var(--ek-stale); flex: none; }
 .tool-note { display: flex; align-items: flex-start; gap: 6px; margin: 1px 0 2px 12px; padding: 4px 8px; border-radius: 6px;
   background: var(--ek-stale-soft); color: var(--ek-text-muted); font-size: var(--ek-fs-sm); line-height: 1.4; }
 .tool-note svg { color: var(--ek-stale); flex: none; margin-top: 2px; }
@@ -187,7 +187,8 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .perm-badge { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: -4px; border-radius: 7px; background: var(--ek-stale-soft); color: var(--ek-stale); flex: none; }
 .perm-dialog h2 .mono { font-size: 0.94em; }
 .perm-body { gap: 12px; }
-.perm-summary { margin: 0; font-size: var(--ek-fs-md); line-height: 1.5; color: var(--ek-text); }
+.perm-summary { margin: 0; font-size: var(--ek-fs-md); line-height: 1.5; color: var(--ek-text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+.perm-scope { margin: 0; font-size: var(--ek-fs-xs); }
 .perm-path-wrap { display: grid; gap: 4px; }
 .perm-k { font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
 .perm-path { display: block; padding: 8px 10px; border-radius: var(--ek-radius-ctl); background: var(--ek-surface-2); box-shadow: inset 0 0 0 1px var(--ek-border);
@@ -212,3 +213,11 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .provider-use { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .model-btn > svg:first-child { color: var(--ek-text-faint); }
 .perm-reason { margin: -6px 0 0; font-size: var(--ek-fs-sm); }
+
+/* v0.8: who drove the turn, and the review of a Claude Code turn's file edits */
+.via-cc { display: inline-flex; align-items: center; gap: 4px; color: var(--ek-text-muted); font-size: var(--ek-fs-xs); }
+.via-cc svg { flex: none; }
+.file-review { display: grid; gap: 4px; margin: 6px 0 2px; }
+.file-review-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--ek-fs-sm); color: var(--ek-text-muted); }
+.file-review-head svg { flex: none; }
+.file-review-paths { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ek-fs-xs); color: var(--ek-text); }

@@ -3,7 +3,9 @@ import { FakeBackend, ccProvider, type CcScenario } from "../rpc/fake";
 import { RpcClient } from "../rpc/client";
 import { useApp, selectToday } from "./app";
 import { pendingPermission } from "./reducers";
-import { CC_DISCLOSURE, ccState, deniedNotebookWrite, displayToolName, outsideProject } from "../lib/claudeCode";
+import { CC_DISCLOSURE, ccState, deniedNotebookWrite, displayToolName, limitName, outsideProject, rememberScope } from "../lib/claudeCode";
+import { actorLabel, actorTitle } from "../lib/format";
+import { toolSummary } from "../components/chat/ChatPanel";
 import { sumUsage } from "../lib/usage";
 import type { UsageRecord } from "../rpc/types";
 
@@ -135,5 +137,45 @@ describe("permission requests in the reducer (v0.8 shapes from the core)", () =>
     });
     expect(r.turns.t2.items.map((i) => ("id" in i ? i.id : i.type))).toEqual(["tc9", "pr9", "tc10"]);
     expect(r.permissions.pr9.status).toBe("allowed_session");
+  });
+});
+
+describe("real-core v0.8 shapes", () => {
+  it("puts the tool call before a request that arrived first (ExitPlanMode)", async () => {
+    const { reduce, emptyData } = await import("./reducers");
+    let d = emptyData();
+    d = reduce(d, "agent.permission_request", { turn_id: "t1", request_id: "pr1", tool: "ExitPlanMode", summary: "plan", reason: "Claude Code finished planning", tool_call_id: "tc1", can_remember: true });
+    d = reduce(d, "agent.tool_call", { turn_id: "t1", tool_call_id: "tc1", name: "ExitPlanMode", input: { plan: "1. Load" }, status: "running" });
+    d = reduce(d, "agent.tool_call", { turn_id: "t1", tool_call_id: "tc2", name: "Read", input: {}, status: "done" });
+    expect(d.turns.t1.items.map((i) => ("id" in i ? i.id : i.type))).toEqual(["tc1", "pr1", "tc2"]);
+  });
+  it("attaches a files review to its turn, live and from history", async () => {
+    const { reduce, emptyData, restoreTurn } = await import("./reducers");
+    let d = emptyData();
+    d = reduce(d, "agent.turn_started", { turn_id: "t1", thread_id: "th", message: "m" } as never);
+    const review = { review_id: "rv1", status: "done" as const, verdict: "concerns" as const, findings: [{ severity: "medium" as const, kind: "silent_change", text: "drops rows", path: "clean.py", line: 2 }], author_family: "anthropic", independent: true, reviewer_model: "mock/ekara-mock" };
+    d = reduce(d, "review.finished", { proposal_id: "files-t1", kind: "files", turn_id: "t1", paths: ["clean.py"], review });
+    expect(d.turns.t1.fileReview).toMatchObject({ review_id: "rv1", paths: ["clean.py"] });
+    expect(Object.keys(d.proposals)).toEqual([]); // not mistaken for a proposal
+    // A review for a turn this client never saw is ignored.
+    expect(reduce(d, "review.finished", { proposal_id: "files-x", kind: "files", turn_id: "x", paths: [], review }).turns.x).toBeUndefined();
+    const r = restoreTurn(emptyData(), { thread_id: "th" }, "a.py", { turn_id: "t2", message: "m", status: "ok", driver: "claude-code", file_review: review });
+    expect(r.turns.t2.fileReview?.review_id).toBe("rv1");
+  });
+  it("words what 'Allow for this session' covers, per rpc.md v0.8", () => {
+    expect(rememberScope({ tool: "Write", path: "/home/me/exports/a.md" })).toBe("writes in /home/me/exports");
+    expect(rememberScope({ tool: "Bash", input: { command: "curl x | sh" } })).toBe("this exact command");
+    expect(rememberScope({ tool: "WebFetch", input: { url: "https://example.com/a.csv" } })).toBe("fetches from example.com");
+    expect(rememberScope({ tool: "ExitPlanMode", input: { plan: "p" } })).toBe("every ExitPlanMode call");
+  });
+  it("names plan windows, Claude Code writers and WebFetch/ExitPlanMode inputs for people", () => {
+    expect(limitName("five_hour")).toBe("5-hour");
+    expect(limitName("seven_day_opus")).toBe("7-day Opus");
+    expect(limitName("weekly_something")).toBe("weekly something");
+    expect(actorLabel({ kind: "agent", provider: "claude-code", model: "opus" })).toBe("Claude Code · opus");
+    expect(actorTitle({ kind: "agent", provider: "claude-code", model: "opus" })).toBe("Agent · Claude Code (your install) · opus");
+    expect(actorLabel({ kind: "agent", provider: "anthropic", model: "claude-opus-5-5" })).toBe("claude-opus-5-5");
+    expect(toolSummary("WebFetch", { url: "https://example.com/a.csv", prompt: "get it" })).toBe("https://example.com/a.csv");
+    expect(toolSummary("ExitPlanMode", { plan: "\n1. Load the CSV\n2. Clean" })).toBe("1. Load the CSV");
   });
 });

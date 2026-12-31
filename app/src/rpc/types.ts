@@ -136,6 +136,8 @@ export interface Settings {
   theme: "system" | "light" | "dark";
   budget: { per_turn_usd?: number; per_day_usd?: number };
   auto_run_accepted: boolean;
+  /** v0.8: the Claude Code driver's own settings ("plan": Claude Code plans first and asks before changing anything) */
+  claude_code?: { permission_mode: "default" | "plan"; bash_approval: string[] };
 }
 
 export interface FileEvent {
@@ -161,6 +163,9 @@ export interface FileEvent {
   /** v0.3: first operation of a merged write or collapsed entry, and the final re-send flag */
   first_op?: "create" | "modify" | "move" | "delete" | "restore";
   final?: boolean;
+  /** v0.8 (Claude Code): the tool call that wrote it, and an approved write outside the project (absolute path) */
+  tool_call_id?: string;
+  outside_project?: boolean;
 }
 
 export interface ScratchFile {
@@ -187,7 +192,7 @@ export interface UsageRecord {
   model: string;
   tokens: UsageTokens;
   /** v0.8: "api_equivalent" is the cost Claude Code reports for a subscription-backed turn; Ekara bills nothing */
-  cost: { usd: number | null; source: "reported" | "computed" | "unpriced" | "local" | "api_equivalent"; billed?: boolean };
+  cost: { usd: number | null; source: "reported" | "computed" | "unpriced" | "local" | "api_equivalent"; billed?: boolean; label?: string };
   /** doc 09: context used by this call and the model's window, when the provider reports it */
   context?: { used: number; window: number };
 }
@@ -195,12 +200,15 @@ export interface UsageRecord {
 /** The server sends token totals per group as an object; older fakes sent a number. */
 export type GroupTokens = number | Partial<UsageTokens>;
 
+/** v0.8: `api_equivalent_usd` sums records Ekara does not bill (Claude Code); they are left out of `usd`. */
+type Group = { usd: number; api_equivalent_usd?: number; tokens?: GroupTokens; calls?: number };
 export interface UsageSummary {
   total_usd: number;
-  by_day: { day: string; usd: number; tokens?: GroupTokens; calls?: number }[];
-  by_model: { model: string; usd: number; tokens?: GroupTokens; calls?: number }[];
-  by_feature: { feature: string; usd: number; tokens?: GroupTokens; calls?: number }[];
-  by_notebook?: { notebook: string; usd: number; tokens?: GroupTokens; calls?: number }[];
+  api_equivalent_usd?: number;
+  by_day: ({ day: string } & Group)[];
+  by_model: ({ model: string } & Group)[];
+  by_feature: ({ feature: string } & Group)[];
+  by_notebook?: ({ notebook: string } & Group)[];
   price_table?: string;
   records: UsageRecord[];
 }
@@ -233,6 +241,10 @@ export interface TurnSummary {
   usage?: UsageRecord[];
   /** v0.8: the turn's Claude Code permission requests and their answers */
   permission_requests?: (Omit<PermissionRequest, "input"> & { allow?: boolean; by?: "user" | "interrupt" | "timeout"; remember_for_session?: boolean })[];
+  /** v0.8: "claude-code" for a turn driven by the user's Claude Code; its CLI session; the review of its file edits */
+  driver?: string;
+  session_id?: string;
+  file_review?: ReviewSummary & { paths?: string[] };
 }
 
 export type TurnStatus = "ok" | "error" | "interrupted" | "refused";
@@ -373,7 +385,7 @@ export interface ToolCallEvent {
   permission?: { decision: "allowed" | "denied" | "asked"; by?: "policy" | "user" | "session" | "interrupt" | "timeout"; reason?: string; steered_to?: string; path?: string; outside_project?: boolean };
 }
 
-export interface ReviewFinding { severity: "high" | "medium" | "low"; line?: number; kind: string; text: string }
+export interface ReviewFinding { severity: "high" | "medium" | "low"; line?: number; kind: string; text: string; /** v0.8: files reviews */ path?: string }
 
 export interface ReviewSummary {
   review_id: string;
@@ -437,7 +449,8 @@ export interface Events {
   "cell.finished": { path: string; id: string; run: RunSummary; outputs: Output[] };
   "cell.states": { path: string; states: Record<string, CellState>; warnings?: Record<string, string[]> };
   "notebook.changed": { path: string; revision: number; cells: Cell[]; reason: "external" | "agent"; conflicts?: string[] };
-  "review.finished": { proposal_id?: string; plan_id?: string; review: ReviewSummary };
+  /** v0.8: `kind: "files"` reviews a Claude Code turn's file edits (proposal_id is "files-<turn_id>") */
+  "review.finished": { proposal_id?: string; plan_id?: string; kind?: "files"; turn_id?: string; paths?: string[]; review: ReviewSummary };
   /** v0.7: also covers plans (plan_id, partially_accepted, accepted_section_keys) */
   "proposal.updated": { proposal_id?: string; plan_id?: string; status: "pending" | "partially_accepted" | "accepted" | "rejected"; cell_ids?: string[]; accepted_section_keys?: string[] };
   "kernel.status": { path: string; status: KernelStatus };

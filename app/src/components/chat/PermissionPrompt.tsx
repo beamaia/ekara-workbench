@@ -4,7 +4,7 @@ import { useApp } from "../../store/app";
 import { pendingPermission, type PermissionData } from "../../store/reducers";
 import { containEvents, useOverlay } from "../common/overlay";
 import { Icon } from "../common/Icon";
-import { displayToolName, outsideProject } from "../../lib/claudeCode";
+import { displayToolName, outsideProject, rememberScope } from "../../lib/claudeCode";
 
 /** Mounted once; shows the oldest open Claude Code permission request, if any (v0.8, doc 08 §Permissions). */
 export function PermissionPrompts() {
@@ -47,7 +47,7 @@ function PermissionPrompt({ pr, queued }: { pr: PermissionData; queued: number }
         </div>
         <div className="dialog-body perm-body">
           <p id="perm-desc" className="perm-summary" data-testid="perm-summary">{pr.summary}</p>
-          {pr.reason && pr.reason !== pr.summary && <p className="perm-reason hint" data-testid="perm-reason">{pr.reason}</p>}
+          {pr.reason && !pr.summary.toLowerCase().includes(pr.reason.toLowerCase()) && <p className="perm-reason hint" data-testid="perm-reason">{pr.reason}</p>}
           {pr.path && (
             <div className="perm-path-wrap">
               <span className="perm-k">{outside ? "Outside the project" : "Path"}</span>
@@ -58,6 +58,7 @@ function PermissionPrompt({ pr, queued }: { pr: PermissionData; queued: number }
             <dt>Tool</dt><dd className="mono">{pr.tool}</dd>
             <dt>Agent</dt><dd>Claude Code (your install){turnMsg ? <> · <span className="hint">“{turnMsg.length > 60 ? `${turnMsg.slice(0, 60)}…` : turnMsg}”</span></> : null}</dd>
           </dl>
+          {canRemember && <p className="perm-scope hint" data-testid="perm-scope">“Allow for this session” covers {rememberScope(pr)} until this conversation’s Claude Code session ends.</p>}
           {pr.error && <div className="proposal-err" role="alert"><Icon name="alert" size={12} /> {pr.error}</div>}
         </div>
         <div className="dialog-foot perm-foot">
@@ -67,7 +68,7 @@ function PermissionPrompt({ pr, queued }: { pr: PermissionData; queued: number }
           <span style={{ flex: 1 }} />
           {canRemember && (
             <button type="button" className="btn" disabled={busy} data-testid="perm-allow-session" onClick={() => respond(true, true)}
-              title="Allow this kind of action for the rest of this conversation's Claude Code session">
+              title={`Allow ${rememberScope(pr)} for the rest of this conversation's Claude Code session`}>
               Allow for this session <span className="kbd" aria-hidden>S</span>
             </button>
           )}

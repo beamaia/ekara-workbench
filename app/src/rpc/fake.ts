@@ -206,6 +206,7 @@ export class FakeBackend {
     theme: "system",
     budget: { per_turn_usd: 1, per_day_usd: 10 },
     auto_run_accepted: false,
+    claude_code: { permission_mode: "default", bash_approval: [] },
   };
   /** Every request received, for assertions in tests. */
   log: { method: string; params: unknown }[] = [];
@@ -1151,6 +1152,7 @@ export class FakeBackend {
       };
       return {
         total_usd: Math.round(recs.reduce((a, r) => a + (r.cost.source === "api_equivalent" ? 0 : r.cost.usd ?? 0), 0) * 10000) / 10000,
+        api_equivalent_usd: Math.round(recs.reduce((a, r) => a + (r.cost.billed === false ? r.cost.usd ?? 0 : 0), 0) * 10000) / 10000,
         by_day: group((r) => r.ts.slice(0, 10)).map(({ k, ...v }) => ({ day: k, ...v })).sort((a, b) => a.day.localeCompare(b.day)),
         by_model: group((r) => `${r.provider}/${r.model}`).map(({ k, ...v }) => ({ model: k, ...v })),
         by_feature: group((r) => r.feature).map(({ k, ...v }) => ({ feature: k, ...v })),

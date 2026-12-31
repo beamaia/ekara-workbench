@@ -75,3 +75,26 @@ export function outsideProject(path: string | undefined, root: string | undefine
   const r = root.endsWith("/") ? root : `${root}/`;
   return !(path === root || path.startsWith(r));
 }
+
+/**
+ * What "Allow for this session" covers (rpc.md v0.8): the same folder for a write outside the project, the same
+ * command for Bash, the same host for WebFetch, and the same tool otherwise.
+ */
+export function rememberScope(pr: { tool: string; path?: string; input?: unknown }): string {
+  const a = pr.input && typeof pr.input === "object" ? (pr.input as Record<string, unknown>) : {};
+  if (NOTEBOOK_WRITE_TOOLS.has(pr.tool) && pr.path) {
+    const dir = pr.path.replace(/[\\/][^\\/]*$/, "") || "/";
+    return `writes in ${dir}`;
+  }
+  if (pr.tool === "Bash") return typeof a.command === "string" ? "this exact command" : "this command";
+  if (pr.tool === "WebFetch" && typeof a.url === "string") {
+    try { return `fetches from ${new URL(a.url).hostname}`; } catch { /* not a URL: fall through */ }
+  }
+  return `every ${displayToolName(pr.tool)} call`;
+}
+
+/** Plan limit windows as Claude Code names them (five_hour, seven_day, seven_day_opus, …), for people. */
+export function limitName(name: string): string {
+  const known: Record<string, string> = { five_hour: "5-hour", seven_day: "7-day", seven_day_opus: "7-day Opus", seven_day_sonnet: "7-day Sonnet" };
+  return known[name] ?? name.replace(/_/g, " ");
+}
