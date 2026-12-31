@@ -1,6 +1,6 @@
 // Pure state transitions for server notifications. The Zustand store applies these; tests call them directly.
 import type {
-  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, PlanEvent, PlanSection, ProposedCell,
+  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, PermissionRequest, PlanEvent, PlanSection, ProposedCell,
   ReviewSummary, RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
 } from "../rpc/types";
 
@@ -22,7 +22,13 @@ export interface NotebookData {
   importHint?: string | null;
 }
 
-export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string } | { type: "plan"; id: string };
+export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string } | { type: "plan"; id: string } | { type: "permission"; id: string };
+
+/** v0.8 (doc 08b): a Claude Code permission request and what became of it. */
+export interface PermissionData extends PermissionRequest {
+  status: "pending" | "answering" | "allowed" | "allowed_session" | "denied" | "expired";
+  error?: string;
+}
 
 /** v0.7 (spec 15, AG-09): an agent plan, several sections proposed at once. */
 export interface PlanData {
@@ -96,12 +102,13 @@ export interface Data {
   turnOrder: string[];
   proposals: Record<string, ProposalData>;
   plans: Record<string, PlanData>;
+  permissions: Record<string, PermissionData>;
   files: FileEvent[];
   usageLive: UsageRecord[];
   runs: RunSummary[];
 }
 
-export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, plans: {}, files: [], usageLive: [], runs: [] });
+export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, plans: {}, permissions: {}, files: [], usageLive: [], runs: [] });
 
 const planStatus = (s?: string): PlanData["status"] => (s === "accepted" || s === "rejected" || s === "partially_accepted" ? s : "pending");
 export function planFromEvent(e: PlanEvent, prev?: PlanData, status?: string, accepted?: string[]): PlanData {
@@ -305,8 +312,27 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       const st = e.status === "accepted" || e.status === "rejected" ? e.status : pr.status;
       return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, status: st, acceptedCellIds: e.cell_ids ?? pr.acceptedCellIds } } };
     }
+    case "agent.permission_request": {
+      const e = p as Events["agent.permission_request"];
+      const d2 = patchTurn(d, e.turn_id, (t) => (t.items.some((i) => i.type === "permission" && i.id === e.request_id) ? t : { ...t, items: [...t.items, { type: "permission", id: e.request_id }] }));
+      const prev = d2.permissions[e.request_id];
+      return { ...d2, permissions: { ...d2.permissions, [e.request_id]: { ...e, status: prev?.status ?? "pending" } } };
+    }
+    case "agent.permission_resolved": {
+      const e = p as Events["agent.permission_resolved"];
+      const pr = d.permissions[e.request_id];
+      if (!pr) return d;
+      return { ...d, permissions: { ...d.permissions, [e.request_id]: { ...pr, status: permissionStatus(e.allow, e.remember_for_session), error: undefined } } };
+    }
     case "agent.turn_finished": {
       const e = p as Events["agent.turn_finished"];
+      // A request still open when its turn ends can no longer be answered (interrupt, error, timeout).
+      const open = Object.values(d.permissions).filter((x) => x.turn_id === e.turn_id && (x.status === "pending" || x.status === "answering"));
+      if (open.length) {
+        const permissions = { ...d.permissions };
+        for (const x of open) permissions[x.request_id] = { ...x, status: "expired" };
+        d = { ...d, permissions };
+      }
       return patchTurn(d, e.turn_id, (t) => ({
         ...t,
         thread_id: t.thread_id ?? e.thread_id,
@@ -339,6 +365,22 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
     default:
       return d;
   }
+}
+
+export function permissionStatus(allow: boolean, session?: boolean): PermissionData["status"] {
+  return !allow ? "denied" : session ? "allowed_session" : "allowed";
+}
+
+/** The oldest request still waiting for the user (the prompt shows one at a time). */
+export function pendingPermission(d: Pick<Data, "permissions" | "turnOrder" | "turns">): PermissionData | undefined {
+  for (const tid of d.turnOrder) {
+    for (const it of d.turns[tid]?.items ?? []) {
+      if (it.type !== "permission") continue;
+      const pr = d.permissions[it.id];
+      if (pr && (pr.status === "pending" || pr.status === "answering")) return pr;
+    }
+  }
+  return undefined;
 }
 
 /** Merges the result of agent.send with a turn that may already exist from early events. */

@@ -60,6 +60,9 @@ def make_provider(
     cfg = settings.get("providers", {}).get(provider, {})
     base_url = cfg.get("base_url")
     local_only = bool(settings.get("local_only"))
+    if provider == "claude-code":
+        raise EkaraError("unsupported", "Claude Code (your install) runs whole agent turns; "
+                                        "it cannot be used as a reviewer or a plain model")
     if provider == "mock":
         from ekara_core.agent.providers.mock import MockProvider
 

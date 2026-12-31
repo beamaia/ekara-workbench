@@ -6,6 +6,7 @@ import { Icon } from "../common/Icon";
 import { MenuButton, type MenuItem } from "../common/bits";
 import { formatUsd } from "../../lib/format";
 import { isFakeMode } from "../../rpc";
+import { CC_LABEL, CC_MODELS, ccAlias, ccModelId, ccState, ccStatus, isClaudeCodeModel } from "../../lib/claudeCode";
 
 export const MODEL_CHOICES = [
   { id: "mock/ekara-mock", note: "deterministic, offline" },
@@ -38,9 +39,16 @@ export function TitleBar() {
   const dayBudget = settings?.budget.per_day_usd;
   const overBudget = dayBudget ? today >= dayBudget * 0.8 : false;
 
+  const providers = useApp((s) => s.providers);
   const modelItems = (): MenuItem[] => {
-    const choices = [...MODEL_CHOICES];
-    if (settings && !choices.some((c) => c.id === settings.model)) choices.unshift({ id: settings.model, note: "current" });
+    const choices: { id: string; note: string }[] = [...MODEL_CHOICES];
+    if (settings && !isClaudeCodeModel(settings.model) && !choices.some((c) => c.id === settings.model)) choices.unshift({ id: settings.model, note: "current" });
+    // v0.8 (08b): the user's own Claude Code, with the CLI's default model or the opus / sonnet aliases.
+    const cc = ccStatus(providers);
+    const st = ccState(cc, providers !== null);
+    const ccBlocked = !!settings?.local_only;
+    const ccOff = ccBlocked || !cc?.available;
+    const aliases = cc?.models?.length ? cc.models.map((alias) => ({ alias, note: alias === "default" ? "the CLI's default model" : "alias" })) : CC_MODELS;
     return [
       ...choices.map((c): MenuItem => {
         const provider = c.id.split("/")[0];
@@ -54,6 +62,18 @@ export function TitleBar() {
           onSelect: () => void updateSettings({ model: c.id }),
         };
       }),
+      { separator: true, label: "" },
+      { label: CC_LABEL, heading: true, icon: "terminal", hint: ccBlocked ? "local-only" : st.text, testId: "model-cc-heading" },
+      ...aliases.map((c): MenuItem => ({
+        label: c.alias,
+        indent: true,
+        icon: settings?.model === ccModelId(c.alias) ? "check" : undefined,
+        hint: c.note,
+        disabled: ccOff,
+        testId: `model-cc-${c.alias}`,
+        onSelect: () => void updateSettings({ model: ccModelId(c.alias) }),
+      })),
+      ...(ccOff && !ccBlocked ? [{ label: "Set up Claude Code…", icon: "gear", onSelect: () => setSettingsOpen(true), testId: "model-cc-setup" } as MenuItem] : []),
       { separator: true, label: "" },
       { label: "Models and keys…", icon: "gear", onSelect: () => setSettingsOpen(true) },
     ];
@@ -97,7 +117,8 @@ export function TitleBar() {
           <span className="pill s-ok" title="Local-only: remote providers are removed, so no remote call is possible"><Icon name="lock" size={11} /> local-only</span>
         )}
         <MenuButton items={modelItems} className="model-btn" title="Model for the agent" align="right" label={`${settings?.model ?? "model"}: agent model`}>
-          <span className="model-name" data-testid="model-name">{settings?.model ?? "…"}</span>
+          {settings && isClaudeCodeModel(settings.model) && <Icon name="terminal" size={12} />}
+          <span className="model-name" data-testid="model-name" title={settings && isClaudeCodeModel(settings.model) ? `${CC_LABEL}, ${ccAlias(settings.model)}` : undefined}>{settings?.model ?? "…"}</span>
           <Icon name="chevronDown" size={11} />
         </MenuButton>
         <button type="button" className="spend" onClick={() => setBottomTab("usage")} title={`Model spend today in this project${dayBudget ? ` (budget ${formatUsd(dayBudget)}/day)` : ""}. Click for details.`} data-testid="today-spend">

@@ -164,6 +164,13 @@ label.field { display: grid; gap: 4px; font-size: var(--ek-fs-sm); color: var(--
 .menu-check { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--ek-border-strong); border-radius: 3px; flex: none; }
 .menu-check.on { background: var(--ek-accent); border-color: var(--ek-accent); color: var(--ek-text-on-accent); }
 .menu-sep { height: 1px; margin: 4px 2px; background: var(--ek-border); }
+/* A group label in a menu (e.g. "Claude Code (your install)" over its model aliases) */
+.menu-heading { display: flex; align-items: center; gap: 7px; padding: 7px 8px 3px; font-size: var(--ek-fs-sm); font-weight: 600; color: var(--ek-text-muted); }
+.menu-heading svg { color: var(--ek-text-faint); flex: none; }
+.menu-heading .menu-hint { margin-left: auto; padding-left: 12px; font: var(--ek-fs-xs) var(--ek-font-mono); font-weight: 400; color: var(--ek-text-faint); }
+.menu-item.indent { padding-left: 28px; font-family: var(--ek-font-mono); font-size: var(--ek-fs-sm); }
+.menu-item:disabled { color: var(--ek-text-faint); cursor: default; }
+.menu-item:disabled:hover { background: transparent; }
 .menu-label { padding: 8px 8px 3px; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
 
 /* Dialogs, drawers */

@@ -186,7 +186,8 @@ export interface UsageRecord {
   provider: string;
   model: string;
   tokens: UsageTokens;
-  cost: { usd: number | null; source: "reported" | "computed" | "unpriced" | "local" };
+  /** v0.8: "api_equivalent" is the cost Claude Code reports for a subscription-backed turn; Ekara bills nothing */
+  cost: { usd: number | null; source: "reported" | "computed" | "unpriced" | "local" | "api_equivalent"; billed?: boolean };
   /** doc 09: context used by this call and the model's window, when the provider reports it */
   context?: { used: number; window: number };
 }
@@ -303,6 +304,46 @@ export interface Methods {
   "agent.estimate": [{ path: string; message: string; pins?: string[]; thread_id?: string }, Estimate];
   "usage.summary": [{ days?: number }, UsageSummary];
   "usage.export_csv": [Record<string, never> | undefined, { path: string }];
+  // v0.8 (doc 08/08b): the Claude Code driver, the user's own `claude` CLI and its sign-in
+  "providers.list": [{ refresh?: boolean } | undefined, ProviderStatus[]];
+  "agent.permission_respond": [{ request_id: string; allow: boolean; remember_for_session?: boolean }, Record<string, never>];
+  "usage.limits": [{ provider?: string } | undefined, UsageLimits];
+}
+
+/** v0.8: a provider's install and sign-in state. For "claude-code" it comes from `claude --version` and the CLI's auth status. */
+export interface ProviderStatus {
+  id: string;
+  label?: string;
+  available: boolean;
+  version?: string | null;
+  min_version?: string;
+  cli_path?: string | null;
+  /** why it is not available, as the core words it (e.g. "Run `claude` once in a terminal and sign in") */
+  reason?: string;
+  /** the model sub-choices, e.g. ["default", "opus", "sonnet"] */
+  models?: string[];
+  disclosure?: string;
+  remote?: boolean;
+  /** "unknown" when an older CLI can't say whether it's signed in */
+  auth?: string;
+}
+
+/** v0.8: plan limit windows as the CLI reports them; Ekara never estimates them. */
+export interface UsageLimits {
+  provider: string;
+  reported: boolean;
+  windows?: { name: string; used_pct?: number | null; resets_at?: string | null }[];
+  note?: string;
+}
+
+/** v0.8: Claude Code asks before a tool call Ekara can't allow on its own (e.g. a write outside the project). */
+export interface PermissionRequest {
+  turn_id: string;
+  request_id: string;
+  tool: string;
+  summary: string;
+  path?: string;
+  input?: unknown;
 }
 
 export type MethodName = keyof Methods;
@@ -318,6 +359,8 @@ export interface ToolCallEvent {
   result_summary?: string;
   /** v0.4: the tool read image outputs; seen: false means the model got only their size and type */
   images?: { count: number; seen: boolean; note?: string };
+  /** v0.8 (Claude Code): how the permission check went; a denied notebook write is steered to a proposal */
+  permission?: { decision: "allowed" | "denied" | "asked"; by?: "policy" | "user" | "session"; reason?: string; steered_to?: string };
 }
 
 export interface ReviewFinding { severity: "high" | "medium" | "low"; line?: number; kind: string; text: string }
@@ -397,6 +440,10 @@ export interface Events {
   "agent.turn_finished": TurnFinishedEvent;
   "file.changed": { event: FileEvent };
   "usage.recorded": { record: UsageRecord };
+  /** v0.8 */
+  "agent.permission_request": PermissionRequest;
+  "agent.permission_resolved": { request_id: string; turn_id?: string; allow: boolean; remember_for_session?: boolean; reason?: string };
+  "usage.limits": UsageLimits;
 }
 
 export type EventName = keyof Events;

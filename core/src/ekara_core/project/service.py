@@ -223,6 +223,50 @@ class ProjectService:
         """A plan is reviewed as one unit (design doc 15)."""
         self.reviewer.start(plan)
 
+    def review_turn_files_soon(self, turn: dict[str, Any], delay: float = 1.5) -> None:
+        """After a Claude Code turn: once the watcher caught up, send the files the turn
+        changed to cross-model review (CC-06), with the author family `anthropic`."""
+        if getattr(self, "reviewer", None) is None or self.files is None:
+            return
+        t = threading.Timer(delay, self._review_turn_files, args=(turn,))
+        t.daemon = True
+        t.start()
+
+    def _review_turn_files(self, turn: dict[str, Any]) -> None:
+        from ekara_core.project.files import _read_text
+
+        if self._closed:
+            return
+        tid = turn["turn_id"]
+        seen: set[str] = set()
+        files = []
+        for e in self.files.events():  # newest first: the latest state of each path
+            path = str(e.get("path", ""))
+            if (e.get("turn_id") != tid or e.get("op") not in ("create", "modify", "move")
+                    or e.get("outside_project") or path.startswith(".ekara/") or path in seen):
+                continue
+            seen.add(path)
+            diff = e.get("diff")
+            if not diff:
+                p = self.root / path
+                try:
+                    text = _read_text(p, p.stat().st_size) if p.is_file() else None
+                except OSError:
+                    text = None
+                if text is None:
+                    continue
+                lines = text.splitlines()[:400]
+                diff = f"--- /dev/null\n+++ b/{path}\n" + "".join(f"+{ln}\n" for ln in lines)
+            files.append({"path": path, "op": e.get("op"), "diff": diff,
+                          "tool_call_id": e.get("tool_call_id")})
+            if len(files) >= 20:
+                break
+        if not files:
+            return
+        self.reviewer.start({"kind": "files", "proposal_id": f"files-{tid}", "turn_id": tid,
+                             "thread_id": turn["thread_id"], "notebook": turn["notebook"],
+                             "actor": turn["actor"], "files": files})
+
     def forget_document(self, rel: str) -> None:
         """The notebook file is being moved or deleted: stop its kernel, drop it."""
         with self._lock:
@@ -907,6 +951,36 @@ class ProjectService:
         if self.files is not None:  # DA-r1-12: every file Ekara writes is visible
             self.files.record_user_event("create", self.root / path)
         return {"path": path}
+
+    def rpc_usage_limits(self, provider: str | None = None) -> dict[str, Any]:
+        return self.agent.limits(provider)
+
+    # ---- RPC: providers and Claude Code (v0.8, docs 08 and 08b) ----------------------------------
+
+    def rpc_providers_list(self, refresh: bool = False) -> list[dict[str, Any]]:
+        """Every provider and whether it can be used now. For `claude-code` this is the
+        installed CLI's version and the sign-in state it reports; nothing else is read."""
+        from ekara_core.agent.claude_code import detect
+        from ekara_core.project.settings import KNOWN_PROVIDERS
+
+        if not isinstance(refresh, bool):
+            raise InvalidParams("refresh must be a boolean")
+        settings = self.settings.get()
+        out = []
+        for name in KNOWN_PROVIDERS:
+            cfg = settings["providers"].get(name, {})
+            entry: dict[str, Any] = {"id": name, "available": bool(cfg.get("configured")),
+                                     "remote": name not in ("mock", "ollama")}
+            if not entry["available"]:
+                entry["reason"] = f"no API key is configured for {name} (agent.set_key)"
+            out.append(entry)
+        out.append(detect(refresh=refresh))
+        return out
+
+    def rpc_agent_permission_respond(
+        self, request_id: str, allow: bool, remember_for_session: bool = False
+    ) -> dict[str, Any]:
+        return self.agent.permission_respond(request_id, allow, remember_for_session)
 
     def rpc_review_get(self, review_id: str) -> dict[str, Any]:
         review = self.reviewer.get(review_id)

@@ -5,6 +5,9 @@ Cost source, in order (doc 09):
 - `local`: a local model (Ollama, a localhost base_url, the mock is priced instead).
 - `computed`: from the bundled `prices.toml` or the user's override.
 - `unpriced`: no price known; the UI shows tokens only.
+- `api_equivalent` (v0.8): Claude Code reported what the turn would cost at API prices.
+  Ekara bills nothing for it (`billed: false`); it is kept out of spend totals and
+  budgets and shown as "API-equivalent $X (not billed by Ekara)". Never estimated.
 Thinking tokens are part of output and never added on top of it.
 """
 
@@ -63,6 +66,11 @@ def compute_cost(row: dict[str, float], tokens: dict[str, int | None]) -> float:
     return round(usd, 8)
 
 
+def _billed(r: dict[str, Any]) -> bool:
+    """Whether a record's cost is money spent through Ekara's providers."""
+    return (r.get("cost") or {}).get("billed") is not False
+
+
 class UsageLedger:
     def __init__(self, service: ProjectService) -> None:
         self.service = service
@@ -89,17 +97,34 @@ class UsageLedger:
         local: bool = False,
         raw: dict | None = None,
         duration_s: float | None = None,
+        api_equivalent_usd: float | None = None,
+        context_window: int | None = None,
+        context_used: int | None = None,
     ) -> dict[str, Any]:
         tokens = {k: tokens.get(k) for k in TOKEN_KEYS}
-        row, date = self.price(provider, model)
-        if reported_usd is not None:
-            cost = {"usd": round(float(reported_usd), 8), "source": "reported"}
-        elif row is not None:
-            cost = {"usd": compute_cost(row, tokens), "source": "computed", "price_table": date}
-        elif local:
-            cost = {"usd": 0.0, "source": "local"}
+        if provider == "claude-code":
+            # The window comes from the CLI, or the same model's row in the price table;
+            # the price table is never used for a Claude Code cost.
+            known, _ = self.price("anthropic", model)
+            row = {"context_window": context_window or (known or {}).get("context_window")}
+            usd = api_equivalent_usd
+            if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                usd = round(float(usd), 8)
+                cost = {"usd": usd, "source": "api_equivalent", "billed": False,
+                        "label": f"API-equivalent ${usd:.4f} (not billed by Ekara)"}
+            else:
+                cost = {"usd": None, "source": "unpriced", "billed": False,
+                        "label": "cost not reported by Claude Code"}
         else:
-            cost = {"usd": None, "source": "unpriced"}
+            row, date = self.price(provider, model)
+            if reported_usd is not None:
+                cost = {"usd": round(float(reported_usd), 8), "source": "reported"}
+            elif row is not None:
+                cost = {"usd": compute_cost(row, tokens), "source": "computed", "price_table": date}
+            elif local:
+                cost = {"usd": 0.0, "source": "local"}
+            else:
+                cost = {"usd": None, "source": "unpriced"}
         rec: dict[str, Any] = {
             "v": 1,
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
@@ -115,8 +140,11 @@ class UsageLedger:
         # Context meter (UC-06): tokens this call sent, against the model's window.
         sent = [tokens.get(k) for k in ("input", "cache_read", "cache_write")]
         window = row.get("context_window") if row else None
+        used = None if all(t is None for t in sent) else sum(int(t or 0) for t in sent)
+        if provider == "claude-code":
+            used = context_used  # its tokens add up a whole turn: only the last call counts
         rec["context"] = {
-            "used": None if all(t is None for t in sent) else sum(int(t or 0) for t in sent),
+            "used": used,
             "window": int(window) if isinstance(window, (int, float)) else None,
         }
         if duration_s is not None:
@@ -145,7 +173,7 @@ class UsageLedger:
         return sum(
             (r.get("cost", {}).get("usd") or 0.0)
             for r in self.records()
-            if str(r.get("ts", "")).startswith(today)
+            if str(r.get("ts", "")).startswith(today) and _billed(r)
         )
 
     def summary(self, days: float | None = None) -> dict[str, Any]:
@@ -161,28 +189,35 @@ class UsageLedger:
         def add(kind: str, key: str, r: dict[str, Any]) -> None:
             g = groups[kind].setdefault(key, {kind: key, "usd": 0.0, "calls": 0,
                                                "tokens": dict.fromkeys(TOKEN_KEYS, 0),
-                                               "unpriced_calls": 0})
+                                               "unpriced_calls": 0, "api_equivalent_usd": 0.0})
             g["calls"] += 1
             usd = r.get("cost", {}).get("usd")
             if usd is None:
                 g["unpriced_calls"] += 1
+            elif not _billed(r):
+                g["api_equivalent_usd"] = round(g["api_equivalent_usd"] + usd, 8)
             else:
                 g["usd"] = round(g["usd"] + usd, 8)
             for k in TOKEN_KEYS:
                 g["tokens"][k] += int((r.get("tokens") or {}).get(k) or 0)
 
         total = 0.0
+        api_eq = 0.0
         sources: dict[str, int] = defaultdict(int)
         for r in recs:
             add("day", str(r.get("ts", ""))[:10], r)
             add("model", f"{r.get('provider')}/{r.get('model')}", r)
             add("feature", str(r.get("feature")), r)
             add("notebook", str(r.get("notebook") or ""), r)
-            total += r.get("cost", {}).get("usd") or 0.0
+            if _billed(r):
+                total += r.get("cost", {}).get("usd") or 0.0
+            else:
+                api_eq += r.get("cost", {}).get("usd") or 0.0
             sources[r.get("cost", {}).get("source", "unpriced")] += 1
         _, date = load_prices()
         return {
             "total_usd": round(total, 8),
+            "api_equivalent_usd": round(api_eq, 8),
             "by_day": sorted(groups["day"].values(), key=lambda g: g["day"]),
             "by_model": sorted(groups["model"].values(), key=lambda g: -g["usd"]),
             "by_feature": sorted(groups["feature"].values(), key=lambda g: -g["usd"]),

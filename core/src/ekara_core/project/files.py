@@ -135,7 +135,36 @@ class FileActivity:
             for rid in [r for r, w in self._windows.items() if w["end"] and w["end"] < cutoff]:
                 del self._windows[rid]
 
-    def _attribute(self, t: float) -> tuple[dict, str | None, str | None, list[str]]:
+    def open_tool_window(self, tool_call_id: str, actor: dict, turn_id: str | None) -> None:
+        """A Claude Code tool call is about to run (doc 08 CC-03): files it writes are
+        credited to its turn and tool call. Opening an open window again changes nothing."""
+        key = f"tool:{tool_call_id}"
+        with self._lock:
+            w = self._windows.get(key)
+            if w is not None and w["end"] is None:
+                return
+            self._windows[key] = {"run_id": None, "tool_call_id": tool_call_id, "actor": actor,
+                                  "turn_id": turn_id, "start": time.time(), "end": None}
+
+    def close_tool_window(self, tool_call_id: str) -> None:
+        with self._lock:
+            w = self._windows.get(f"tool:{tool_call_id}")
+            if w is not None and w["end"] is None:
+                w["end"] = time.time()
+            cutoff = time.time() - 600
+            for key in [k for k, w in self._windows.items() if w["end"] and w["end"] < cutoff]:
+                del self._windows[key]
+
+    def record_outside_event(self, op: str, abs_path: Path, actor: dict, turn_id: str | None,
+                             tool_call_id: str | None) -> dict[str, Any]:
+        """A file outside the project that a tool call wrote with the user's approval: the
+        watcher does not see it, so it is recorded here, marked `outside_project`."""
+        size = abs_path.stat().st_size if abs_path.is_file() else None
+        return self._record({"op": op, "path": str(abs_path), "abs_path": str(abs_path),
+                             "size": size, "actor": actor, "turn_id": turn_id,
+                             "tool_call_id": tool_call_id, "outside_project": True})
+
+    def _attribute(self, t: float) -> tuple[dict, str | None, str | None, list[str], str | None]:
         """Credit time `t` (a file's mtime) to the run that was executing then.
 
         Runs are serialized per kernel, so normally one window contains `t`. Only when
@@ -148,14 +177,15 @@ class FileActivity:
         if inside:
             inside.sort(key=lambda w: w["start"])
             w = inside[-1]
-            overlap = [h["run_id"] for h in inside] if len(inside) > 1 else []
-            return w["actor"], w["run_id"], w["turn_id"], overlap
+            runs = [h["run_id"] for h in inside if h.get("run_id")]
+            overlap = runs if len(runs) > 1 else []
+            return w["actor"], w["run_id"], w["turn_id"], overlap, w.get("tool_call_id")
         grace = [w for w in windows
                  if w["end"] is not None and w["end"] < t <= w["end"] + WINDOW_GRACE_S]
         if grace:
             w = max(grace, key=lambda w: w["end"])
-            return w["actor"], w["run_id"], w["turn_id"], []
-        return dict(EXTERNAL), None, None, []
+            return w["actor"], w["run_id"], w["turn_id"], [], w.get("tool_call_id")
+        return dict(EXTERNAL), None, None, [], None
 
     # ---- own writes ----------------------------------------------------------------------
 
@@ -375,11 +405,12 @@ class FileActivity:
                 if os.path.exists(path):
                     continue
                 rel = to_rel(self.root, Path(path))
-                actor, run_id, turn_id, overlap = self._attribute(now)
+                actor, run_id, turn_id, overlap, tcid = self._attribute(now)
                 self._sha.pop(rel, None)
                 self._shadow.pop(rel, None)
                 self._record({"op": "delete", "path": rel, "abs_path": path, "actor": actor,
-                              "run_id": run_id, "turn_id": turn_id, "overlap": overlap})
+                              "run_id": run_id, "turn_id": turn_id, "overlap": overlap,
+                              "tool_call_id": tcid})
                 continue
             p = Path(path)
             if not p.is_file():
@@ -388,7 +419,7 @@ class FileActivity:
                 st = p.stat()
             except OSError:
                 continue
-            actor, run_id, turn_id, overlap = self._attribute(min(st.st_mtime, now))
+            actor, run_id, turn_id, overlap, tcid = self._attribute(min(st.st_mtime, now))
             rel = to_rel(self.root, p)
             if path in moved_from:
                 src_rel = to_rel(self.root, Path(moved_from[path]))
@@ -397,7 +428,7 @@ class FileActivity:
                 self._remember(p)
                 self._record({"op": "move", "path": rel, "abs_path": path, "src": src_rel,
                               "size": st.st_size, "actor": actor, "run_id": run_id,
-                              "turn_id": turn_id, "overlap": overlap})
+                              "turn_id": turn_id, "overlap": overlap, "tool_call_id": tcid})
                 continue
             op = "create" if change == 1 and rel not in self._sha else "modify"
             old = self._shadow.get(rel)
@@ -411,7 +442,7 @@ class FileActivity:
                     diff = self._diff(rel, old[1], new_text)
             self._record({"op": op, "path": rel, "abs_path": path, "size": st.st_size,
                           "sha256": sha, "actor": actor, "run_id": run_id, "turn_id": turn_id,
-                          "overlap": overlap, "diff": diff})
+                          "overlap": overlap, "diff": diff, "tool_call_id": tcid})
             self.service.on_file_changed(p, actor)
 
     def _file_sha(self, path: str) -> str | None:

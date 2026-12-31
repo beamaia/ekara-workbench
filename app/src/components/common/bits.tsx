@@ -47,6 +47,10 @@ export interface MenuItem {
   separator?: boolean;
   /** a checkable item (menuitemcheckbox) that keeps the menu open when toggled */
   checked?: boolean;
+  /** a non-interactive group label; the items after it (until the next separator) are indented under it */
+  heading?: boolean;
+  indent?: boolean;
+  testId?: string;
 }
 
 /** A popup menu anchored to an element; closes on outside click and Escape. */
@@ -72,7 +76,7 @@ export function Menu({ anchor, items, onClose, align = "left", className = "" }:
     return () => document.removeEventListener("mousedown", down);
   }, [anchor, onClose]);
   useOverlay(ref, onClose, { trap: false, focus: false, restore: anchor });
-  const selectable = items.map((it, i) => (!it.separator && !it.disabled ? i : -1)).filter((i) => i >= 0);
+  const selectable = items.map((it, i) => (!it.separator && !it.heading && !it.disabled ? i : -1)).filter((i) => i >= 0);
   return createPortal(
     <div className={`menu ${className}`} ref={ref} role="menu" tabIndex={-1} style={pos} {...containEvents}
       onKeyDown={contained((e) => {
@@ -84,8 +88,13 @@ export function Menu({ anchor, items, onClose, align = "left", className = "" }:
         } else if ((e.key === "Enter" || e.key === " ") && active >= 0) { e.preventDefault(); items[active].onSelect?.(); if (items[active].checked === undefined) onClose(); }
       })}>
       {items.map((it, i) =>
-        it.separator ? <div key={i} className="menu-sep" /> : (
-          <button key={i} role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked} type="button" disabled={it.disabled} className={`menu-item${it.danger ? " danger" : ""}${i === active ? " active" : ""}`}
+        it.separator ? <div key={i} className="menu-sep" role="separator" /> : it.heading ? (
+          <div key={i} className="menu-heading" role="presentation" data-testid={it.testId}>
+            {it.icon && <Icon name={it.icon} size={13} />}<span>{it.label}</span>{it.hint && <span className="menu-hint">{it.hint}</span>}
+          </div>
+        ) : (
+          <button key={i} role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked} type="button" disabled={it.disabled} data-testid={it.testId}
+            className={`menu-item${it.danger ? " danger" : ""}${it.indent ? " indent" : ""}${i === active ? " active" : ""}`}
             onMouseEnter={() => setActive(i)} onClick={() => { it.onSelect?.(); if (it.checked === undefined) onClose(); }}>
             {it.checked !== undefined && <span className={`menu-check${it.checked ? " on" : ""}`} aria-hidden>{it.checked && <Icon name="check" size={11} />}</span>}
             {it.icon && <Icon name={it.icon} size={14} />}
