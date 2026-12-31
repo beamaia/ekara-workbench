@@ -8,6 +8,9 @@ name: Desktop
 on:
   push:
     tags: ["v*"]
+    # Also build when the desktop app or core changes on main or the desktop-app branch.
+    branches: [main, desktop-app]
+    paths: ["desktop/**", "core/**", "app/**", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
 permissions:
