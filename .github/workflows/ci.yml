@@ -19,3 +19,4 @@ jobs:
       - run: uv run --project core ruff check
       - run: uv run --project core pytest core/tests scripts/tests
       - run: uv run --project core python scripts/check_licenses.py
+      - run: uv run --project core python scripts/check_cargo_licenses.py

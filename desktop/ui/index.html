@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Welcome to Ekara</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="welcome">
+    <aside class="welcome-side">
+      <div class="welcome-title">
+        <span class="brand-mark" aria-hidden="true">e</span>
+        <div>
+          <h1>Ekara</h1>
+          <p class="mono faint" id="version"></p>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="open-folder" data-testid="open-folder">Open folder… <kbd id="kbd-open"></kbd></button>
+        <button id="new-project" data-testid="new-project">New project… <kbd id="kbd-new"></kbd></button>
+      </div>
+      <div class="spacer"></div>
+      <section class="runtime" aria-live="polite" data-testid="runtime">
+        <div class="runtime-head"><span class="dot" id="runtime-dot"></span><span id="runtime-title">Checking the Python environment…</span></div>
+        <div class="bar indeterminate" id="runtime-bar" hidden><span></span></div>
+        <div class="runtime-detail mono faint" id="runtime-detail"></div>
+        <div class="row" id="runtime-actions" hidden>
+          <button id="runtime-repair">Try again</button>
+        </div>
+      </section>
+    </aside>
+    <section class="welcome-main">
+      <h2 class="section-label">Recent projects</h2>
+      <ul class="recent" id="recent" data-testid="recent"></ul>
+      <div class="empty" id="recent-empty" hidden>
+        No projects yet. Open a folder with notebooks or data, or create a new project folder.
+      </div>
+      <div class="foot mono faint"><span>A project is a folder. Notebooks are plain .py files.</span><span id="log-dir" class="selectable"></span></div>
+    </section>
+  </main>
+  <script src="welcome.js"></script>
+</body>
+</html>

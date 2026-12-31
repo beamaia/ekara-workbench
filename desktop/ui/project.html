@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ekara</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="stage">
+    <section class="card" data-testid="project-stage">
+      <div class="card-head">
+        <span class="brand-mark sm" aria-hidden="true">e</span>
+        <h1 id="title">Opening project…</h1>
+      </div>
+      <p class="mono faint path selectable" id="path"></p>
+
+      <div id="busy">
+        <p id="busy-text">Starting the Ekara core…</p>
+        <div class="bar indeterminate" id="bar"><span></span></div>
+        <p class="mono faint" id="busy-detail"></p>
+      </div>
+
+      <div id="error" hidden>
+        <p class="error-title" id="error-message" role="alert"></p>
+        <pre class="log selectable" id="error-detail"></pre>
+        <p class="mono faint">Log: <span class="selectable" id="error-log"></span></p>
+        <div class="row">
+          <button class="primary" id="restart" data-testid="restart">Restart</button>
+          <button id="repair" hidden>Rebuild Python environment</button>
+          <button id="show-log">Show log</button>
+          <button id="close">Close window</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="project.js"></script>
+</body>
+</html>

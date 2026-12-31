@@ -7,6 +7,31 @@ See [docs/v1/release-notes.md](docs/v1/release-notes.md) for what is in v1.0.0, 
 
 ## Quick start
 
+### Desktop app (macOS, Windows, Linux)
+
+Download the installer for your system:
+
+- from the project's GitHub **Releases** (tagged versions), or
+- from **GitHub Actions**: *Actions → Desktop →* a run *→ Artifacts*.
+
+The files are `ekara-macos-arm64` (Apple Silicon), `ekara-macos-x64`, `ekara-windows-x64`
+(`.msi`) and `ekara-linux-x64` (`.AppImage`, `.deb`).
+
+- **Projects.** Open the app, then open a folder or create a new project. Each project gets
+  its own window.
+- **First launch.** The app sets up its own Python environment, which needs an internet
+  connection once. Notebook kernels run in that environment, so `%pip install` works.
+- **macOS, unsigned builds.** The first time, right-click **Ekara → Open**. If macOS says the
+  app is damaged, run `xattr -dr com.apple.quarantine /Applications/Ekara.app`.
+
+To build it yourself, run `cd desktop && npm ci && npm run build` (needs Rust, Node and uv).
+[desktop/README.md](desktop/README.md) covers the details: downloads, first run, where files
+live, shortcuts and building.
+
+### From source: `ekara serve` (developer and server mode)
+
+This runs the same app as a page on localhost, in your browser.
+
 **Prerequisites:** Python 3.11 or later, and [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`). Node is not needed: the built web UI is committed.
 
 ```sh
@@ -38,6 +63,14 @@ ekara serve --project DIR       # the app (see Quick start)
 ekara run analysis.py           # run a notebook headless
 ```
 
+`ekara serve` also has flags for programs that embed it, which the desktop app uses:
+
+- `--ready` prints `EKARA_READY {"port": …, "url": …, "pid": …}` once the server accepts connections;
+- `--exit-on-stdin-close` shuts it down cleanly, kernels included, when its stdin closes;
+- `--port 0` picks any free port.
+
+The token can come from `$EKARA_TOKEN`, so it stays off the command line.
+
 Runs every code cell in order and prints one status line per cell as it finishes. It stops at the first failing cell and prints the error to stderr. Use `--continue-on-error` to keep going, and `--timeout SECONDS` to interrupt any cell that runs longer. Outputs and a run log are kept in `.ekara/` next to the notebook. Cells without an id get one, written back to the file. The exit code is 0 if every cell succeeded, 1 if one failed, and 2 for a usage or file error.
 
 ```sh
@@ -52,7 +85,9 @@ The notebook format (cell headers, ids, Markdown and SQL cells) is specified in 
 ## Development
 
 Run the tests from the repo root with `uv run --project core pytest`.
-Lint with `uv run --project core ruff check`, and check dependency licenses with `uv run --project core python scripts/check_licenses.py`.
+Lint with `uv run --project core ruff check`, and check dependency licenses with `uv run --project core python scripts/check_licenses.py` (and `scripts/check_cargo_licenses.py` for the desktop app's Rust crates).
+
+The desktop app is in `desktop/`: Tauri 2, see [desktop/README.md](desktop/README.md). Its builds run in `.github/workflows/desktop.yml` on tags `v*` and on demand.
 
 ## Project docs
 

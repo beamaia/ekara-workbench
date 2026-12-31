@@ -1,0 +1,202 @@
+name: Desktop
+
+# Builds the Ekara desktop app (desktop/, Tauri 2) for macOS (Apple Silicon and Intel), Windows
+# and Linux, and uploads the installers as workflow artifacts. A tag v* also drafts a GitHub
+# Release with them. The builds are UNSIGNED (macOS: ad-hoc signature only); see the commented
+# hooks below for real signing and notarization.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The uv bundled in the app (MIT OR Apache-2.0, desktop/licenses/). Bump deliberately.
+  UV_VERSION: "0.11.32"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            uv_asset: uv-aarch64-apple-darwin.tar.gz
+            bundles: app,dmg
+            native: true
+          # Intel Macs: cross-compiled on the Apple Silicon runner (the macos-13 Intel image has
+          # been retired by GitHub). The bundled uv is the x86_64 release binary.
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            uv_asset: uv-x86_64-apple-darwin.tar.gz
+            bundles: app,dmg
+            native: false
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            uv_asset: uv-x86_64-pc-windows-msvc.zip
+            bundles: msi
+            native: true
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            # The static (musl) uv runs on any Linux.
+            uv_asset: uv-x86_64-unknown-linux-musl.tar.gz
+            bundles: appimage,deb
+            native: true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.target }}
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev \
+            xvfb xdotool imagemagick dbus-x11
+
+      - name: Download the uv binary to bundle (checksum-verified)
+        run: |
+          set -euo pipefail
+          base="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}"
+          dir="$RUNNER_TEMP/uv-bundle"
+          mkdir -p "$dir" && cd "$dir"
+          curl -fsSL -o "${{ matrix.uv_asset }}" "$base/${{ matrix.uv_asset }}"
+          curl -fsSL -o "${{ matrix.uv_asset }}.sha256" "$base/${{ matrix.uv_asset }}.sha256"
+          expected=$(cut -d' ' -f1 "${{ matrix.uv_asset }}.sha256")
+          if command -v sha256sum >/dev/null; then actual=$(sha256sum "${{ matrix.uv_asset }}" | cut -d' ' -f1); else actual=$(shasum -a 256 "${{ matrix.uv_asset }}" | cut -d' ' -f1); fi
+          test "$expected" = "$actual" || { echo "checksum mismatch for ${{ matrix.uv_asset }}"; exit 1; }
+          case "${{ matrix.uv_asset }}" in
+            *.zip) unzip -q "${{ matrix.uv_asset }}" ;;
+            *) tar xzf "${{ matrix.uv_asset }}" ;;
+          esac
+          uv_bin=$(find "$dir" -type f \( -name uv -o -name uv.exe \) | head -1)
+          echo "EKARA_UV_BIN=$uv_bin" >> "$GITHUB_ENV"
+          echo "bundling $uv_bin"
+
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: npm ci
+
+      - name: Licences (Rust crates, desktop npm packages)
+        run: |
+          uv run --project core python scripts/check_cargo_licenses.py
+          (cd desktop && node scripts/check-licenses.mjs)
+
+      - name: Prepare resources (uv, ekara-core wheel, licences)
+        working-directory: desktop
+        run: node scripts/prepare-resources.mjs
+
+      - name: Rust unit tests
+        if: matrix.native
+        working-directory: desktop/src-tauri
+        run: cargo test --target ${{ matrix.target }}
+
+      # ---- signing hooks (disabled: the builds are unsigned for now) -----------------------
+      # macOS: to sign with a Developer ID and notarize, add these repository secrets and
+      # uncomment the env block of the "Build" step below; then remove "signingIdentity": "-"
+      # from desktop/src-tauri/tauri.conf.json or set it to the identity.
+      #   APPLE_CERTIFICATE            base64 of the .p12 Developer ID Application certificate
+      #   APPLE_CERTIFICATE_PASSWORD   its password
+      #   APPLE_SIGNING_IDENTITY       "Developer ID Application: Name (TEAMID)"
+      #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID   notarization (app-specific password)
+      # The bundled uv (Contents/Resources/bin/uv) must be signed with the same identity and the
+      # hardened runtime before notarization (prepare-resources.mjs signs it ad hoc today).
+      # Windows: set bundle.windows.certificateThumbprint (or signCommand) in tauri.conf.json and
+      # import the certificate from a secret (e.g. WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD)
+      # in a step before the build.
+
+      - name: Build
+        working-directory: desktop
+        # env:
+        #   APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        #   APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        #   APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        #   APPLE_ID: ${{ secrets.APPLE_ID }}
+        #   APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Check the macOS signature (ad hoc)
+        if: runner.os == 'macOS'
+        run: |
+          app=$(find desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos -name '*.app' -maxdepth 1 | head -1)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E 'Signature|Identifier|Format'
+          lipo -archs "$app/Contents/MacOS/ekara-desktop" "$app/Contents/Resources/bin/uv"
+
+      - name: Smoke test (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          dbus-run-session -- uv run --project core python -u desktop/scripts/smoke_test.py \
+            --app desktop/src-tauri/target/${{ matrix.target }}/release/ekara-desktop \
+            --resources desktop/src-tauri/resources --out "$RUNNER_TEMP/smoke"
+
+      - name: Upload smoke test screenshots and logs
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.name }}
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ekara-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ekara-*
+          path: dist
+          merge-multiple: true
+      - name: Create a draft release with the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --draft \
+            --title "Ekara ${GITHUB_REF_NAME}" \
+            --notes "Unsigned builds. macOS: right-click the app and choose Open the first time (or run xattr -dr com.apple.quarantine /Applications/Ekara.app). See desktop/README.md."

@@ -332,3 +332,95 @@ def test_no_port_picks_a_free_one(monkeypatch):
         assert again.getsockname()[1] == port
     finally:
         again.close()
+
+
+def _start_desktop_mode(tmp_path, *extra, env_token="from-env"):
+    """`ekara serve` as the desktop app starts it: port 0, token from the environment,
+    readiness line, stdin pipe."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "EKARA_TOKEN": env_token}
+    cmd = [sys.executable, "-m", "ekara_core.cli", "serve", "--project", str(tmp_path),
+           "--port", "0", "--no-browser", "--ready", *extra]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, env=env)
+
+
+def _ready_info(proc):
+    import json as _json
+
+    from ekara_core.cli import READY_PREFIX
+
+    lines = []
+    for line in proc.stdout:
+        lines.append(line)
+        if line.startswith(READY_PREFIX):
+            return _json.loads(line[len(READY_PREFIX):]), lines
+    raise AssertionError(f"no ready line: {lines} {proc.stderr.read()}")
+
+
+def test_ready_line_is_printed_once_the_server_accepts_connections(tmp_path):
+    import http.client
+    import json as _json
+
+    proc = _start_desktop_mode(tmp_path)
+    try:
+        info, lines = _ready_info(proc)
+        port = info["port"]
+        assert port > 0 and info["url"] == f"http://127.0.0.1:{port}/" and info["pid"] == proc.pid
+        # The token came from $EKARA_TOKEN (not on the command line, where `ps` shows it).
+        assert _json.loads(lines[0]) == {"port": port, "token": "from-env"}
+        # Ready means ready: the first request succeeds, no retry loop needed.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", "/healthz")
+        assert conn.getresponse().read() == b'{"ok":true}'
+        conn.close()
+    finally:
+        proc.terminate()
+        proc.wait(20)
+
+
+def test_exit_on_stdin_close_shuts_down_cleanly(tmp_path):
+    proc = _start_desktop_mode(tmp_path, "--exit-on-stdin-close")
+    try:
+        _ready_info(proc)
+        proc.stdin.close()  # what happens when the desktop app quits or is killed
+        assert proc.wait(30) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_without_the_flag_stdin_close_does_not_stop_the_server(tmp_path):
+    import time
+
+    proc = _start_desktop_mode(tmp_path)
+    try:
+        _ready_info(proc)
+        proc.stdin.close()
+        time.sleep(1.0)
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+        proc.wait(20)
+
+
+def test_watch_stdin_sets_should_exit_at_eof():
+    import io
+    import time
+
+    from ekara_core.cli import watch_stdin
+
+    class FakeServer:
+        should_exit = False
+
+    server = FakeServer()
+    watch_stdin(server, io.BytesIO(b"ignored input"))
+    for _ in range(50):
+        if server.should_exit:
+            break
+        time.sleep(0.02)
+    assert server.should_exit
