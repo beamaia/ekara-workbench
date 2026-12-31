@@ -152,9 +152,53 @@ def prepare_project(path: Path) -> Path:
     return project
 
 
+READY_PREFIX = "EKARA_READY "
+
+
+def print_ready(port: int) -> None:
+    """The readiness line for a parent process (the desktop app): printed once the
+    server accepts connections, so the parent can load the UI without polling."""
+    import json
+    import os
+
+    info = {"port": port, "url": f"http://127.0.0.1:{port}/", "pid": os.getpid()}
+    print(READY_PREFIX + json.dumps(info), flush=True)
+
+
+def watch_stdin(server, stream=None) -> None:
+    """Stop `server` gracefully (kernels included) when stdin reaches end of file:
+    the parent closed the pipe or exited, even if it was killed. A daemon thread."""
+    import threading
+
+    def run() -> None:
+        src = stream if stream is not None else sys.stdin.buffer
+        try:
+            while src.read(4096):
+                pass
+        except (OSError, ValueError):
+            pass
+        server.should_exit = True
+
+    threading.Thread(target=run, name="ekara-stdin-watch", daemon=True).start()
+
+
+def make_server(config, on_ready=None):
+    """A uvicorn server that calls `on_ready()` once it accepts connections."""
+    import uvicorn
+
+    class _ReadyServer(uvicorn.Server):
+        async def startup(self, sockets=None) -> None:
+            await super().startup(sockets=sockets)
+            if self.started and on_ready is not None:
+                on_ready()
+
+    return _ReadyServer(config)
+
+
 def _serve(args: argparse.Namespace) -> int:
     import json
     import logging
+    import os
     import secrets
     import webbrowser
 
@@ -165,7 +209,7 @@ def _serve(args: argparse.Namespace) -> int:
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     project = prepare_project(Path(args.project))
-    token = args.token or secrets.token_urlsafe(24)
+    token = args.token or os.environ.get("EKARA_TOKEN") or secrets.token_urlsafe(24)
     sock = bind_server_socket(args.port)
     port = sock.getsockname()[1]
     try:
@@ -181,7 +225,10 @@ def _serve(args: argparse.Namespace) -> int:
         if not args.no_browser:
             webbrowser.open(url)
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-        uvicorn.Server(config).run(sockets=[sock])
+        server = make_server(config, on_ready=(lambda: print_ready(port)) if args.ready else None)
+        if args.exit_on_stdin_close:
+            watch_stdin(server)
+        server.run(sockets=[sock])
     finally:
         sock.close()
         service.close()
@@ -205,7 +252,14 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=None,
                        help=f"port to use (default: {DEFAULT_PORT}, or any free port if taken)")
     serve.add_argument("--no-browser", action="store_true")
-    serve.add_argument("--token", help="use this token instead of a random one")
+    serve.add_argument("--token", help="use this token instead of a random one "
+                       "(default: $EKARA_TOKEN, else random)")
+    serve.add_argument("--ready", action="store_true",
+                       help=f"print '{READY_PREFIX.strip()} {{json}}' on stdout once the server "
+                       "accepts connections (for the desktop app)")
+    serve.add_argument("--exit-on-stdin-close", action="store_true",
+                       help="shut down cleanly, kernels included, when stdin is closed "
+                       "(the parent process exited)")
     serve.set_defaults(func=_serve)
     return p
 

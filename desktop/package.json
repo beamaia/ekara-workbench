@@ -1,0 +1,17 @@
+{
+  "name": "ekara-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Ekara desktop app: a Tauri 2 shell around the Ekara core",
+  "scripts": {
+    "prepare-resources": "node scripts/prepare-resources.mjs",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "node scripts/prepare-resources.mjs && tauri build",
+    "licenses": "node scripts/check-licenses.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
