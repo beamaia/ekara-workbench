@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, Self
 
 from jupyter_client import KernelManager
+from jupyter_client.kernelspec import NATIVE_KERNEL_NAME, KernelSpecManager
 from nbformat.v4 import output_from_msg
 
 _POLL_S = 0.2
@@ -271,6 +272,23 @@ class _Collector:
         return streamed
 
 
+class _OwnPythonSpecs(KernelSpecManager):
+    """The `python3` kernel is always the interpreter Ekara runs in.
+
+    jupyter_client looks for a `python3` kernelspec in the user's Jupyter directory before the
+    environment's own, and the one ipykernel installs runs plain `python` from PATH. Either can
+    start a different interpreter, without the project's packages (CI's "No module named
+    'matplotlib'") or Ekara's kernel extension. Other kernel names resolve as usual.
+    """
+
+    def get_kernel_spec(self, kernel_name: str) -> Any:
+        if kernel_name.lower() == NATIVE_KERNEL_NAME:
+            from ipykernel.kernelspec import RESOURCES, get_kernel_dict
+
+            return self.kernel_spec_class(resource_dir=RESOURCES, **get_kernel_dict())
+        return super().get_kernel_spec(kernel_name)
+
+
 class KernelSession:
     def __init__(
         self,
@@ -305,7 +323,7 @@ class KernelSession:
     def start(self) -> None:
         if self._km is not None:
             self.shutdown()
-        km = KernelManager(kernel_name=self.kernel_name)
+        km = KernelManager(kernel_name=self.kernel_name, kernel_spec_manager=_OwnPythonSpecs())
         kwargs: dict[str, Any] = {"cwd": str(self.cwd) if self.cwd else None}
         if self.env:
             kwargs["env"] = {**os.environ, **self.env}

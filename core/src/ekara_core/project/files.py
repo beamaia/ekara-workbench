@@ -99,6 +99,12 @@ class FileActivity:
         self._own: dict[str, float] = {}  # abs path -> expiry (monotonic)
         self._shadow: collections.OrderedDict[str, tuple[str, str]] = collections.OrderedDict()
         self._sha: dict[str, str] = {}  # rel -> last known sha (for move detection)
+        # Files already there when the watcher started: rel -> (size, mtime_ns). A watcher can
+        # report a file written just before it started, seconds later (macOS FSEvents, slow
+        # runners); that is not a change made while Ekara was watching.
+        self._at_start: dict[str, tuple[int, int]] = {}
+        self._watch_t0_ns = 0
+        self._known: set[str] = set()  # rels the watcher has seen exist
         self._events: list[dict[str, Any]] = _dedupe(read_jsonl(self.log_path))
         self._stop = threading.Event()
         self.ready = threading.Event()
@@ -331,6 +337,7 @@ class FileActivity:
             log.warning("watchfiles not available; file activity is off")
             self.ready.set()
             return
+        self._watch_t0_ns = time.time_ns()
         try:
             notify = RustNotify([str(self.root)], False, False, 300, True, True)
         except Exception:
@@ -338,6 +345,8 @@ class FileActivity:
             self.ready.set()
             return
         with notify as watcher:
+            # After the watch starts, so nothing written from here on is missed.
+            self._snapshot_existing()
             self.ready.set()
             while not self._stop.is_set():
                 raw = watcher.watch(100, 50, 1000, self._stop)
@@ -349,6 +358,27 @@ class FileActivity:
                     self._handle(raw)
                 except Exception:
                     log.exception("handling file changes failed")
+
+    def _snapshot_existing(self) -> None:
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            top = os.path.samefile(dirpath, self.root)
+            dirnames[:] = [d for d in dirnames if (top and d == ".ekara")
+                           or not self._ignored(os.path.join(dirpath, d, "x"))]
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                if self._ignored(path):
+                    continue
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                self._at_start[to_rel(self.root, Path(path))] = (st.st_size, st.st_mtime_ns)
+
+    def _from_before_start(self, rel: str, st: os.stat_result) -> bool:
+        """The event is for a file as it was before the watcher started (a late report)."""
+        seen = self._at_start.get(rel)
+        return (seen is not None and seen == (st.st_size, st.st_mtime_ns)
+                and st.st_mtime_ns < self._watch_t0_ns)
 
     def _handle(self, raw: set[tuple[int, str]]) -> None:
         # Latest change per path wins (1 added, 2 modified, 3 deleted).
@@ -385,7 +415,13 @@ class FileActivity:
                 if os.path.exists(path):
                     continue
                 rel = to_rel(self.root, Path(path))
+                if rel not in self._known and rel not in self._at_start:
+                    # Made and removed between two looks (tempfile's probe file in the kernel's
+                    # TMPDIR, an editor's backup): there was never a file to report gone.
+                    continue
+                self._known.discard(rel)
                 actor, run_id, turn_id, overlap = self._attribute(now)
+                self._at_start.pop(rel, None)
                 self._sha.pop(rel, None)
                 self._shadow.pop(rel, None)
                 self._record({"op": "delete", "path": rel, "abs_path": path, "actor": actor,
@@ -398,8 +434,10 @@ class FileActivity:
                 st = p.stat()
             except OSError:
                 continue
-            actor, run_id, turn_id, overlap = self._attribute(min(st.st_mtime, now))
             rel = to_rel(self.root, p)
+            if self._from_before_start(rel, st):
+                continue
+            actor, run_id, turn_id, overlap = self._attribute(min(st.st_mtime, now))
             if path in moved_from:
                 src_rel = to_rel(self.root, Path(moved_from[path]))
                 self._sha.pop(src_rel, None)
@@ -409,7 +447,9 @@ class FileActivity:
                               "size": st.st_size, "actor": actor, "run_id": run_id,
                               "turn_id": turn_id, "overlap": overlap})
                 continue
-            op = "create" if change == 1 and rel not in self._sha else "modify"
+            # FSEvents keeps a file's "created" flag on later writes: a file Ekara already knew
+            # (seen, or there at start) is modified, not created.
+            op = "create" if change == 1 and rel not in self._sha and rel not in self._at_start else "modify"
             old = self._shadow.get(rel)
             sha = self._remember(p, st.st_size)
             if op == "modify" and old is not None and sha == old[0]:
@@ -436,6 +476,7 @@ class FileActivity:
         except OSError:
             return None
         rel = to_rel(self.root, p)
+        self._known.add(rel)
         sha = _sha256(p, size)
         if sha:
             self._sha[rel] = sha
@@ -483,6 +524,7 @@ class FileActivity:
         self.expect_own_write(src_abs)
         self.expect_own_write(dst_abs)
         shutil.move(str(src_abs), str(dst_abs))
+        self._at_start.pop(src_rel, None)
         if dst_abs.is_file():
             self._sha.pop(src_rel, None)
             self._shadow.pop(src_rel, None)
@@ -507,6 +549,7 @@ class FileActivity:
         (dest_dir / "meta.json").write_text(json.dumps(
             {"original_path": rel, "deleted_at": _now_iso(), "file_event_id": event_id}
         ))
+        self._at_start.pop(rel, None)
         self._sha.pop(rel, None)
         self._shadow.pop(rel, None)
         event = {"v": 1, "file_event_id": event_id, "ts": _now_iso(), "op": "delete",
