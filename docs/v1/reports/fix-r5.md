@@ -198,3 +198,33 @@ These come from `docs/qa/r5b-data-analyst.md`, `r5b-ml-engineer.md`, `r5b-cv-eng
   - `npm run build`: assets committed.
   - The full Playwright suite, port 8782: 56 passed, including axe in dark and light and the 3 new round 5b tests.
 - Every server I started was stopped.
+
+## Fix round 6
+
+This round is on `sections-and-plans`, the same as `main` (from `9ffe9c2`). It fixes the citation bug from `r6-data-analyst.md` (M1) and `r6-ml-engineer.md` (MLE-r6-02), the `r6-cv-engineer.md` minor 4, and the two minors in `r5c-data-analyst.md`. Each test below failed before its fix. Screenshot: the scratchpad's `fix-r6/cites-one-run-dark.png`.
+
+| Finding | Fix | Tests |
+|---|---|---|
+| DA-r6 M1 / MLE-r6-02 (major): a wrong number gets the green "Verified" chip of another number | `segmentAnswer` looked a marker up with `citations.find(x => x.marker === m[0])`. Every marker to one run is the same string, so every chip took the first citation's verdict. Now it matches by occurrence, as the core lists them: the n-th `⟦run:x⟧` in the answer is the n-th citation with that marker (`CiteCursor`). `renderAnswer` passes one cursor through every markdown piece in order. It also counts the markers in code spans and code blocks, which the core counts but the UI draws as text, so later chips keep their place. A marker with no citation of its own is "not verified", never another marker's verdict: the fallback to "any citation of this run" is gone. The UI's marker pattern is now the core's. | `citations.test.ts`: a right then a wrong figure, the other order, across bold/list/paragraph pieces, a marker in code, a missing citation, and one cursor across calls. Contract test `core/tests/test_citations_contract.py`: the core's `verify` checks four answers, including the DA's five-cites-to-one-run answer and the MLE's 1001/999 in both orders. The app's own `markdown.ts`, run by node, then draws each one. Every chip's state (`is-valid` / `is-invalid` / `is-ref`) and tooltip must equal its own citation's verdict. Playwright `fix-r6.spec.ts`: the mock cites one run twice, once for a figure the output lacks. The test expects one green chip, one invalid chip whose tooltip says "Not verified: figure not found", and the amber mark on 987,654.32, and the same again after a reload. |
+| Audit of other places citations are matched | The footer counts (`citationSummary`) and the reload path (`agent.threads`) use the core's list as it comes: they were right. The tooltip comes from the chip's own citation, so it is fixed with the chip. The uncited highlight also matched by string: a figure that a valid chip verifies got the amber mark whenever the same string was uncited elsewhere in the answer, so the screen contradicted itself. That figure is no longer marked. | `citations.test.ts` "a figure a valid chip verifies is not marked uncited…". The changed old test: a figure with a valid chip after it is not highlighted; with an invalid chip it still is. |
+| CV-r6 minor 4: class ids count as uncited numbers | Core `is_identifier`: a plain whole number up to 1000 right after `class`, `label`, `id`, `cell`, `step`, `epoch`, `fold`, `row` or `column` (optionally `#`) is not listed as uncited. Decimals, signs, separators, %, numbers over 1000, words after the number ("3 classes"), plurals ("classes 8"), "subclass" and "class:" are still flagged. | `test_units.py::test_class_ids_are_not_uncited_figures` (the CV's "class 0 and class 2" next to 93.5%) and `::test_the_identifier_rule_stays_narrow`. |
+| DA-r5c minor 1: running Clean & validate twice says "0 duplicate rows dropped" | Load data reads into `raw`, which it keeps as loaded, and sets `df = raw`. Clean & validate checks `raw` and makes `df = raw.drop_duplicates().reset_index(drop=True)`, so a second run prints the same "12 duplicate rows dropped: df has 5,000 rows (raw has 5,012)" and gives the same `df`. Explore, Train, Evaluate and Report still read `df`, and they work without Clean. | `test_template_clean.py`: Clean twice gives the same output and frame, and `raw` is untouched. A second test checks that no other template reads `raw`. The template run test still sees "0 duplicate rows" on clean data. |
+| DA-r5c minor 2: a plan card forgets that its sections ran after a restart | `sectionRun` also reads the notebook's stored `last_runs`. A cell this kernel has not run, but whose last stored run was ok, reads "accepted · ran in an earlier session". If that stored run failed, it reads "error in an earlier session". A cell with no stored run is still "not run". | `app/src/store/fix-r6.test.ts` (4 tests). |
+
+`docs/v1/rpc.md` gains "Round 6 notes": citations are per marker and in order, with clients matching by occurrence; the identifier rule; and the mock's "twice". There are no shape changes, so the contract is still v0.7.1.
+
+### Checks
+
+- `uv run --project core pytest core/tests scripts/tests -q`: 317 passed.
+- `ruff check`: clean.
+- `scripts/check_licenses.py`: ok.
+- `app/`:
+  - `npx tsc --noEmit`: clean.
+  - `npm test`: 324 passed.
+  - `npm run build`: assets committed.
+  - The full Playwright suite, port 8782: 57 passed, including axe in dark and light and the new `fix-r6.spec.ts`.
+- Every server I started was stopped.
+
+### Not fully fixed
+
+- DA-r5c minor 1, the second half: after a rerun of Clean & validate, the sections after it still turn stale. Staleness follows run order (an upstream cell ran after this one), not data content, so any rerun of a cell that defines `df` marks its readers stale. The rerun is now idempotent, so their results are still right. Rerunning them clears the mark.
