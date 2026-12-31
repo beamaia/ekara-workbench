@@ -977,6 +977,18 @@ class ProjectService:
         out.append(detect(refresh=refresh))
         return out
 
+    def rpc_providers_test(self, provider: str, model: str | None = None) -> dict[str, Any]:
+        """v0.8.1: one real 1-token call with the saved key, as a plain result (agent/connect.py)."""
+        from ekara_core.agent.connect import test_connection
+
+        return test_connection(self, provider, model, http_client=self.agent.http_client)
+
+    def rpc_providers_ollama(self) -> dict[str, Any]:
+        """v0.8.1: a local Ollama's version and installed models, or why there is none."""
+        from ekara_core.agent.connect import detect_ollama
+
+        return detect_ollama(self.settings.get(), http_client=self.agent.http_client)
+
     def rpc_agent_permission_respond(
         self, request_id: str, allow: bool, remember_for_session: bool = False
     ) -> dict[str, Any]:

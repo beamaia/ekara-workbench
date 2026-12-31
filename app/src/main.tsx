@@ -9,6 +9,7 @@ import "./theme/notebook.css";
 import "./theme/outputs.css";
 import "./theme/chat.css";
 import "./theme/panels.css";
+import "./theme/connect.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

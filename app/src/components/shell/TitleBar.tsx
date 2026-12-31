@@ -75,6 +75,7 @@ export function TitleBar() {
       })),
       ...(ccOff && !ccBlocked ? [{ label: "Set up Claude Code…", icon: "gear", onSelect: () => setSettingsOpen(true), testId: "model-cc-setup" } as MenuItem] : []),
       { separator: true, label: "" },
+      { label: "Connect a model…", icon: "spark", hint: "test a key or local model", onSelect: () => useApp.getState().setConnectOpen("menu"), testId: "model-connect" },
       { label: "Models and keys…", icon: "gear", onSelect: () => setSettingsOpen(true) },
     ];
   };

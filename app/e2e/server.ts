@@ -2,7 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPO = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
@@ -14,11 +14,17 @@ export interface Server { url: string; project: string; proc: ChildProcess; stop
  * `env` is added to the core's environment. Unless a test sets EKARA_CLAUDE_CLI (cc-core.spec.ts points it at the
  * core's fake `claude`), it points at a path that does not exist, so no e2e test ever runs the real Claude Code CLI.
  */
-export async function startServer(port = Number(process.env.EKARA_E2E_PORT ?? 8766), opts: { env?: Record<string, string>; files?: Record<string, string> } = {}): Promise<Server> {
+export async function startServer(port = Number(process.env.EKARA_E2E_PORT ?? 8766), opts: { env?: Record<string, string>; files?: Record<string, string>; onboarding?: boolean } = {}): Promise<Server> {
   mkdirSync(SHOTS, { recursive: true });
   const project = mkdtempSync(join(process.env.EKARA_E2E_TMP ?? tmpdir(), "ekara-uidev-e2e-"));
-  for (const [name, text] of Object.entries(opts.files ?? {})) writeFileSync(join(project, name), text);
-  const env = { ...process.env, EKARA_CLAUDE_CLI: join(project, ".no-claude-in-e2e"), ...opts.env };
+  for (const [name, text] of Object.entries(opts.files ?? {})) {
+    mkdirSync(dirname(join(project, name)), { recursive: true });
+    writeFileSync(join(project, name), text);
+  }
+  // Keys go to a config folder of this run (never the OS keychain or ~/.config), and no real key leaks in.
+  const config = mkdtempSync(join(process.env.EKARA_E2E_TMP ?? tmpdir(), "ekara-uidev-config-"));
+  const env: Record<string, string | undefined> = { ...process.env, EKARA_CLAUDE_CLI: join(project, ".no-claude-in-e2e"), EKARA_CONFIG_DIR: config, EKARA_NO_KEYRING: "1", ...opts.env };
+  for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"]) delete env[k];
   const proc = spawn("uv", ["run", "--project", "core", "ekara", "serve", "--project", project, "--port", String(port), "--no-browser"], { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   const url = await new Promise<string>((ok, fail) => {
@@ -28,7 +34,8 @@ export async function startServer(port = Number(process.env.EKARA_E2E_PORT ?? 87
       const m = /\{"port": ?(\d+), ?"token": ?"([^"]+)"\}/.exec(log);
       if (!m) return;
       clearTimeout(timer);
-      ok(`http://127.0.0.1:${m[1]}/?token=${m[2]}`);
+      // The "Connect a model" screen opens by itself on a new project; only its own spec wants that.
+      ok(`http://127.0.0.1:${m[1]}/?token=${m[2]}${opts.onboarding ? "" : "&onboarding=0"}`);
     };
     proc.stdout!.on("data", onData);
     proc.stderr!.on("data", onData);

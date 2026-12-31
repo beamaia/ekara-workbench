@@ -320,6 +320,9 @@ export interface Methods {
   "usage.export_csv": [Record<string, never> | undefined, { path: string }];
   // v0.8 (doc 08/08b): the Claude Code driver, the user's own `claude` CLI and its sign-in
   "providers.list": [{ refresh?: boolean } | undefined, ProviderStatus[]];
+  // v0.8.1: the "Connect a model" screen
+  "providers.test": [{ provider: string; model?: string }, ConnectionTest];
+  "providers.ollama": [Record<string, never> | undefined, OllamaStatus];
   "agent.permission_respond": [{ request_id: string; allow: boolean; remember_for_session?: boolean }, Record<string, never>];
   "usage.limits": [{ provider?: string } | undefined, UsageLimits];
 }
@@ -470,3 +473,22 @@ export interface Events {
 }
 
 export type EventName = keyof Events;
+
+/** v0.8.1: the result of one real 1-token call (providers.test). */
+export type ConnectionErrorKind = "auth" | "network" | "model" | "quota" | "other";
+export interface ConnectionTest {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  version?: string | null;
+  error?: { kind: ConnectionErrorKind; message: string };
+}
+
+/** v0.8.1: a local Ollama and its installed models (providers.ollama). */
+export interface OllamaStatus {
+  running: boolean;
+  base_url: string;
+  version?: string | null;
+  models: { name: string; size: number | null; parameter_size?: string; family?: string; modified_at?: string }[];
+  reason?: string;
+}

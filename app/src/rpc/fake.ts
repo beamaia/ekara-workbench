@@ -6,6 +6,7 @@
  */
 import type { SocketFactory, SocketLike } from "./client";
 import type {
+  ConnectionErrorKind,
   Actor, Cell, CellKind, CellState, Events, FileEvent, Methods, MethodName, Output,
   ProposedCell, ProviderStatus, RunSummary, Settings, TableData, ToolCallEvent, UsageRecord, ContextBlock, TurnSummary,
 } from "./types";
@@ -208,6 +209,8 @@ export class FakeBackend {
     auto_run_accepted: false,
     claude_code: { permission_mode: "default", bash_approval: [] },
   };
+  /** Keys the demo was given, so its connection test can play an error; never sent anywhere. */
+  fakeKeys: Record<string, string> = {};
   /** Every request received, for assertions in tests. */
   log: { method: string; params: unknown }[] = [];
 
@@ -901,6 +904,7 @@ export class FakeBackend {
     "agent.set_key": ({ provider, key }) => {
       if (!key) throw Object.assign(new Error("empty key"), { code: -32602 });
       this.settings.providers[provider] = { ...(this.settings.providers[provider] ?? {}), configured: true };
+      this.fakeKeys[provider] = key;
       return { configured: true };
     },
     "agent.send": ({ path, message, pins, thread_id }) => {
@@ -919,6 +923,26 @@ export class FakeBackend {
       return {};
     },
     "providers.list": () => [ccProvider(this.cc)],
+    // v0.8.1: the demo plays a connection test from the key's text ("bad", "quota", "offline", "nomodel"), never a real call.
+    "providers.test": async ({ provider, model }) => {
+      const m = (model ?? { anthropic: "claude-opus-5-5", openai: "gpt-5.1", gemini: "gemini-4-neon", openrouter: "google/gemini-4-neon", deepseek: "deepseek-chat" }[provider] ?? "").replace(`${provider}/`, "");
+      await new Promise((r) => setTimeout(r, 250));
+      if (provider === "mock") return { ok: true, model: "ekara-mock", latency_ms: 0 };
+      if (provider === "claude-code") {
+        const cc = ccProvider(this.cc);
+        return cc.available ? { ok: true, model: m || "default", latency_ms: 0 } : { ok: false, model: m || "default", latency_ms: 0, error: { kind: cc.reason?.includes("sign in") && cc.version ? "auth" : "other", message: cc.reason ?? "not available" } };
+      }
+      if (provider === "ollama") return { ok: true, model: m, latency_ms: 140 };
+      const key = this.fakeKeys[provider];
+      if (!key) return { ok: false, model: m, latency_ms: 0, error: { kind: "auth", message: `no API key is saved for ${provider}` } };
+      const errors: [string, ConnectionErrorKind, string][] = [["bad", "auth", "invalid x-api-key"], ["quota", "quota", "Your credit balance is too low to access the API."], ["offline", "network", "could not connect"], ["nomodel", "model", `model: ${m}`]];
+      const hit = errors.find(([k]) => key.includes(k));
+      return hit ? { ok: false, model: m, latency_ms: 310, error: { kind: hit[1], message: hit[2] } } : { ok: true, model: m, latency_ms: 420 };
+    },
+    "providers.ollama": () => ({ running: true, base_url: "http://localhost:11434", version: "0.9.1", models: [
+      { name: "qwen3-coder:14b", size: 9_000_000_000, parameter_size: "14.8B", family: "qwen3" },
+      { name: "llama3.2:3b", size: 2_000_000_000, parameter_size: "3.2B", family: "llama" },
+    ] }),
     "usage.limits": () => ({ provider: "claude-code", reported: false, note: "the CLI didn't report plan windows" }),
     "agent.permission_respond": ({ request_id, allow, remember_for_session }) => {
       const w = this.permWaits.get(request_id);

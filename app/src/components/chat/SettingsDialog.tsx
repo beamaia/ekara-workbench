@@ -6,7 +6,7 @@ import { MODEL_CHOICES } from "../shell/TitleBar";
 import { CC_DISCLOSURE, CC_LABEL, CC_MODELS, ccAlias, ccModelId, ccState, ccStatus, isClaudeCodeModel } from "../../lib/claudeCode";
 
 /** Inline `code` in core-provided text (the sign-in reason quotes `claude`). */
-function withCode(text: string) {
+export function withCode(text: string) {
   return text.split(/(`[^`]+`)/).map((part, i) => (part.startsWith("`") && part.endsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part));
 }
 
@@ -148,6 +148,10 @@ export function SettingsDialog() {
           <span className="select-wrap combo"><input className="input mono" list="ek-models" value={model} onChange={(e) => setModel(e.target.value)} aria-describedby="model-hint" /></span>
         </label>
         <datalist id="ek-models">{[...MODEL_CHOICES, ...CC_MODELS.map((m) => ({ id: ccModelId(m.alias), note: `${CC_LABEL}, ${m.note}` }))].map((m) => <option key={m.id} value={m.id}>{m.note}</option>)}</datalist>
+        <div className="settings-connect">
+          <button type="button" className="btn sm" onClick={() => useApp.getState().setConnectOpen("settings")} data-testid="settings-connect"><Icon name="spark" size={12} /> Change model…</button>
+          <span className="hint">Connect Claude Code, an API key or a local model, with a connection test.</span>
+        </div>
         <span className="hint" id="model-hint"><code>provider/model</code>, e.g. <code>anthropic/claude-opus-5-5</code>, <code>openrouter/…</code>, <code>ollama/qwen3-coder:14b</code>. <code>mock/ekara-mock</code> works offline.</span>
         <label className="field">Review model (optional, used for cross-model review)
           <span className="select-wrap combo"><input className="input mono" list="ek-models" value={review} onChange={(e) => setReview(e.target.value)} placeholder="none" /></span>

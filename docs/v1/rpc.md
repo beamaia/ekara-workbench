@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.8)
+# Ekara v1 RPC contract (v0.8.1)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -85,6 +85,8 @@ Extra output MIME types, produced by the kernel extension:
 | `usage.export_csv` | – | `{path}` (written to `.ekara/exports/`) |
 | `usage.limits` | `{provider?: "claude-code"}` | `UsageLimits` (v0.8: plan limit windows as the CLI last reported them, or `{reported: false, note: "not reported"}`) |
 | `providers.list` | `{refresh?: boolean}` | `ProviderStatus[]` (v0.8; `claude-code` from `claude --version` and the CLI's own auth status; cached 60 s unless `refresh`) |
+| `providers.test` | `{provider, model?}` | `{ok, model, latency_ms, error?: {kind: "auth"\|"network"\|"model"\|"quota"\|"other", message}}` (v0.8.1: one real 1-token call with the saved key; see "Changes in v0.8.1") |
+| `providers.ollama` | – | `{running, base_url, version?, models: [{name, size, parameter_size?, family?, modified_at?}], reason?}` (v0.8.1: a local Ollama and its installed models) |
 | `agent.permission_respond` | `{request_id, allow: boolean, remember_for_session?: boolean}` | `{}` (v0.8: answers `agent.permission_request`; unknown or already answered is `not_found`) |
 
 ```ts
@@ -234,6 +236,34 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.8.1 (connecting a model)
+
+Two methods for the "Connect a model" screen. Neither returns or logs a key.
+
+**`providers.test {provider, model?}`** makes one real request for a single output token (a short "Reply with OK." prompt, no tools, no thinking, no retries, 20 s timeout) with the key saved by `agent.set_key`, and returns a plain result instead of an error:
+- `provider` is one of `mock`, `anthropic`, `openai`, `gemini`, `openrouter`, `deepseek`, `ollama`, `claude-code`. `model` is the model id with or without the `<provider>/` prefix. Without it, the provider's suggested first model is used: `anthropic` `claude-opus-5-5`, `openai` `gpt-5.1`, `gemini` `gemini-4-neon`, `openrouter` `google/gemini-4-neon`, `deepseek` `deepseek-chat`. `ollama` needs `model`. `model` in the result is the id tested, without the prefix.
+- The request goes where turns go: the provider's endpoint, or `providers.<name>.base_url` from settings.
+- `error.kind`:
+  - `auth`: no key is saved, or the provider refused it (401/403).
+  - `network`: the provider could not be reached (connection refused, DNS, timeout).
+  - `model`: the model id is unknown or not available to this key (404, or a 400 about the model).
+  - `quota`: out of credit or over a quota (402, a quota or billing message), or rate limited (429).
+  - `other`: anything else.
+- `error.message` is the provider's own message on one line, with key-like strings cut to their first 4 characters.
+- A successful test is a usage record with `feature: "connection_test"` (a fraction of a cent; local Ollama is $0), so it shows in Usage. A failed test records nothing.
+- For an OpenAI model that refuses `max_tokens`, the test retries once with `max_completion_tokens`.
+- `claude-code` runs no turn (that would spend the user's plan): its test is the detection of `providers.list`, `ok` when available, otherwise `error.kind` `auth` for a signed-out CLI and `other` for a missing or too-old one, with the detection reason as `message`.
+- `mock` is always `ok`.
+- With `local_only` on, a remote provider fails with kind `local_only`, like `agent.send`.
+- Unknown `provider`, a blank `model`, or `ollama` without `model`: invalid params.
+
+**`providers.ollama {}`** asks the Ollama at `providers.ollama.base_url` (default `http://localhost:11434`; a trailing `/v1` is dropped) for `/api/tags` and `/api/version`, with a 2 s timeout:
+- When it answers, `running` is `true`, with `version` and `models` (from `details`: `parameter_size`, `family`). With no models, `reason` is "Ollama is running but has no models yet (ollama pull <model>)".
+- When it doesn't answer, `running` is `false`, `models` is `[]` and `reason` says why ("Ollama is not running at …").
+- A URL that is not on this computer is not probed: `running: false` with the reason "… is not on this computer".
+
+Select an Ollama model with `settings.update({model: "ollama/<name>"})` as before.
 
 ## Changes in v0.8 (the Claude Code driver, design docs 08 and 08b)
 

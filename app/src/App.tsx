@@ -14,6 +14,7 @@ import { SettingsDialog } from "./components/chat/SettingsDialog";
 import { ImportDialog } from "./components/shell/ImportDialog";
 import { TemplatePicker } from "./components/notebook/TemplatePicker";
 import { PermissionPrompts } from "./components/chat/PermissionPrompt";
+import { ConnectModel } from "./components/shell/ConnectModel";
 import { Toasts } from "./components/shell/Toasts";
 import { useGlobalKeys } from "./components/notebook/keys";
 import { Icon } from "./components/common/Icon";
@@ -40,6 +41,7 @@ export function App() {
   const conn = useApp((s) => s.conn);
   const paletteOpen = useApp((s) => s.paletteOpen);
   const settingsOpen = useApp((s) => s.settingsOpen);
+  const connectOpen = useApp((s) => s.connectOpen);
   const bottomOpen = useApp((s) => s.bottomOpen);
   const key = hello?.project.root ?? "default";
   // Defaults follow the window when nothing is persisted (DES-r1-01, DES-r1-02).
@@ -158,6 +160,7 @@ export function App() {
       <Drawers />
       {paletteOpen && <CommandPalette />}
       {settingsOpen && <SettingsDialog />}
+      {connectOpen && <ConnectModel />}
       {importOpen && <ImportDialog />}
       {templatePicker && <TemplatePicker />}
       {/* v0.8: Claude Code permission requests; last, so it sits on top of any other overlay */}

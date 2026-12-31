@@ -3,7 +3,8 @@ import { create } from "zustand";
 import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
-import type { Cell, ColumnProfile, NotebookView, ProviderStatus, Template, UsageLimits } from "../rpc/types";
+import type { Cell, ColumnProfile, NotebookView, OllamaStatus, ProviderStatus, Template, UsageLimits } from "../rpc/types";
+import { markConnectSeen, shouldOfferConnect } from "../lib/connect";
 import { isBilled } from "../lib/usage";
 import { deriveSections, moveTarget } from "../lib/sections";
 import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, planCellOn, planOpen, permissionStatus, planSelection, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
@@ -128,6 +129,14 @@ export interface AppState extends Data {
   usageLimits: Record<string, UsageLimits>;
   /** Answers a Claude Code permission request (agent.permission_respond). */
   answerPermission(requestId: string, allow: boolean, rememberForSession?: boolean): Promise<void>;
+  // ----- v0.8.1: the "Connect a model" screen -----
+  /** why the screen is open (null: closed) */
+  connectOpen: null | "first-run" | "settings" | "menu";
+  /** Closing marks the screen as seen for this project, so it doesn't open on its own again. */
+  setConnectOpen(open: null | "first-run" | "settings" | "menu"): void;
+  ollama: OllamaStatus | null;
+  ollamaLoading: boolean;
+  loadOllama(): Promise<void>;
   editProposal(id: string, draft: string[] | undefined): void;
   rejectProposal(id: string): Promise<void>;
   newThread(): void;
@@ -270,6 +279,9 @@ export const useApp = create<AppState>((set, get) => {
     providers: null,
     providersLoading: false,
     usageLimits: {},
+    connectOpen: null,
+    ollama: null,
+    ollamaLoading: false,
     activeThread: {},
     contextTurn: null,
     theme: readTheme(),
@@ -369,8 +381,26 @@ export const useApp = create<AppState>((set, get) => {
         void call("runs.list", { limit: 200 }).then((runs) => set({ runs }), () => {});
         void get().refreshUsage();
         void get().loadProviders();
+        // v0.8.1: the first time a project opens on the demo model, offer to connect a real one.
+        if (shouldOfferConnect(hello.settings, hello.project.root)) set({ connectOpen: "first-run" });
       } catch (e) {
         set({ bootError: errorText(e) });
+      }
+    },
+
+    setConnectOpen(open) {
+      if (!open) markConnectSeen(get().hello?.project.root);
+      set({ connectOpen: open, ...(open ? { settingsOpen: false } : {}) });
+    },
+
+    async loadOllama() {
+      set({ ollamaLoading: true });
+      try {
+        set({ ollama: await get().call("providers.ollama", {}) });
+      } catch {
+        set({ ollama: null }); // a core before v0.8.1
+      } finally {
+        set({ ollamaLoading: false });
       }
     },
 
