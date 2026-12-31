@@ -54,14 +54,14 @@ function GapAdd({ after }: { after: string }) {
 function TemplateStrip({ after }: { after: string | null }) {
   const templates = useApp((s) => s.templates);
   const load = useApp((s) => s.loadTemplates);
-  const insertMany = useApp((s) => s.insertMany);
+  const insertSection = useApp((s) => s.insertSection);
   useEffect(() => { void load(); }, [load]);
   return (
     <div className="template-strip" data-testid="template-strip">
       <div className="template-strip-head"><Icon name="layers" size={13} /> Start from a template</div>
       <div className="template-grid">
         {(templates ?? []).map((t) => (
-          <button key={t.id} type="button" className="template-card" data-testid="template" onClick={() => void insertMany(after, t.cells)}>
+          <button key={t.id} type="button" className="template-card" data-testid="template" onClick={() => void insertSection(after, t.cells)}>
             <span className="template-title">{t.title}</span>
             <span className="template-desc"><InlineCode text={t.description} /></span>
             <span className="template-meta">{t.cells.length} cells</span>

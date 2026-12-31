@@ -51,7 +51,8 @@ export function vegaConfig() {
 export function specToTable(spec: Spec): TableData | null {
   const values = spec.data?.values;
   if (!Array.isArray(values) || !values.length) return null;
-  const names = [...new Set(values.flatMap((r) => Object.keys(r)))];
+  // Fields Ekara adds for drawing (e.g. `__ekara_text_color`, the heatmap label ink) are not data (CV-r5b).
+  const names = [...new Set(values.flatMap((r) => Object.keys(r)))].filter((n) => !n.startsWith("__ekara"));
   return {
     shape: [values.length, names.length],
     columns: names.map((n) => ({ name: n, dtype: values.every((r) => r[n] === null || typeof r[n] === "number") ? "float64" : "object" })),

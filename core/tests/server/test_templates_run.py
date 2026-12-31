@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 from ekara_core.project.service import ProjectService
 
-from ..test_chart_compiles import COMPILE_JS, VEGA_LITE
+from ..test_chart_compiles import COMPILE_JS, VEGA_LITE, assert_bars_from_zero
 from .rpcclient import Connected
 
 pytestmark = pytest.mark.kernel
@@ -157,6 +157,18 @@ def test_every_template_runs_and_shows_the_right_numbers(project, tmp_path_facto
 
     _assert_compile(tmp_path_factory.mktemp("vl") / "compile.mjs",
                     [("evaluate", heat), ("explore", hist[0]), ("report", rep_chart[0])])
+    # Every bar or histogram any template draws grows from zero (MLE-r5b-01): compiled by
+    # the app's vega-lite, each bar has a second edge at 0 or on a scale that includes 0.
+    bars = [(f"{tid} chart {i}", spec) for tid, outs in by_tpl.items()
+            for i, spec in enumerate(_charts(outs)) if _is_bar(spec)]
+    assert {label.split()[0] for label, _ in bars} >= {"explore", "report"}
+    assert_bars_from_zero(tmp_path_factory.mktemp("vl") / "baseline.mjs", bars)
+
+
+def _is_bar(spec: dict) -> bool:
+    units = [spec] + list(spec.get("layer", []))
+    return any((u.get("mark", {}).get("type") if isinstance(u.get("mark"), dict) else u.get("mark")) == "bar"
+               for u in units)
 
 
 def _assert_compile(script, specs: list[tuple[str, dict]]) -> None:

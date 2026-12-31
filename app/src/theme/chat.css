@@ -120,7 +120,9 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .ctx-meter.warn { color: var(--ek-stale); }
 .ctx-meter.warn .ring-fg { stroke: var(--ek-stale); }
 .vision-tag { margin-left: 6px; font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 4px; background: var(--ek-accent-soft); color: var(--ek-accent-text); }
-.thread-btn { flex: 1; min-width: 0; justify-content: flex-start; }
+/* DES-r3-15: the thread title takes the room it needs (the spacer after it gives way), and its chevron never shrinks to a dot. */
+.thread-btn { flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
+.thread-btn > svg { flex: none; }
 .thread-btn .thread-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .menu.wrap { max-width: 420px; }
 .menu.wrap .menu-item { height: auto; min-height: 28px; padding: 5px 8px; white-space: normal; line-height: 1.35; }
