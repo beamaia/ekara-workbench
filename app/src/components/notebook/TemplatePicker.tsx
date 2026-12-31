@@ -10,28 +10,9 @@ export function TemplatePicker() {
   const picker = useApp((s) => s.templatePicker);
   const close = () => useApp.getState().setTemplatePicker(null);
   const templates = useApp((s) => s.templates);
-  const insertMany = useApp((s) => s.insertMany);
+  const insertSection = useApp((s) => s.insertSection);
   if (!picker) return null;
-  const add = (cells: { kind: "python" | "sql" | "markdown"; source: string }[]) => { close(); void addTo(picker.after, cells); };
-  // DA-r5 minor 7: on a new notebook, whose only cell is the empty starter, the section replaces that cell
-  // rather than leaving an empty cell above it. Checked after the insert (which saves pending typing first).
-  const addTo = async (after: string | null, cells: { kind: "python" | "sql" | "markdown"; source: string }[]) => {
-    const before = useApp.getState();
-    const p = before.activePath;
-    const only = p ? before.notebooks[p]?.cells : undefined;
-    const starterId = only?.length === 1 ? only[0].id : null;
-    const made = await insertMany(after, cells);
-    if (!made || !p || !starterId) return;
-    const s = useApp.getState();
-    const n = s.notebooks[p];
-    const starter = n?.cells.find((c) => c.id === starterId);
-    if (!n || !starter || starter.kind === "markdown" || starter.source.trim() || (n.outputs[starterId]?.length ?? 0) > 0 || n.cells.length !== made.length + 1) return;
-    try {
-      await s.call("cell.delete", { path: p, id: starterId });
-      await s.reloadNotebook(p);
-      if (useApp.getState().activePath === p) useApp.setState({ selectedCell: made[0].id, editingCell: null });
-    } catch { /* the starter stays; nothing lost */ }
-  };
+  const add = (cells: { kind: "python" | "sql" | "markdown"; source: string }[]) => { close(); void insertSection(picker.after, cells); };
   return (
     <Dialog title="Add a section" onClose={close} width={640}>
       <div className="template-grid picker" data-testid="template-picker">

@@ -104,6 +104,8 @@ export interface AppState extends Data {
   moveSection(sectionId: string, dir: -1 | 1): Promise<void>;
   deleteSection(sectionId: string): Promise<void>;
   insertMany(after: string | null, cells: { kind: CellKind; source: string; meta?: Record<string, string> }[], path?: string): Promise<Cell[] | null>;
+  /** A template or blank section; on a new notebook it replaces the empty, unedited starter cell (DA-r5 minor 7). */
+  insertSection(after: string | null, cells: { kind: CellKind; source: string }[]): Promise<Cell[] | null>;
   /** Re-reads a notebook from the core (after block operations), keeping the selection. */
   reloadNotebook(path: string): Promise<void>;
   templates: Template[] | null;
@@ -550,6 +552,27 @@ export const useApp = create<AppState>((set, get) => {
       await get().reloadNotebook(p);
       if (r.cells[0] && get().activePath === p) set({ selectedCell: r.cells[0].id, editingCell: null });
       return r.cells;
+    },
+    async insertSection(after, cells) {
+      // On a new notebook, whose only cell is the empty starter, the section replaces that cell rather than
+      // leaving an empty "not run" cell above it. Checked after the insert, which saves pending typing first.
+      const before = get();
+      const p = before.activePath;
+      const only = p ? before.notebooks[p]?.cells : undefined;
+      const starterId = only?.length === 1 ? only[0].id : null;
+      const made = await get().insertMany(after, cells);
+      if (!made || !p || !starterId) return made;
+      const n = get().notebooks[p];
+      const starter = n?.cells.find((c) => c.id === starterId);
+      const unedited = !!starter && starter.kind !== "markdown" && !starter.source.trim() && !(n!.outputs[starterId]?.length)
+        && !n!.lastRuns?.[starterId] && (n!.states[starterId] ?? "never_run") === "never_run";
+      if (!n || !unedited || n.cells.length !== made.length + 1) return made;
+      try {
+        await get().call("cell.delete", { path: p, id: starterId });
+        await get().reloadNotebook(p);
+        if (get().activePath === p) set({ selectedCell: made[0].id, editingCell: null });
+      } catch { /* the starter stays; nothing lost */ }
+      return made;
     },
     async reloadNotebook(path) {
       const view = await guard(get().call("notebook.open", { path }), `Could not reload ${path}`);

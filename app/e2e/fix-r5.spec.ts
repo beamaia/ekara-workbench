@@ -336,3 +336,116 @@ test("design r3: toolbar, gutter, headers, outline, flyout, figure, 1024 (dark a
   }
   await theme(page, "dark");
 });
+
+// ---------------- Round 5b ----------------
+
+function ordersCsv(): string {
+  // order_id is an ID (monotonic, unique), tenure a whole number 1..72, amount a float, target a 0/1 label.
+  let s = "order_id,tenure,amount,target\n";
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  for (let i = 0; i < 600; i++) {
+    const tenure = 1 + Math.floor(rnd() * 72);
+    const amount = (20 + rnd() * 300 + tenure * 2).toFixed(2);
+    const target = rnd() < (tenure < 20 ? 0.6 : 0.15) ? 1 : 0;
+    s += `${1000 + i},${tenure},${amount},${target}\n`;
+  }
+  return s;
+}
+
+async function barBoxes(chart: import("@playwright/test").Locator) {
+  await expect(chart.locator(".vega-host svg")).toBeVisible({ timeout: 60_000 });
+  return chart.locator(".vega-host svg .mark-rect path").evaluateAll((els) => els.map((e) => {
+    const r = e.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, h: r.height, w: r.width };
+  }));
+}
+
+test("r5b: the template strip replaces the starter; Explore draws bars from zero; Evaluate's Show data has no internal columns", async ({ page }) => {
+  mkdirSync(join(server.project, "data"), { recursive: true });
+  writeFileSync(join(server.project, "data", "orders.csv"), ordersCsv());
+  await page.goto(server.url);
+  await page.getByTestId("new-notebook").click();
+  await page.getByTestId("new-notebook-input").fill("eda.py");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("notebook-path")).toHaveText("eda.py");
+  // DA-r5 minor 7 (r5b: NOT FIXED from the strip): the strip's template replaces the empty starter cell.
+  await page.getByTestId("template-strip").getByTestId("template").filter({ hasText: "Load data" }).click();
+  await expect.poll(() => page.getByTestId("cell").first().getAttribute("class")).toContain("section-head");
+  await expect.poll(() => fileOf("eda.py").includes("PATH =")).toBe(true);
+  expect(fileOf("eda.py").split("# %%").filter((c) => /^ id=\w+\s*$/.test(c.trim()) || c.trim() === "").length).toBeLessThanOrEqual(1);
+  for (const name of ["Explore", "Train a model", "Evaluate"]) {
+    await page.getByTestId("add-section").click();
+    await page.getByTestId("template-picker").getByTestId("template").filter({ hasText: name }).click();
+    await expect(header(page, name === "Explore" ? "Explore \\(EDA\\)" : name)).toBeVisible();
+  }
+  // DES-r4-01: a title takes no more room than its words (the 8ch floor made "Explore" leave a gap).
+  const slack = await page.locator(".section-title").evaluateAll((els) => els.map((e) => {
+    const r = document.createRange(); r.selectNodeContents(e);
+    return [e.textContent, e.getBoundingClientRect().width - r.getBoundingClientRect().width];
+  }));
+  for (const [title, extra] of slack) expect(extra, String(title)).toBeLessThan(2);
+  // DA-r5b N3: a selected level-2 header with body text keeps clear of its selection ring.
+  const head = page.locator("[data-testid=cell].section-head.lvl-2").filter({ hasText: "Train a model" }).first();
+  await head.locator(".cell-md").click();
+  await expect(head).toHaveClass(/selected/);
+  const gap = await head.evaluate((cell) => {
+    const ring = cell.querySelector(".cell-main")!.getBoundingClientRect();
+    const text = cell.querySelector(".cell-md")!.getBoundingClientRect();
+    return text.left - (ring.left - 10);
+  });
+  expect(gap).toBeGreaterThanOrEqual(8);
+  const hb = (await head.boundingBox())!;
+  await page.screenshot({ path: join(OUT, "r5b-section-selected-dark.png"), clip: { x: hb.x - 20, y: hb.y - 12, width: hb.width + 40, height: hb.height + 24 } });
+  await page.getByRole("button", { name: "Run all" }).click();
+  const charts = page.getByTestId("vega-chart");
+  await expect(charts).toHaveCount(2, { timeout: 120_000 });
+  // MLE-r5b-01: bars, not dashes: every bar ends on one baseline, and the tallest is far taller than 5 px.
+  const hist = charts.first();
+  await expect(hist).toContainText("Distribution of tenure");
+  await page.waitForTimeout(500);
+  const all = await barBoxes(hist);
+  const boxes = all.filter((b) => b.h > 0);
+  expect(all.every((b) => b.w > 5)).toBe(true); // every bar has a width (a stacked, rounded bar once drew with none)
+  expect(boxes.length).toBeGreaterThan(10);
+  const base = Math.max(...boxes.map((b) => b.bottom));
+  for (const b of boxes) expect(Math.abs(b.bottom - base)).toBeLessThan(1.5);
+  expect(Math.max(...boxes.map((b) => b.h))).toBeGreaterThan(60);
+  // MLE-r5b-02: tenure is a whole number 1..72: 24 bins of 3, not a 30-bin sawtooth.
+  expect(all.length).toBe(24);
+  await expect(hist).toContainText("bins of 3");
+  // CV-r5b minor: Show data on the confusion matrix lists data columns only.
+  const cm = charts.nth(1);
+  await expect(cm).toContainText("Confusion matrix");
+  await cm.getByRole("button", { name: /Show data/ }).click();
+  const heads = await cm.locator("[role=columnheader] .gh-label").allInnerTexts();
+  expect(heads).toEqual(expect.arrayContaining(["actual", "predicted", "count"]));
+  expect(heads.join(" ")).not.toContain("__ekara");
+  for (const t of ["dark", "light"] as const) {
+    await theme(page, t);
+    await hist.scrollIntoViewIfNeeded();
+    await hist.screenshot({ path: join(OUT, `r5b-explore-${t}.png`) });
+    await cm.scrollIntoViewIfNeeded();
+    await cm.screenshot({ path: join(OUT, `r5b-evaluate-${t}.png`) });
+  }
+  await theme(page, "dark");
+});
+
+test("r5b (MLE minor 1): the toolbar's blur is applied in Chromium, not only the -webkit- form", async ({ page }) => {
+  await openNb(page, "eda.py");
+  const bf = await page.locator(".nb-toolbar").evaluate((el) => getComputedStyle(el).backdropFilter);
+  expect(bf).toContain("blur(16px)");
+  expect(bf).toContain("saturate");
+});
+
+test("r5b (DES-r3-15): the agent header shows the thread title, and its chevron keeps its size", async ({ page }) => {
+  await openNb(page, "eda.py");
+  await page.getByTestId("composer").fill("What does this data look like?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("turn").last().getByTestId("turn-footer")).toBeVisible({ timeout: 30_000 });
+  const btn = page.getByTestId("thread-picker");
+  await expect(btn).toBeVisible();
+  const svg = await btn.locator("svg").last().boundingBox();
+  expect(svg!.width).toBeGreaterThanOrEqual(10);
+  await page.locator(".chat .panel-head").screenshot({ path: join(OUT, "r5b-agent-head-dark.png") });
+});
