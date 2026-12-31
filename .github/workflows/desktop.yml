@@ -32,6 +32,7 @@ jobs:
             target: aarch64-apple-darwin
             uv_asset: uv-aarch64-apple-darwin.tar.gz
             bundles: app,dmg
+            mac_arch: arm64
             native: true
           # Intel Macs: cross-compiled on the Apple Silicon runner (the macos-13 Intel image has
           # been retired by GitHub). The bundled uv is the x86_64 release binary.
@@ -40,6 +41,7 @@ jobs:
             target: x86_64-apple-darwin
             uv_asset: uv-x86_64-apple-darwin.tar.gz
             bundles: app,dmg
+            mac_arch: x86_64
             native: false
           - name: windows-x64
             os: windows-latest
@@ -110,7 +112,8 @@ jobs:
           if command -v sha256sum >/dev/null; then actual=$(sha256sum "${{ matrix.uv_asset }}" | cut -d' ' -f1); else actual=$(shasum -a 256 "${{ matrix.uv_asset }}" | cut -d' ' -f1); fi
           test "$expected" = "$actual" || { echo "checksum mismatch for ${{ matrix.uv_asset }}"; exit 1; }
           case "${{ matrix.uv_asset }}" in
-            *.zip) unzip -q "${{ matrix.uv_asset }}" ;;
+            # Git Bash on Windows has no unzip, and its GNU tar cannot read zip files.
+            *.zip) pwsh -NoProfile -Command "Expand-Archive -Path '${{ matrix.uv_asset }}' -DestinationPath . -Force" ;;
             *) tar xzf "${{ matrix.uv_asset }}" ;;
           esac
           uv_bin=$(find "$dir" -type f \( -name uv -o -name uv.exe \) | head -1)
@@ -166,7 +169,12 @@ jobs:
           app=$(find desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos -name '*.app' -maxdepth 1 | head -1)
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E 'Signature|Identifier|Format'
-          lipo -archs "$app/Contents/MacOS/ekara-desktop" "$app/Contents/Resources/bin/uv"
+          # Both the app binary and the bundled uv must be built for this target's architecture.
+          for bin in "$app/Contents/MacOS/ekara-desktop" "$app/Contents/Resources/bin/uv"; do
+            archs=$(lipo -archs "$bin")
+            echo "$bin: $archs"
+            test "$archs" = "${{ matrix.mac_arch }}" || { echo "expected ${{ matrix.mac_arch }}"; exit 1; }
+          done
 
       - name: Smoke test (Linux, Xvfb)
         if: runner.os == 'Linux'
