@@ -139,3 +139,25 @@ def test_small_counts_of_app_objects_are_not_figures():
     _, uncited = verify("I proposed 1 cell and 2 new proposals; 3 files changed. "
                         "Revenue grew by 12 and 250 cells were dropped.", "", get)
     assert uncited == ["12", "250"]
+
+
+def test_reference_to_a_failed_run_without_a_figure_is_neutral():
+    """DA-r5 minor 2: "Explore finished (error) ⟦run:…⟧" claims no number, so it is a
+    valid reference to that run, marked with its status, not an invalid citation."""
+    c = "c" * 32
+    cites, uncited = verify(f"Explore finished (error) ⟦run:{c}⟧.", "", get)
+    assert cites == [{"marker": f"⟦run:{c}⟧", "run_id": c, "figure": "", "valid": True,
+                      "run_status": "error"}]
+    assert uncited == []
+    # a number claimed from a failed run is still invalid
+    cites, _ = verify(f"It found 5 ⟦run:{c}⟧.", "", get)
+    assert cites[0]["valid"] is False and cites[0]["reason"] == "run status is error"
+
+
+def test_scientific_notation_is_one_figure():
+    """DA-r5 minor 3: 1.198e+06 is one figure, checked at its own precision."""
+    runs = {"e" * 32: ({"status": "ok"}, [{"output_type": "stream", "text": "1198386.5\n"}])}
+    cites, uncited = verify(f"The total is 1.198e+06 ⟦run:{'e' * 32}⟧, not 2.5E-3.", "", runs.get)
+    assert [(x["figure"], x["valid"]) for x in cites] == [("1.198e+06", True)]
+    assert uncited == ["2.5E-3"]
+    assert not figure_in_outputs("1.21e+06", runs["e" * 32][1])

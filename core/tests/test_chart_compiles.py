@@ -47,6 +47,8 @@ def all_specs():
         specs.append((f"matrix {kwargs}", ext.chart(m, **kwargs).to_dict()))
     for mark, color in itertools.product(["line", "point", "bar", "area"], [None, "g", "y"]):
         specs.append((f"series {mark} {color}", ext.chart(s, mark=mark, x="x", y="y", color=color).to_dict()))
+    ints = pd.DataFrame({"a": [0, 0, 1, 1], "b": [0, 1, 0, 1], "n": [9, 1, 2, 8]})
+    specs.append(("integer heatmap", ext.chart(ints, mark="rect", x="b", y="a", color="n", text=True).to_dict()))
     specs.append(("titled heatmap", ext.chart(m, mark="rect", x="p", y="t", color="n", text=True,
                                               title="Confusion").to_dict()))
     specs.append(("typed shorthand", ext.chart(m, mark="bar", x="p:N", y="n:Q", color="g:N").to_dict()))
@@ -145,3 +147,15 @@ def test_sort_applies_to_bars_on_nominal_axes_only():
     assert "sort" not in ext.chart(df, mark="point", x="c", y="v").to_dict()["encoding"]["x"]
     labelled = ext.chart(df, mark="bar", x="c", y="v", color="v", text=True).to_dict()
     assert labelled["encoding"]["x"]["sort"] == "-y"  # shared by both layers
+
+
+def test_heatmap_with_integer_labels_uses_discrete_axes():
+    """MLE-r5-01: integer class labels on a rect heatmap are categories, not a 0..1 scale."""
+    m = pd.DataFrame({"actual": [0, 0, 1, 1], "predicted": [0, 1, 0, 1], "count": [9, 1, 2, 8]})
+    spec = ext.chart(m, mark="rect", x="predicted", y="actual", color="count", text=True).to_dict()
+    assert spec["encoding"]["x"]["type"] == "ordinal" and spec["encoding"]["y"]["type"] == "ordinal"
+    # an explicit type still wins, and other marks keep numbers quantitative
+    spec = ext.chart(m, mark="rect", x="predicted:Q", y="actual", color="count").to_dict()
+    assert spec["encoding"]["x"]["type"] == "quantitative"
+    assert ext.chart(m, mark="point", x="predicted", y="actual").to_dict()["encoding"]["x"]["type"] == "quantitative"
+    assert spec["encoding"]["color"]["type"] == "quantitative"

@@ -11,6 +11,7 @@ TABLE_MIME = "application/vnd.ekara.table+json"
 ROWCOUNT_MIME = "application/vnd.ekara.rowcount+json"
 VEGA_MIME = "application/vnd.vegalite.v5+json"
 PROFILE_MIME = "application/vnd.ekara.profile+json"
+FRAMES_MIME = "application/vnd.ekara.frames+json"
 
 
 @cache
@@ -22,6 +23,7 @@ def loader_code() -> str:
         "    m = types.ModuleType('ekara_kernel_ext')\n"
         "    m.__file__ = '<ekara_kernel_ext>'\n"
         f"    exec(compile({src!r}, '<ekara_kernel_ext>', 'exec'), m.__dict__)\n"
+        f"    m.FONT_DIR = {str(Path(__file__).parent / 'fonts')!r}\n"
         "    sys.modules['ekara_kernel_ext'] = m\n"
         "    m.install(get_ipython())\n"
         "__ekara_load()\n"

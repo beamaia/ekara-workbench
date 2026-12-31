@@ -561,6 +561,16 @@ class ProjectService:
         self._changed(doc)
         return {"cells": [cell_dict(c) for c in inserted], "revision": doc.revision}
 
+    def rpc_cells_restore(
+        self, path: str, cells: list[dict[str, Any]], after: str | None = None
+    ) -> dict[str, Any]:
+        """Undo of `section.delete` and `cell.delete` (v0.7.1): the deleted cells come
+        back with their ids, so their outputs and run states apply again."""
+        doc = self.document(path)
+        restored = doc.restore_cells(after, cells)
+        self._changed(doc)
+        return {"cells": [cell_dict(c) for c in restored], "revision": doc.revision}
+
     def rpc_templates_list(self) -> list[dict[str, Any]]:
         from ekara_core.templates import list_templates
 
@@ -676,6 +686,30 @@ class ProjectService:
         if last.get("session_id") and last["session_id"] != ex.kernel.session_id:
             return None
         return ex
+
+    def kernel_frames(self, rel: str) -> tuple[list[dict[str, Any]] | None, str]:
+        """The DataFrames bound to variables in the notebook's kernel (CV-r5 M3), and the
+        kernel's condition: "ok", "not running" or "busy". Never starts a kernel and
+        never waits behind running cells."""
+        from ekara_core.kernel_ext import FRAMES_MIME
+
+        ex = self.existing_executor(rel)
+        if ex is None or not ex.kernel.is_alive():
+            return None, "not running"
+        if ex.busy():
+            return None, "busy"
+        if not getattr(ex, "ext_loaded", False):
+            return None, "not running"
+        code = "__import__('ekara_kernel_ext').frames()"
+        try:
+            r = ex.call(lambda k: k.execute(code, timeout=10, store_history=False), timeout=15)
+        except (TimeoutError, RuntimeError):
+            return None, "busy"
+        for out in r.outputs:
+            payload = out.get("data", {}).get(FRAMES_MIME)
+            if isinstance(payload, dict) and isinstance(payload.get("frames"), list):
+                return payload["frames"], "ok"
+        return None, "busy"
 
     @staticmethod
     def _sample_frame(table: dict):

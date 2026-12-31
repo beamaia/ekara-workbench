@@ -154,3 +154,20 @@ def test_scratch_cleanup(tmp_path):
         assert [s["session"] for s in svc.files.scratch()] == ["keep"]
     finally:
         svc.close()
+
+
+def test_collapsed_listing_has_current_sizes(tmp_path):
+    """CV-r5 minor 4, MLE-r5 minor 3: the Files panel showed the size at creation (a new
+    notebook stayed "16 B"). The collapsed listing carries each file's size now."""
+    svc = ProjectService(tmp_path, start_watcher=False)
+    try:
+        with Connected(svc) as rpc:
+            rpc.call("notebook.create", {"path": "kb.py"})
+            rpc.call("cell.insert", {"path": "kb.py", "kind": "python", "source": "x = 1\n" * 40})
+            rpc.call("notebook.save", {"path": "kb.py"})
+            listed = {e["path"]: e for e in rpc.call("files.list", {"collapse": True})}
+        on_disk = (tmp_path / "kb.py").stat().st_size
+        assert on_disk > 100
+        assert listed["kb.py"]["current_size"] == on_disk
+    finally:
+        svc.close()

@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.7)
+# Ekara v1 RPC contract (v0.7.1)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -51,7 +51,8 @@ Extra output MIME types, produced by the kernel extension:
 | `cells.insert_many` | `{path, after: string\|null, cells: {kind, source, meta?}[]}` | `{cells: Cell[], revision}` (v0.7: one revision, one autosave, one undo step; up to 500 cells) |
 | `section.run` | `{path, section_id, stop_on_error?: boolean}` | `{job_id}` (v0.7: the section's code cells, children included, in document order; `stop_on_error` defaults to `true`) |
 | `section.move` | `{path, section_id, after: string\|null}` | `{revision}` (v0.7: the whole block, children included, after cell `after` or to the top; moving it into itself is `-32602`) |
-| `section.delete` | `{path, section_id}` | `{revision, deleted: Cell[]}` (v0.7: keep `deleted` for Undo via `cells.insert_many`) |
+| `section.delete` | `{path, section_id}` | `{revision, deleted: Cell[]}` (v0.7: keep `deleted` for Undo; v0.7.1: Undo is `cells.restore`) |
+| `cells.restore` | `{path, after: string\|null, cells: Cell[]}` | `{cells: Cell[], revision}` (v0.7.1: the Undo of `section.delete` and `cell.delete`; the cells come back with their own ids, so outputs, run states and the file's bytes are as before; an id already in the notebook is `conflict`, and nothing is inserted) |
 | `templates.list` | – | `[{id, title, description, cells: {kind, source}[]}]` (v0.7: the bundled section templates) |
 | `notebook.save` | `{path}` | `{revision}` (edits also autosave, debounced ≤ 1 s) |
 | `cell.run` | `{path, ids: string[]}` | `{job_id}` (queued; progress via events) |
@@ -191,7 +192,7 @@ interface FileEvent { file_event_id: string; ts: string; op: "create"|"modify"|"
   count?: number; first_ts?: string    // v0.2: repeated writes in one run are one event
   first_op?: "create"|"modify"|"move"|"delete"|"restore" }   // v0.3: op of the first raw event
 
-interface Citation { marker: string; run_id: string; figure: string; valid: boolean; reason?: string }
+interface Citation { marker: string; run_id: string; figure: string; valid: boolean; reason?: string; run_status?: string }   // v0.7.1 run_status
 
 interface Proposal {
   proposal_id: string; turn_id: string; thread_id: string; notebook: string
@@ -225,6 +226,18 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.7.1 (review round 5 fixes; additive)
+
+- **`cells.restore {path, after, cells: Cell[]}` → `{cells, revision}`** is the Undo of `section.delete` and `cell.delete`. The cells come back in order after `after` (or at the top) with their own ids, kind, source and meta, as one revision. Each cell's last run then applies again, so its outputs, run state and the section's summary are as before the delete, and the saved `.py` has the same bytes. An id already in the notebook is `conflict` (nothing is inserted); an invalid id is `-32602`. Refused on a read-only `.ipynb`. `cells.insert_many` is still the way to insert new cells (templates, plans).
+- **Plans.** Each section of `agent.plan`, `Plan.sections` and `TurnSummary.plans[].sections` gains `defines: string[]` (names its cells bind) and `uses: string[]` (names it reads that another section of the plan binds). The UI warns when a kept section uses a name that only a left-out section defines. `proposal.updated` for a plan also carries `accepted_section_cells: {[section_key]: string[]}` (heading included), so a client can show which accepted sections ran.
+- **Plan continuation.** The message lists, per accepted section, its last run and `"; k of n cells ran"` when the run stopped inside it, or `not run (n cells; the run stopped at the error in <section>)`. The mock's answer ends with `Not run: <section> (n cells), because the run stopped at the error in <section>.`
+- **Citations.** `Citation` gains `run_status?: string`, set when the cited run did not finish `ok`. A marker with no figure before it is a reference: it is valid whenever the run exists (a failed run reads as a neutral reference, not as a fault). A figure claimed from a failed run is still invalid. Scientific notation (`1.198e+06`) is one figure, matched at its own precision (here, to the thousands).
+- **`notebook_read` (model-facing).** `dataframes` lists every DataFrame bound to a variable in the notebook's kernel (`in_kernel: true`, with `shape`, `columns` and the defining `cell_id`), then named table outputs the kernel no longer holds (`in_kernel: false`). When the kernel is not running or busy, the list comes from outputs only and the result carries `kernel` and a `note`. The mock plans on a frame the kernel holds (`df` first), and creates a small `df` only when the kernel holds none.
+- **`files.list {collapse: true}`** entries carry `current_size` (bytes now) for files that exist: Ekara's own notebook saves are not file events, so `size` (at the event) could be the size at creation.
+- **Charts.** On a `mark="rect"` heatmap, a numeric `x` or `y` without an explicit type is ordinal (integer class labels are categories); `:Q` still forces quantitative.
+- **matplotlib.** The Night-shift style adds UI type sizes (title 12 semi-bold, labels 10, ticks 9) and registers the bundled Geist (OFL, `kernel_ext/fonts/`). A matplotlibrc of the user's own (`MATPLOTLIBRC`, or one matplotlib finds) now wins key by key: the keys it sets are kept and Ekara's style fills in the rest. `EKARA_MPL_STYLE=off` still opts out.
+- **Templates.** Evaluate builds the confusion matrix with scikit-learn over every test row (it asserts the total) and draws it on ordinal axes. Explore draws a 30-bin histogram of the first informative numeric column (not constant, not an ID). Train a model leaves ID columns out of the features. Report leaves IDs and constants out of the summary and charts rows per `TARGET` class.
 
 ## Changes in v0.7 (sections and agent plans, design doc 15)
 

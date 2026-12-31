@@ -12,9 +12,10 @@ never makes a network call:
 4. Plans (design doc 15): when the message asks for a "plan", an "outline" or "step by
    step", or names two or more of load / clean / explore / model / evaluate / report,
    it calls `notebook_read`, then `propose_plan` with three sections on `df` (or the
-   first named DataFrame): "Load and check" (`df.info()`), "Explore" (`df.describe()`)
-   and "Summarise" (`len(df)`). On the plan's continuation it reads each section's
-   run and answers with one cited figure per section.
+   first DataFrame the kernel holds; a small `df` only when it holds none): "Load and
+   check" (`df.info()`), "Explore" (`df.describe()`) and "Summarise" (`len(df)`). On
+   the plan's continuation it reads each section's run, answers with one cited figure
+   per section, and names the sections that did not run.
 """
 
 from __future__ import annotations
@@ -59,7 +60,8 @@ def _fmt(n: Any) -> str:
     if isinstance(n, float) and n.is_integer():
         return str(int(n))
     if isinstance(n, float):
-        return f"{n:.4g}"
+        # Plain digits, never scientific notation (DA-r5): 1198386.5, 0.7071.
+        return f"{n:.1f}" if abs(n) >= 1000 else f"{n:.4g}"
     return str(n)
 
 
@@ -134,7 +136,8 @@ class MockProvider:
             return self._tool("notebook_read", {}), "tool_use"
         if last_tool == "notebook_read":
             frames = (last_result or {}).get("dataframes", []) if isinstance(last_result, dict) else []
-            named = [f["name"] for f in frames if f.get("name")]
+            # Frames the kernel holds; one known only from an old output is not there to use.
+            named = [f["name"] for f in frames if f.get("name") and f.get("in_kernel", True)]
             if planning:
                 return self._tool("propose_plan", _mock_plan(named)), "tool_use"
             source = f"{named[0]}.describe()" if named else 'print("hello from mock")'
@@ -168,26 +171,35 @@ class MockProvider:
         lines = _PLAN_LINE.findall(user_text)
         if "cell_read_output" not in calls:
             if not lines:
-                return [{"type": "text", "text": "No section of the plan ran."}], "end_turn"
+                skipped = " ".join(f"Not run: {t} ({c}), because {w}."
+                                   for t, c, w in _NOT_RUN_LINE.findall(user_text))
+                return [{"type": "text", "text": ("No section of the plan ran. " + skipped).strip()}], "end_turn"
             blocks: list[dict] = []
-            for _title, cell_id, _run, _status in lines:
+            for _title, cell_id, _run, _status, _partial in lines:
                 blocks += self._tool("cell_read_output", {"cell_id": cell_id})
             return blocks, "tool_use"
         by_run = {r.get("run_id"): r for r in results if isinstance(r, dict) and r.get("run_id")}
         parts = []
-        for title, _cell_id, run_id, status in lines:
+        for title, _cell_id, run_id, status, partial in lines:
             res = by_run.get(run_id, {})
             value = _figure(res) if status == "ok" else None
             if value is None:
                 parts.append(f"{title} finished ({status}) ⟦run:{run_id}⟧.")
             else:
                 parts.append(f"{title}: {_fmt(value)} ⟦run:{run_id}⟧.")
+            if partial:
+                parts.append(f"In {title}, only {partial}.")
+        for title, cells, why in _NOT_RUN_LINE.findall(user_text):
+            parts.append(f"Not run: {title} ({cells}), because {why}.")
         return [{"type": "text", "text": " ".join(parts)}], "end_turn"
 
 
 _PLAN_WORDS = ("plan", "outline", "step by step")
 _STAGES = ("load", "clean", "explor", "model", "evaluat", "report")
-_PLAN_LINE = re.compile(r"^- (.+?): (c[0-9a-f]{6}) → run ([0-9a-f]{8,64}) \((\w+)\)$", re.MULTILINE)
+_PLAN_LINE = re.compile(
+    r"^- (.+?): (c[0-9a-f]{6}) → run ([0-9a-f]{8,64}) \((\w+)\)(?:; (\d+ of \d+ cells ran))?$",
+    re.MULTILINE)
+_NOT_RUN_LINE = re.compile(r"^- (.+?): not run \((\d+ cells?); (the run stopped .+)\)$", re.MULTILINE)
 
 
 def _wants_plan(request: str) -> bool:

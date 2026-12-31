@@ -284,7 +284,17 @@ class FileActivity:
                     if str(first) <= str(agg["first_ts"]):
                         agg["first_ts"] = first
                         agg["first_op"] = first_op
-            evs = list(by_path.values())
+            evs = list(by_path.values())[:limit] if limit is not None else list(by_path.values())
+            # The size now, not the size at the event (CV-r5, MLE-r5): Ekara's own
+            # notebook saves are not logged as events, so a new notebook stayed "16 B".
+            for e in evs:
+                if e.get("op") == "delete" or not e.get("path"):
+                    continue
+                try:
+                    e["current_size"] = (self.root / e["path"]).stat().st_size
+                except OSError:
+                    pass
+            return evs
         return evs[:limit] if limit is not None else evs
 
     def event(self, file_event_id: str) -> dict[str, Any] | None:

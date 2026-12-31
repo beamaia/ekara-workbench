@@ -553,6 +553,7 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None,
     data.columns = [_flat(c) for c in data.columns]
     enc = {}
     types_ = {"Q": "quantitative", "N": "nominal", "O": "ordinal", "T": "temporal"}
+    mark_type = mark.get("type") if isinstance(mark, dict) else mark
     for channel, field in (("x", x), ("y", y), ("color", color)):
         if field is None:
             continue
@@ -563,7 +564,12 @@ def chart(df, mark="bar", x=None, y=None, color=None, title=None, text=None,
         if name not in data.columns:
             cols = ", ".join(repr(c) for c in data.columns)
             raise KeyError(f"column {name!r} not in the DataFrame; columns are: {cols}")
-        enc[channel] = {"field": name, "type": types_.get(t.upper(), None) or _vl_type(data[name])}
+        vl_type = types_.get(t.upper(), None) or _vl_type(data[name])
+        if not t and channel in ("x", "y") and mark_type == "rect" and vl_type == "quantitative":
+            # A heatmap's axes are categories: integer class labels would otherwise draw a
+            # continuous 0..1 scale with one solid block (MLE-r5-01). `:Q` still forces it.
+            vl_type = "ordinal"
+        enc[channel] = {"field": name, "type": vl_type}
     for channel, value in encoding.items():
         enc[channel] = value
     _apply_sort(enc, mark, sort, data)
@@ -713,6 +719,29 @@ def digest_frame(name, max_rows=20):
     display({PROFILE_MIME: {"table": table_json(obj, name, max_rows=max_rows)}, "text/plain": ""}, raw=True)
 
 
+# ---- the kernel's DataFrames, for the agent (CV-r5 M3, MLE-r5-04) -----------------------
+
+FRAMES_MIME = "application/vnd.ekara.frames+json"
+
+
+def frames(limit=50):
+    """Every pandas DataFrame bound to a user variable, with its shape and columns.
+    Names starting with "_" and IPython's own variables are left out."""
+    from IPython.display import display
+
+    ip = _state["ip"]
+    hidden = getattr(ip, "user_ns_hidden", {})
+    out = []
+    for name, obj in list(ip.user_ns.items()):
+        if name.startswith("_") or name in hidden or not _is_frame(obj):
+            continue
+        out.append({"name": name, "shape": [int(obj.shape[0]), int(obj.shape[1])],
+                    "columns": [_flat(c) for c in list(obj.columns)[:50]]})
+        if len(out) >= limit:
+            break
+    display({FRAMES_MIME: {"frames": out}, "text/plain": ""}, raw=True)
+
+
 # ---- full-frame slices (data.slice) -----------------------------------------------------
 
 SLICE_MIME = "application/vnd.ekara.slice+json"
@@ -857,6 +886,12 @@ MPL_STYLE = {
     "grid.alpha": 0.25,
     "axes.titleweight": 600,
     "axes.titlelocation": "left",
+    "axes.titlesize": 12,
+    "axes.titlepad": 10,
+    "axes.labelsize": 10,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+    "legend.fontsize": 9,
     "font.size": 10,
     "figure.dpi": 110,
 }
@@ -868,32 +903,44 @@ MPL_COLORS = ["#8b7bff", "#5ec8ff", "#3ddc97", "#f5b74f", "#ff6b7a", "#ff7ab6", 
 
 
 def _apply_mpl_style():
-    """A theme-neutral matplotlib style (DES-r1-04): transparent backgrounds and
-    mid-grey ink that read on light and dark. Only applied when the user has not
-    configured matplotlib (no MATPLOTLIBRC, no matplotlibrc of their own); opt out with
-    EKARA_MPL_STYLE=off or `matplotlib.rcdefaults()` in a cell."""
+    """A theme-neutral matplotlib style (DES-r1-04, DES-r3-07): transparent backgrounds,
+    mid-grey ink that reads on light and dark, the Night-shift palette, and Geist (bundled
+    with Ekara) at UI sizes. A matplotlibrc of the user's own (MATPLOTLIBRC, or one
+    matplotlib finds) keeps every key it sets: Ekara's style only fills in the others.
+    Opt out with EKARA_MPL_STYLE=off or `matplotlib.rcdefaults()` in a cell."""
     import os
 
     if os.environ.get("EKARA_MPL_STYLE", "").strip().lower() in ("0", "off", "false", "no"):
-        return False
-    if os.environ.get("MATPLOTLIBRC") or os.environ.get("MPLRC"):
         return False
     try:
         import matplotlib
     except ImportError:
         return False
     try:
-        bundled = os.path.join(matplotlib.get_data_path(), "matplotlibrc")
-        if os.path.realpath(matplotlib.matplotlib_fname()) != os.path.realpath(bundled):
-            return False  # the user's own matplotlibrc wins
         from cycler import cycler
 
+        user = {}
+        bundled = os.path.join(matplotlib.get_data_path(), "matplotlibrc")
+        fname = matplotlib.matplotlib_fname()
+        if os.path.realpath(fname) != os.path.realpath(bundled):
+            # Only the keys the user's file sets, not the defaults it falls back to.
+            user = dict(matplotlib.rc_params_from_file(fname, fail_on_error=False,
+                                                       use_default_template=False))
+        fonts = globals().get("FONT_DIR")
+        if fonts and os.path.isdir(fonts):
+            from matplotlib import font_manager
+
+            for name in sorted(os.listdir(fonts)):
+                if name.endswith(".ttf"):
+                    font_manager.fontManager.addfont(os.path.join(fonts, name))
         style = dict(MPL_STYLE)
         style["axes.prop_cycle"] = cycler(color=MPL_COLORS)
         sans = [f for f in matplotlib.rcParams["font.sans-serif"] if f not in ("Geist", "Inter")]
         style["font.family"] = ["sans-serif"]
         style["font.sans-serif"] = ["Geist", "Inter", *sans]
         matplotlib.rcParams.update(style)
+        if user:
+            matplotlib.rcParams.update(user)
     except Exception as e:  # noqa: BLE001 - a style must never break the kernel
         _state["last_error"] = repr(e)
         return False
