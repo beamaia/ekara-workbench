@@ -3,9 +3,10 @@ import { create } from "zustand";
 import type { RpcClient } from "../rpc/client";
 import { RpcError } from "../rpc/client";
 import type { CellKind, ConnStatusLike, EventName, Events, Hello, Settings, UsageSummary } from "./types";
-import type { Cell, ColumnProfile, NotebookView, Template } from "../rpc/types";
+import type { Cell, ColumnProfile, NotebookView, ProviderStatus, Template, UsageLimits } from "../rpc/types";
+import { isBilled } from "../lib/usage";
 import { deriveSections, moveTarget } from "../lib/sections";
-import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, planCellOn, planOpen, planSelection, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
+import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, planCellOn, planOpen, permissionStatus, planSelection, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -117,6 +118,16 @@ export interface AppState extends Data {
   /** One `plan.accept` with the whole selection; the plan then ends accepted or partially accepted. */
   acceptPlan(planId: string, opts: { run: boolean }): Promise<void>;
   rejectPlan(planId: string): Promise<void>;
+  // ----- v0.8 (doc 08/08b): the Claude Code driver -----
+  /** providers.list; null until loaded, or when the core predates v0.8 */
+  providers: ProviderStatus[] | null;
+  providersLoading: boolean;
+  /** `refresh` re-runs detection on the core (its result is cached for a minute). */
+  loadProviders(refresh?: boolean): Promise<void>;
+  /** plan limit windows per provider, as the CLI reports them (usage.limits) */
+  usageLimits: Record<string, UsageLimits>;
+  /** Answers a Claude Code permission request (agent.permission_respond). */
+  answerPermission(requestId: string, allow: boolean, rememberForSession?: boolean): Promise<void>;
   editProposal(id: string, draft: string[] | undefined): void;
   rejectProposal(id: string): Promise<void>;
   newThread(): void;
@@ -256,6 +267,9 @@ export const useApp = create<AppState>((set, get) => {
     bootError: null,
     usageToday: 0,
     usageTodayAt: 0,
+    providers: null,
+    providersLoading: false,
+    usageLimits: {},
     activeThread: {},
     contextTurn: null,
     theme: readTheme(),
@@ -295,6 +309,10 @@ export const useApp = create<AppState>((set, get) => {
       set({ client });
       const offAny = client.onAny((method, params) => {
         set((s) => reduce(s, method as EventName, params as Events[EventName]));
+        if (method === "usage.limits") {
+          const e = params as Events["usage.limits"];
+          set((s) => ({ usageLimits: { ...s.usageLimits, [e.provider]: e } }));
+        }
         if (method === "kernel.status") {
           const e = params as Events["kernel.status"];
           if (e.status === "dead" || e.status === "starting") set((s) => ({ kernelEpoch: { ...s.kernelEpoch, [e.path]: (s.kernelEpoch[e.path] ?? 0) + 1 } }));
@@ -350,8 +368,46 @@ export const useApp = create<AppState>((set, get) => {
         void call("files.list", { limit: 5000, collapse: true }).then((list) => set((s) => ({ fileIndex: mergeFileIndex(buildFileIndex(list), s.fileIndex) })), () => {});
         void call("runs.list", { limit: 200 }).then((runs) => set({ runs }), () => {});
         void get().refreshUsage();
+        void get().loadProviders();
       } catch (e) {
         set({ bootError: errorText(e) });
+      }
+    },
+
+    async loadProviders(refresh) {
+      set({ providersLoading: true });
+      try {
+        let providers;
+        try {
+          providers = await get().call("providers.list", refresh ? { refresh: true } : {});
+        } catch (e) {
+          if (!refresh) throw e;
+          providers = await get().call("providers.list", {});
+        }
+        set({ providers });
+        if (providers.some((p) => p.id === "claude-code" && p.available)) {
+          void get().call("usage.limits", { provider: "claude-code" }).then((l) => set((s) => ({ usageLimits: { ...s.usageLimits, [l.provider]: l } })), () => {});
+        }
+      } catch {
+        // A core before v0.8 has no providers.list: no Claude Code card status, nothing else changes.
+        set({ providers: null });
+      } finally {
+        set({ providersLoading: false });
+      }
+    },
+
+    async answerPermission(requestId, allow, rememberForSession) {
+      const pr = get().permissions[requestId];
+      if (!pr || (pr.status !== "pending" && pr.status !== "answering")) return;
+      set((s) => ({ permissions: { ...s.permissions, [requestId]: { ...pr, status: "answering", error: undefined } } }));
+      try {
+        await get().call("agent.permission_respond", { request_id: requestId, allow, ...(allow && rememberForSession ? { remember_for_session: true } : {}) });
+        set((s) => ({ permissions: { ...s.permissions, [requestId]: { ...s.permissions[requestId], status: permissionStatus(allow, allow && rememberForSession) } } }));
+      } catch (e) {
+        const kind = e instanceof RpcError ? e.data?.kind : (e as { kind?: string }).kind;
+        // The turn moved on (interrupted, timed out): the request can't be answered any more.
+        const status = kind === "not_found" || kind === "conflict" ? "expired" : "pending";
+        set((s) => ({ permissions: { ...s.permissions, [requestId]: { ...s.permissions[requestId], status, error: errorText(e) } } }));
       }
     },
 
@@ -989,5 +1045,6 @@ export function applyTheme(t: ThemePref) {
 
 /** Today's spend: the boot summary plus live records since then. */
 export function selectToday(s: AppState): number {
-  return s.usageToday + s.usageLive.reduce((a, r) => a + (r.cost.usd ?? 0), 0);
+  // API-equivalent cost (Claude Code on the user's own plan) is not money Ekara spent, so it isn't "today".
+  return s.usageToday + s.usageLive.reduce((a, r) => a + (isBilled(r) ? r.cost.usd ?? 0 : 0), 0);
 }

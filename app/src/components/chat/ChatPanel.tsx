@@ -13,6 +13,9 @@ import { MenuButton } from "../common/bits";
 import { ProposalView } from "./ProposalView";
 import { PlanView } from "./PlanView";
 import { ContextMeter } from "./ContextMeter";
+import { API_EQ_NOTE } from "../../lib/usage";
+import { CC_ID, CC_LABEL, deniedNotebookWrite, displayToolName, shortPath, toolPath } from "../../lib/claudeCode";
+import type { PermissionData } from "../../store/reducers";
 
 /**
  * A human summary of a tool call's arguments (DES-r1-15). Raw JSON stays in the expanded detail.
@@ -27,24 +30,57 @@ export function toolSummary(_name: string, input: unknown): string {
   }
   if (typeof a.cell_id === "string") return a.cell_id;
   if (typeof a.path === "string") return a.path;
+  // Claude Code tools (v0.8): Read/Write/Edit take file_path, Bash a command, Grep/Glob a pattern.
+  if (typeof a.file_path === "string") return a.file_path;
+  if (typeof a.notebook_path === "string") return a.notebook_path;
+  if (typeof a.command === "string") return a.command.length > 48 ? a.command.slice(0, 48) + "…" : a.command;
+  if (typeof a.pattern === "string") return a.pattern;
   if (typeof a.query === "string") return a.query.length > 40 ? a.query.slice(0, 40) + "…" : a.query;
   const scalars = Object.entries(a).filter(([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean");
   const out = scalars.map(([k, v]) => `${k} ${v}`).join(" · ");
   return out.length > 48 ? out.slice(0, 48) + "…" : out;
 }
 
-function ToolRow({ t }: { t: TurnData["tools"][string] }) {
+function ToolRow({ t, steered, root }: { t: TurnData["tools"][string]; steered?: "proposal" | "plan" | "pending"; root?: string }) {
   const [open, setOpen] = useState(false);
-  const input = toolSummary(t.name, t.input);
+  const raw = toolSummary(t.name, t.input);
+  const input = root ? shortPath(raw, root) : raw;
+  const denied = t.permission?.decision === "denied";
+  const target = toolPath(t.input);
   return (
-    <div className={`tool-row ts-${t.status}`} data-testid="tool-call">
+    <div className={`tool-row ts-${t.status}${denied ? " denied" : ""}`} data-testid="tool-call" data-tool={t.name}>
       <button type="button" className="tool-line" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {t.status === "running" ? <Icon name="restart" size={12} className="spin" /> : t.status === "error" ? <Icon name="alert" size={12} /> : <Icon name="check" size={12} />}
-        <span className="tool-name mono">{t.name}</span>
+        {t.status === "running" ? <Icon name="restart" size={12} className="spin" /> : denied ? <Icon name="shield" size={12} /> : t.status === "error" ? <Icon name="alert" size={12} /> : <Icon name="check" size={12} />}
+        <span className="tool-name mono">{displayToolName(t.name)}</span>
         <span className="tool-in">{input}</span>
-        {t.result_summary && <span className="tool-out">→ {t.result_summary}</span>}
+        {denied ? <span className="tool-out tool-denied" title={t.permission?.reason}>denied{t.permission?.by === "user" ? " by you" : t.permission?.by === "timeout" ? " (no answer)" : t.permission?.by === "interrupt" ? " (stopped)" : ""}</span> : t.result_summary && <span className="tool-out">→ {t.result_summary}</span>}
       </button>
-      {open && <pre className="code-block tool-detail">{JSON.stringify({ input: t.input, status: t.status, result: t.result_summary }, null, 2)}</pre>}
+      {steered && (
+        // 08b: a direct notebook write is refused and the model is steered to a proposal, so it gets reviewed and cited.
+        <div className="tool-note" data-testid="steered-note" role="note">
+          <Icon name="shield" size={11} />
+          <span>Direct write to <span className="mono">{target ? shortPath(target, root) : "the notebook"}</span> denied
+            {steered === "pending" ? <>; Ekara asks for a proposal instead</> : <> → proposed instead{steered === "plan" ? " (as a plan)" : ""}</>}</span>
+        </div>
+      )}
+      {open && <pre className="code-block tool-detail">{JSON.stringify({ input: t.input, status: t.status, result: t.result_summary, ...(t.permission ? { permission: t.permission } : {}) }, null, 2)}</pre>}
+    </div>
+  );
+}
+
+const PERMISSION_STATE: Record<PermissionData["status"], string> = {
+  pending: "waiting for you", answering: "sending…", allowed: "allowed once", allowed_session: "allowed for this session", denied: "denied", expired: "expired",
+};
+
+/** The record of a permission request in the turn; the question itself is the modal prompt (PermissionPrompt). */
+function PermissionRow({ pr, root }: { pr: PermissionData; root?: string }) {
+  const tone = pr.status === "denied" ? "s-error" : pr.status === "allowed" || pr.status === "allowed_session" ? "s-ok" : pr.status === "expired" ? "s-never_run" : "s-stale";
+  return (
+    <div className={`perm-row ps-${pr.status}`} data-testid="permission-row" data-status={pr.status}>
+      <Icon name="shield" size={12} />
+      <span className="tool-name mono">{displayToolName(pr.tool)}</span>
+      <span className="perm-sum">{pr.path ? <span className="mono" title={pr.path}>{shortPath(pr.path, root)}</span> : pr.summary}</span>
+      <span className={`pill ${tone}`}>{pr.status === "expired" && pr.by === "timeout" ? "no answer in time" : pr.status === "expired" && pr.by === "interrupt" ? "turn stopped" : PERMISSION_STATE[pr.status]}</span>
     </div>
   );
 }
@@ -54,7 +90,9 @@ function Footer({ t }: { t: TurnData }) {
   const setBottomTab = useApp((s) => s.setBottomTab);
   const u = sumUsage(t.usage);
   const cites = citationSummary(t.citations, t.uncited);
-  const label = u.label === "estimated" ? "estimated" : u.label === "none" ? "" : u.label;
+  const label = u.label === "estimated" ? "estimated" : u.label === "none" || u.label === "api_equivalent" || u.label === "not_reported" ? "" : u.label;
+  const apiEq = u.apiEquivalentUsd > 0 || u.label === "api_equivalent";
+  const billed = u.label !== "api_equivalent" && u.label !== "not_reported";
   return (
     // Two fixed rows (DES-r1-15): [status · citations · tokens · cost | context] then the model.
     <div className="turn-foot" data-testid="turn-footer">
@@ -63,7 +101,10 @@ function Footer({ t }: { t: TurnData }) {
         {cites && <span className={t.uncited.length || t.citations.some((c) => !c.valid) ? "foot-warn" : "foot-ok"}>{cites}</span>}
         {t.usage.length > 0 && (
           <span className="foot-usage num" title={`input ${u.input} · cache read ${u.cache_read} · cache write ${u.cache_write} · output ${u.output}${u.thinking ? ` (thinking ${u.thinking})` : ""}${u.partial ? " · some counts not reported" : ""}`}>
-            {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out · <b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label}` : ""}
+            {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out
+            {billed && <> · <b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label}` : ""}</>}
+            {u.label === "not_reported" && <span className="foot-apieq"> · cost not reported by Claude Code</span>}
+            {apiEq && <span className="foot-apieq" data-testid="api-equivalent"> · API-equivalent <b>{formatUsd(u.apiEquivalentUsd)}</b> ({API_EQ_NOTE})</span>}
           </span>
         )}
       </span>
@@ -105,6 +146,8 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
   }));
   const proposals = useApp((s) => s.proposals);
   const plans = useApp((s) => s.plans);
+  const permissions = useApp((s) => s.permissions);
+  const root = useApp((s) => s.hello?.project.root);
   const openDrawer = useApp((s) => s.openDrawer);
   const autoRun = useApp((s) => s.settings?.auto_run_accepted);
   const send = useApp((s) => s.sendMessage);
@@ -131,9 +174,17 @@ const Turn = memo(function Turn({ t, isLast }: { t: TurnData; isLast: boolean })
         <div className="msg-cont hint"><Icon name="zap" size={11} /> Continued after accepted cells ran</div>
       )}
       <div className="msg-agent" onClick={onClick}>
-        <div className="msg-meta"><b>agent</b>{!finished && <span className="typing" aria-label="working"><i /><i /><i /></span>}</div>
+        <div className="msg-meta"><b>agent</b>{!finished && <span className="typing" role="status" aria-label="working"><i /><i /><i /></span>}</div>
         {t.items.map((it, i) => {
-          if (it.type === "tool") return t.tools[it.id] ? <ToolRow key={it.id} t={t.tools[it.id]} /> : null;
+          if (it.type === "tool") {
+            const tc = t.tools[it.id];
+            if (!tc) return null;
+            // 08b: a denied notebook write, and what the model did next (a proposal or plan later in the turn).
+            const next = deniedNotebookWrite(tc) ? t.items.slice(i + 1).find((x) => x.type === "proposal" || x.type === "plan") : undefined;
+            const steered = deniedNotebookWrite(tc) ? (next ? (next.type as "proposal" | "plan") : "pending") : undefined;
+            return <ToolRow key={it.id} t={tc} steered={steered} root={root} />;
+          }
+          if (it.type === "permission") return permissions[it.id] ? <PermissionRow key={it.id} pr={permissions[it.id]} root={root} /> : null;
           if (it.type === "proposal") return proposals[it.id] ? <ProposalView key={it.id} p={proposals[it.id]} variant="card" /> : null;
           if (it.type === "plan") return plans[it.id] ? <PlanView key={it.id} pl={plans[it.id]} variant="card" /> : null;
           if (finished && t.answer) return i === lastTextIdx ? <div key={i} className="prose answer" data-testid="answer" dangerouslySetInnerHTML={{ __html: answerHtml }} /> : null;
@@ -226,7 +277,10 @@ function Composer() {
     }
   };
   const provider = settings?.model.split("/")[0] ?? "";
-  const needsKey = provider && provider !== "mock" && provider !== "ollama" && !settings?.providers[provider]?.configured;
+  // Claude Code needs no key: it uses the CLI's own sign-in (08b). It needs the CLI to be installed and signed in.
+  const cc = useApp((s) => s.providers?.find((p) => p.id === CC_ID));
+  const ccNotReady = provider === CC_ID && !!cc && !cc.available;
+  const needsKey = provider && provider !== "mock" && provider !== "ollama" && provider !== CC_ID && !settings?.providers[provider]?.configured;
   return (
     <div className="composer">
       {mention && options.length > 0 && (
@@ -239,7 +293,8 @@ function Composer() {
           ))}
         </div>
       )}
-      {needsKey && <div className="composer-warn"><Icon name="alert" size={12} /> No key for <b>{provider}</b>. Add one in settings, or pick the mock model.</div>}
+      {needsKey && <div className="composer-warn"><Icon name="alert" size={12} /><span>No key for <b>{provider}</b>. Add one in settings, or pick the mock model.</span></div>}
+      {ccNotReady && <div className="composer-warn" data-testid="cc-not-ready"><Icon name="alert" size={12} /><span>{CC_LABEL} isn&rsquo;t ready: {cc?.reason ?? "check Settings"}</span></div>}
       <div className="composer-box">
         <textarea
           ref={ref}

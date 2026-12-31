@@ -1,6 +1,6 @@
 // Pure state transitions for server notifications. The Zustand store applies these; tests call them directly.
 import type {
-  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, PlanEvent, PlanSection, ProposedCell,
+  Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, PermissionRequest, PlanEvent, PlanSection, ProposedCell,
   ReviewSummary, RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
 } from "../rpc/types";
 
@@ -22,7 +22,14 @@ export interface NotebookData {
   importHint?: string | null;
 }
 
-export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string } | { type: "plan"; id: string };
+export type TurnItem = { type: "text"; text: string } | { type: "tool"; id: string } | { type: "proposal"; id: string } | { type: "plan"; id: string } | { type: "permission"; id: string };
+
+/** v0.8 (doc 08b): a Claude Code permission request and what became of it. */
+export interface PermissionData extends PermissionRequest {
+  status: "pending" | "answering" | "allowed" | "allowed_session" | "denied" | "expired";
+  by?: "user" | "interrupt" | "timeout";
+  error?: string;
+}
 
 /** v0.7 (spec 15, AG-09): an agent plan, several sections proposed at once. */
 export interface PlanData {
@@ -96,12 +103,13 @@ export interface Data {
   turnOrder: string[];
   proposals: Record<string, ProposalData>;
   plans: Record<string, PlanData>;
+  permissions: Record<string, PermissionData>;
   files: FileEvent[];
   usageLive: UsageRecord[];
   runs: RunSummary[];
 }
 
-export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, plans: {}, files: [], usageLive: [], runs: [] });
+export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, plans: {}, permissions: {}, files: [], usageLive: [], runs: [] });
 
 const planStatus = (s?: string): PlanData["status"] => (s === "accepted" || s === "rejected" || s === "partially_accepted" ? s : "pending");
 export function planFromEvent(e: PlanEvent, prev?: PlanData, status?: string, accepted?: string[]): PlanData {
@@ -145,6 +153,15 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
     plans[pl.plan_id] = planFromEvent({ ...pl, turn_id: t.turn_id, path: pl.path ?? path }, d.plans[pl.plan_id], pl.status, pl.accepted_section_keys);
     items.push({ type: "plan", id: pl.plan_id });
   }
+  // v0.8: each permission request goes after the tool call it was about (or after the tools).
+  const permissions = { ...d.permissions };
+  for (const pr of t.permission_requests ?? []) {
+    const answered = typeof pr.allow === "boolean";
+    permissions[pr.request_id] = { ...pr, turn_id: t.turn_id, status: answered ? permissionStatus(!!pr.allow, pr.remember_for_session, pr.by) : "expired" };
+    const at = pr.tool_call_id ? items.findIndex((x) => x.type === "tool" && x.id === pr.tool_call_id) : -1;
+    const lastTool = items.map((x) => x.type).lastIndexOf("tool");
+    items.splice(at >= 0 ? at + 1 : lastTool + 1, 0, { type: "permission", id: pr.request_id });
+  }
   if (t.answer) items.push({ type: "text", text: t.answer });
   const turn = newTurn(t.turn_id, {
     thread_id: th.thread_id, path, message: t.kind === "continuation" ? "" : t.message ?? "", items, tools,
@@ -152,7 +169,7 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
     startedAt: t.started_at ?? t.ts ?? new Date().toISOString(), finishedAt: t.finished_at,
   });
   const exists = !!d.turns[t.turn_id];
-  return { ...d, proposals, plans, turns: { ...d.turns, [t.turn_id]: turn }, turnOrder: exists ? d.turnOrder : [...d.turnOrder, t.turn_id] };
+  return { ...d, proposals, plans, permissions, turns: { ...d.turns, [t.turn_id]: turn }, turnOrder: exists ? d.turnOrder : [...d.turnOrder, t.turn_id] };
 }
 
 /** Appends an output, merging consecutive stream chunks of the same name like Jupyter does. */
@@ -305,8 +322,33 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       const st = e.status === "accepted" || e.status === "rejected" ? e.status : pr.status;
       return { ...d, proposals: { ...d.proposals, [e.proposal_id]: { ...pr, status: st, acceptedCellIds: e.cell_ids ?? pr.acceptedCellIds } } };
     }
+    case "agent.permission_request": {
+      const e = p as Events["agent.permission_request"];
+      const d2 = patchTurn(d, e.turn_id, (t) => {
+        if (t.items.some((i) => i.type === "permission" && i.id === e.request_id)) return t;
+        const at = e.tool_call_id ? t.items.findIndex((x) => x.type === "tool" && x.id === e.tool_call_id) : -1;
+        const items = [...t.items];
+        items.splice(at >= 0 ? at + 1 : items.length, 0, { type: "permission", id: e.request_id });
+        return { ...t, items };
+      });
+      const prev = d2.permissions[e.request_id];
+      return { ...d2, permissions: { ...d2.permissions, [e.request_id]: { ...e, status: prev?.status ?? "pending" } } };
+    }
+    case "agent.permission_resolved": {
+      const e = p as Events["agent.permission_resolved"];
+      const pr = d.permissions[e.request_id];
+      if (!pr) return d;
+      return { ...d, permissions: { ...d.permissions, [e.request_id]: { ...pr, status: permissionStatus(e.allow, e.remember_for_session, e.by), by: e.by, error: undefined } } };
+    }
     case "agent.turn_finished": {
       const e = p as Events["agent.turn_finished"];
+      // A request still open when its turn ends can no longer be answered (interrupt, error, timeout).
+      const open = Object.values(d.permissions).filter((x) => x.turn_id === e.turn_id && (x.status === "pending" || x.status === "answering"));
+      if (open.length) {
+        const permissions = { ...d.permissions };
+        for (const x of open) permissions[x.request_id] = { ...x, status: "expired" };
+        d = { ...d, permissions };
+      }
       return patchTurn(d, e.turn_id, (t) => ({
         ...t,
         thread_id: t.thread_id ?? e.thread_id,
@@ -339,6 +381,24 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
     default:
       return d;
   }
+}
+
+/** v0.8: a "no" because the turn was stopped or nobody answered reads as expired, not as the user's denial. */
+export function permissionStatus(allow: boolean, session?: boolean, by?: string): PermissionData["status"] {
+  if (!allow && (by === "interrupt" || by === "timeout")) return "expired";
+  return !allow ? "denied" : session ? "allowed_session" : "allowed";
+}
+
+/** The oldest request still waiting for the user (the prompt shows one at a time). */
+export function pendingPermission(d: Pick<Data, "permissions" | "turnOrder" | "turns">): PermissionData | undefined {
+  for (const tid of d.turnOrder) {
+    for (const it of d.turns[tid]?.items ?? []) {
+      if (it.type !== "permission") continue;
+      const pr = d.permissions[it.id];
+      if (pr && (pr.status === "pending" || pr.status === "answering")) return pr;
+    }
+  }
+  return undefined;
 }
 
 /** Merges the result of agent.send with a turn that may already exist from early events. */

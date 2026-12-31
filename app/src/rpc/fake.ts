@@ -7,7 +7,7 @@
 import type { SocketFactory, SocketLike } from "./client";
 import type {
   Actor, Cell, CellKind, CellState, Events, FileEvent, Methods, MethodName, Output,
-  ProposedCell, RunSummary, Settings, TableData, UsageRecord, ContextBlock, TurnSummary,
+  ProposedCell, ProviderStatus, RunSummary, Settings, TableData, ToolCallEvent, UsageRecord, ContextBlock, TurnSummary,
 } from "./types";
 import { MIME_IMAGE_REF, MIME_ROWCOUNT, MIME_TABLE, MIME_VEGALITE } from "./types";
 import { profileTable } from "../lib/profile";
@@ -164,6 +164,18 @@ export interface FakeOptions {
   /** Base latency for simulated work, in ms. 0 in tests. */
   latency?: number;
   seed?: boolean;
+  /** v0.8: which Claude Code install to pretend (default "ready") */
+  cc?: CcScenario;
+}
+
+/** v0.8 detection outcomes the fake can play (08b tests: missing CLI, old version, not signed in). */
+export type CcScenario = "ready" | "missing" | "old" | "signed_out";
+export function ccProvider(sc: CcScenario): ProviderStatus {
+  const base = { id: "claude-code", label: "Claude Code (your install)", min_version: "2.0.0", models: ["default", "opus", "sonnet"] };
+  if (sc === "missing") return { ...base, available: false, version: null, cli_path: null, reason: "`claude` was not found on PATH. Install Claude Code, then check again." };
+  if (sc === "old") return { ...base, available: false, version: "1.0.31", cli_path: "/usr/local/bin/claude", reason: "Claude Code 1.0.31 is older than the minimum supported 2.0.0. Update it, then check again." };
+  if (sc === "signed_out") return { ...base, available: false, version: "2.1.4", cli_path: "/usr/local/bin/claude", reason: "Run `claude` once in a terminal and sign in" };
+  return { ...base, available: true, version: "2.1.4", cli_path: "/usr/local/bin/claude" };
 }
 
 export class FakeBackend {
@@ -181,6 +193,10 @@ export class FakeBackend {
   private kernel = new Map<string, "starting" | "idle" | "busy" | "dead">();
   private pendingContinuation = new Map<string, { thread_id: string; path: string; run_ids: string[] }>();
   private jobs = 0;
+  /** v0.8: Claude Code permission requests waiting for agent.permission_respond */
+  private permWaits = new Map<string, { turn_id: string; resolve: (r: { allow: boolean; session: boolean }) => void }>();
+  private permSession = new Set<string>();
+  cc: CcScenario;
   latency: number;
   settings: Settings = {
     model: "mock/ekara-mock",
@@ -196,6 +212,7 @@ export class FakeBackend {
 
   constructor(opts: FakeOptions = {}) {
     this.latency = opts.latency ?? 0;
+    this.cc = opts.cc ?? "ready";
     if (opts.seed !== false) this.seed();
   }
 
@@ -576,6 +593,10 @@ export class FakeBackend {
       parts.forEach((p, i) => this.later(at + i * 35, () => this.emit("agent.delta", { turn_id, text: p })));
       return at + parts.length * 35;
     };
+    if (!isContinue && this.settings.model.startsWith("claude-code/")) {
+      void this.ccTurn(turn, nb);
+      return { turn_id, thread_id };
+    }
     let end: number;
     if (isContinue) {
       const run = continuationRun ?? this.lastOkRun(nb);
@@ -661,6 +682,79 @@ export class FakeBackend {
       this.emit("agent.turn_finished", { turn_id, answer: turn.answer, citations: turn.citations, uncited: turn.uncited, usage: turn.usage, status: turn.status });
     });
     return { turn_id, thread_id };
+  }
+
+  /**
+   * v0.8 (08b): a scripted Claude Code turn, as the fake `claude` executable in the core's tests plays it. It reads
+   * the notebook, tries a direct Write (denied: Ekara notebooks change through proposals), proposes instead, then
+   * writes a file outside the project, which asks the user. Usage is API-equivalent, not billed by Ekara.
+   */
+  private async ccTurn(turn: Turn, nb: NB) {
+    const { turn_id } = turn;
+    const sleep = (ms: number) => new Promise<void>((r) => this.later(ms, r));
+    const call = async (name: string, input: unknown, summary: string, extra: Partial<ToolCallEvent> = {}, status: ToolCallEvent["status"] = "done") => {
+      const tool_call_id = "tc" + hex(6);
+      this.emit("agent.tool_call", { turn_id, tool_call_id, name, input, status: "running" });
+      await sleep(160);
+      if (turn.status === "interrupted") return;
+      this.emit("agent.tool_call", { turn_id, tool_call_id, name, input, status, result_summary: summary, ...extra });
+    };
+    const stream = async (text: string) => {
+      for (const p of text.match(/.{1,14}(\s|$)|.+/g) ?? [text]) { if (turn.status === "interrupted") return; this.emit("agent.delta", { turn_id, text: p }); await sleep(30); }
+    };
+    const abs = `${ROOT}/${nb.path}`;
+    const table = this.findTable(nb);
+    await sleep(80);
+    await call("Read", { file_path: abs }, `${nb.cells.length} cells`);
+    // A direct write to the notebook is denied by policy and steered to a proposal (08b).
+    await call("Edit", { file_path: abs, old_string: "…", new_string: "…" }, "denied: Ekara notebooks change through proposals; use ekara_propose_cells", {
+      permission: { decision: "denied", by: "policy", reason: "Ekara notebooks change through proposals, so they can be reviewed and cited", steered_to: "ekara_propose_cells" },
+    }, "error");
+    const proposal_id = "p" + hex(8);
+    const source = table?.name ? `${table.name}.describe()` : 'print("hello from Claude Code")';
+    const lastCode = [...nb.cells].reverse().find((c) => c.kind !== "markdown");
+    const proposal: Proposal = { proposal_id, turn_id, path: nb.path, cells: [{ kind: "python", source, after: lastCode?.id ?? null }], status: "pending", acceptedIds: [] };
+    this.proposals.set(proposal_id, proposal);
+    await call("mcp__ekara__ekara_propose_cells", { notebook: nb.path, cells: proposal.cells }, "1 cell proposed");
+    const author_family = "anthropic";
+    const review_id = "rv" + hex(6);
+    this.emit("agent.proposal", { turn_id, proposal_id, review: { review_id, status: "pending", author_family, independent: false }, cells: proposal.cells, rationale: "Proposed instead of editing the notebook file, so the change is reviewed and its figures cited." });
+    const rv = this.settings.review_model;
+    this.later(900, () => this.emit("review.finished", { proposal_id, review: rv
+      ? { review_id, status: "done", verdict: "ok", findings: [], reviewer_model: rv, reviewer_family: rv.split("/")[0], author_family, independent: rv.split("/")[0] !== author_family }
+      : { review_id, status: "unavailable", reason: "No review model is set.", author_family, independent: false } }));
+    // A write outside the project asks the user (doc 08 §Permissions).
+    const out = `${ROOT.replace(/\/[^/]+$/, "")}/exports/churn-summary.md`;
+    let allowed = this.permSession.has("Write");
+    if (!allowed) {
+      const request_id = "perm-" + hex(8);
+      const answer = new Promise<{ allow: boolean; session: boolean }>((resolve) => this.permWaits.set(request_id, { turn_id, resolve }));
+      this.emit("agent.permission_request", { turn_id, thread_id: turn.thread_id, request_id, tool: "Write", summary: "Write a summary file outside the project folder.", reason: "The path is outside the project, so Ekara asks first.", path: out, input: { file_path: out }, can_remember: true });
+      const r = await answer;
+      if (turn.status === "interrupted") return this.ccFinish(turn, "");
+      allowed = r.allow;
+      if (r.allow && r.session) this.permSession.add("Write");
+    }
+    if (allowed) {
+      await call("Write", { file_path: out, content: "# Churn summary\n" }, "wrote 1 file", { permission: { decision: "allowed", by: this.permSession.has("Write") ? "session" : "user" } });
+      this.fileEvent({ op: "create", path: out, size: 16, actor: { kind: "agent", provider: "claude-code", model: this.settings.model.split("/")[1] }, turn_id });
+    } else {
+      await call("Write", { file_path: out }, "denied by you", { permission: { decision: "denied", by: "user" } }, "error");
+    }
+    const answer = `I couldn't edit \`${nb.path}\` directly, so I proposed the cell instead. ${allowed ? `The summary is in \`${out}\`.` : "I didn't write the summary outside the project."}`;
+    await stream(answer);
+    this.ccFinish(turn, answer);
+  }
+
+  private ccFinish(turn: Turn, answer: string) {
+    const rec: UsageRecord = { ts: new Date().toISOString(), feature: "chat", turn_id: turn.turn_id, provider: "claude-code", model: this.settings.model.split("/")[1] ?? "default",
+      tokens: { input: 3120, cache_read: 18400, cache_write: 900, output: 412, thinking: null }, cost: { usd: 0.0731, source: "api_equivalent", billed: false } };
+    turn.answer = answer;
+    turn.usage = [rec];
+    this.usage.push(rec);
+    for (const [id, w] of this.permWaits) if (w.turn_id === turn.turn_id) this.permWaits.delete(id);
+    this.emit("usage.recorded", { record: rec });
+    this.emit("agent.turn_finished", { turn_id: turn.turn_id, answer, citations: [], uncited: [], usage: turn.usage, status: turn.status });
   }
 
   private buildContext(nb: NB, message: string, pins: string[]): ContextBlock[] {
@@ -820,6 +914,17 @@ export class FakeBackend {
     "agent.interrupt": ({ turn_id }) => {
       const t = this.turns.get(turn_id);
       if (t) t.status = "interrupted";
+      for (const [id, w] of this.permWaits) if (w.turn_id === turn_id) { this.permWaits.delete(id); w.resolve({ allow: false, session: false }); }
+      return {};
+    },
+    "providers.list": () => [ccProvider(this.cc)],
+    "usage.limits": () => ({ provider: "claude-code", reported: false, note: "the CLI didn't report plan windows" }),
+    "agent.permission_respond": ({ request_id, allow, remember_for_session }) => {
+      const w = this.permWaits.get(request_id);
+      if (!w) throw Object.assign(new Error(`no open permission request ${request_id}`), { kind: "not_found" });
+      this.permWaits.delete(request_id);
+      this.emit("agent.permission_resolved", { request_id, turn_id: w.turn_id, allow, remember_for_session: !!remember_for_session, by: "user" });
+      w.resolve({ allow, session: !!remember_for_session });
       return {};
     },
     "agent.threads": ({ path }) => [...this.threads.values()].filter((t) => t.path === path).map((t) => ({
@@ -1037,14 +1142,15 @@ export class FakeBackend {
         for (const r of recs) {
           const k = key(r);
           const g = m.get(k) ?? { usd: 0, tokens: 0 };
-          g.usd += r.cost.usd ?? 0;
+          // v0.8: API-equivalent cost (Claude Code on the user's plan) is not spend; tokens still count.
+          g.usd += r.cost.source === "api_equivalent" ? 0 : r.cost.usd ?? 0;
           g.tokens += (r.tokens.input ?? 0) + (r.tokens.output ?? 0) + (r.tokens.cache_read ?? 0);
           m.set(k, g);
         }
         return [...m.entries()].map(([k, v]) => ({ k, usd: Math.round(v.usd * 10000) / 10000, tokens: v.tokens }));
       };
       return {
-        total_usd: Math.round(recs.reduce((a, r) => a + (r.cost.usd ?? 0), 0) * 10000) / 10000,
+        total_usd: Math.round(recs.reduce((a, r) => a + (r.cost.source === "api_equivalent" ? 0 : r.cost.usd ?? 0), 0) * 10000) / 10000,
         by_day: group((r) => r.ts.slice(0, 10)).map(({ k, ...v }) => ({ day: k, ...v })).sort((a, b) => a.day.localeCompare(b.day)),
         by_model: group((r) => `${r.provider}/${r.model}`).map(({ k, ...v }) => ({ model: k, ...v })),
         by_feature: group((r) => r.feature).map(({ k, ...v }) => ({ feature: k, ...v })),

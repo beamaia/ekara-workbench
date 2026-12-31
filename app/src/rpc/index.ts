@@ -1,5 +1,5 @@
 import { RpcClient, resolveToken, websocketFactory } from "./client";
-import { FakeBackend } from "./fake";
+import { FakeBackend, type CcScenario } from "./fake";
 
 export * from "./types";
 export { RpcClient, RpcError } from "./client";
@@ -15,7 +15,9 @@ export function isFakeMode(loc: Location = window.location): boolean {
 export function getClient(): RpcClient {
   if (client) return client;
   if (isFakeMode()) {
-    fake = new FakeBackend({ latency: 40 });
+    // ?cc=missing|old|signed_out plays a Claude Code install that isn't usable (v0.8); default: ready.
+    const cc = new URLSearchParams(window.location.search).get("cc") as CcScenario | null;
+    fake = new FakeBackend({ latency: 40, cc: cc ?? undefined });
     (window as unknown as { __ekaraFake?: FakeBackend }).__ekaraFake = fake;
     client = new RpcClient(fake.factory());
   } else {

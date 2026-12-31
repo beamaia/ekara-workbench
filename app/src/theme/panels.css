@@ -184,3 +184,9 @@
 .outline-dot.t-stale { background: var(--ek-stale); }
 .outline-dot.t-running { background: var(--ek-running); }
 .outline-dot.t-never_run { background: var(--ek-never); }
+
+/* v0.8: Claude Code plan limit windows, as the CLI reports them (never estimated) */
+.usage-limits { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 6px 12px; font-size: var(--ek-fs-sm); color: var(--ek-text-muted); border-bottom: 1px solid var(--ek-border); }
+.usage-limits .ul-k { display: inline-flex; align-items: center; gap: 6px; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
+.usage-limits .ul-w b { color: var(--ek-text); font-weight: 600; }
+.usage .kpi.kpi-apieq .kpi-l { white-space: normal; max-width: 170px; line-height: 1.3; }

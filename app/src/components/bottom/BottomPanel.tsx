@@ -5,7 +5,7 @@ import { Icon } from "../common/Icon";
 import { Avatar, MenuButton, Select, copyText } from "../common/bits";
 import { Files } from "../shell/LeftColumn";
 import { clockTime, formatDuration, formatTokens, formatUsd, shortId, formatDateTime, listTime } from "../../lib/format";
-import { groupTokens, sumUsage, usageCsv } from "../../lib/usage";
+import { API_EQ_NOTE, groupTokens, isApiEquivalent, sumUsage, usageCsv } from "../../lib/usage";
 import { buildRunLog, type LogKind } from "../../lib/runlog";
 
 type ActorFilter = "all" | "user" | "agent" | "external";
@@ -197,6 +197,11 @@ export function UsagePanel() {
   const maxDay = Math.max(...byDay.map(dayVal), 0.0001);
   const tokens = sum ? sumUsage(sum.records) : null;
   const unpriced = sum?.records.filter((r) => r.cost.source === "unpriced").length ?? 0;
+  // v0.8 (08b): Claude Code on the user's plan reports an API-equivalent cost; Ekara bills none of it.
+  const apiEq = tokens?.apiEquivalentUsd ?? 0;
+  const hasCc = !!sum?.records.some(isApiEquivalent);
+  const ccLimits = useApp((s) => s.usageLimits["claude-code"]);
+  const ccOn = useApp((s) => !!s.providers?.find((p) => p.id === "claude-code")?.available);
   return (
     <div className="bp-body usage" data-testid="usage-panel">
       <div className="bp-tools">
@@ -204,6 +209,11 @@ export function UsagePanel() {
           <div className="kpi"><span className="kpi-v num" data-testid="usage-today">{formatUsd(today)}</span><span className="kpi-l">today{settings?.budget.per_day_usd ? ` of ${formatUsd(settings.budget.per_day_usd)}` : ""}</span></div>
           <div className="kpi"><span className="kpi-v num">{formatUsd(sum?.total_usd ?? 0)}</span><span className="kpi-l">last {days} days</span></div>
           <div className="kpi"><span className="kpi-v num">{formatTokens(tokens ? tokens.input + tokens.cache_read + tokens.output : 0)}</span><span className="kpi-l">tokens</span></div>
+          {hasCc && (
+            <div className="kpi kpi-apieq" data-testid="usage-api-equivalent" title="What Claude Code reports these turns would cost at API prices. Your Claude Code plan covers them; Ekara bills nothing.">
+              <span className="kpi-v num">{formatUsd(apiEq)}</span><span className="kpi-l">API-equivalent ({API_EQ_NOTE})</span>
+            </div>
+          )}
         </div>
         <span style={{ flex: 1 }} />
         {/* One CSV action (DES-r1-18): writes the project's usage CSV and downloads the rows shown. */}
@@ -221,6 +231,16 @@ export function UsagePanel() {
         </Select>
       </div>
       {err && <div className="empty">{err}</div>}
+      {(ccOn || hasCc) && (
+        <div className="usage-limits" data-testid="usage-limits">
+          <span className="ul-k"><Icon name="terminal" size={12} /> Claude Code plan limits</span>
+          {ccLimits?.reported && ccLimits.windows?.length ? ccLimits.windows.map((w) => (
+            <span key={w.name} className="ul-w" title={w.resets_at ? `resets ${formatDateTime(w.resets_at)}` : undefined}>
+              {w.name} <b className="num">{w.used_pct === null || w.used_pct === undefined ? "—" : `${Math.round(w.used_pct)}%`}</b>{w.resets_at ? <span className="hint"> · resets {listTime(w.resets_at)}</span> : null}
+            </span>
+          )) : <span className="hint" data-testid="usage-limits-none">not reported{ccLimits?.note && ccLimits.note !== "not reported" ? ` · ${ccLimits.note}` : ""}</span>}
+        </div>
+      )}
       {sum && (
         <div className="usage-grid">
           <div className="usage-card">
@@ -236,7 +256,7 @@ export function UsagePanel() {
           </div>
           <div className="usage-card">
             <h4>By model</h4>
-            <Bars rows={sum.by_model.map((m) => ({ k: m.model, v: m.usd, title: `${m.model}: ${formatUsd(m.usd)}${groupTokens(m.tokens) ? ` · ${formatTokens(groupTokens(m.tokens))} tokens${m.calls ? ` · ${m.calls} calls` : ""}` : ""}` })).sort((a, b) => b.v - a.v)} label="Spend by model" value="" fmt={(v) => formatUsd(v)} />
+            <Bars rows={sum.by_model.map((m) => ({ k: m.model, v: m.usd, title: `${m.model}: ${m.model.startsWith("claude-code/") ? `${formatUsd(sumUsage(sum.records.filter((r) => `${r.provider}/${r.model}` === m.model)).apiEquivalentUsd)} API-equivalent, ${API_EQ_NOTE}` : formatUsd(m.usd)}${groupTokens(m.tokens) ? ` · ${formatTokens(groupTokens(m.tokens))} tokens${m.calls ? ` · ${m.calls} calls` : ""}` : ""}` })).sort((a, b) => b.v - a.v)} label="Spend by model" value="" fmt={(v) => formatUsd(v)} />
             <h4 style={{ marginTop: 10 }}>By feature</h4>
             <Bars rows={sum.by_feature.map((m) => ({ k: m.feature, v: m.usd })).sort((a, b) => b.v - a.v)} label="Spend by feature" value="" fmt={(v) => formatUsd(v)} />
           </div>
@@ -246,7 +266,7 @@ export function UsagePanel() {
         <div className="usage-card records">
           <div className="records-head">
             <h4>Records <span className="hint">({sum.records.length})</span></h4>
-            <span className="hint">“estimated” = tokens × list price from prices.toml; “reported” = provider’s own figure{unpriced ? ` · ${unpriced} unpriced (tokens only)` : ""}</span>
+            <span className="hint">“estimated” = tokens × list price from prices.toml; “reported” = provider’s own figure{hasCc ? ` · “API-eq.” = Claude Code’s API-price figure, ${API_EQ_NOTE}` : ""}{unpriced ? ` · ${unpriced} unpriced (tokens only)` : ""}</span>
           </div>
           <div className="records-scroll" tabIndex={0} role="region" aria-label="Usage records">
             <table className="rec-table">
@@ -257,7 +277,7 @@ export function UsagePanel() {
                     <td className="num nowrap" title={formatDateTime(r.ts)}>{listTime(r.ts)}</td>
                     <td className="rec-call"><span className="rec-feature">{r.feature}</span><span className="mono rec-model" title={`${r.provider}/${r.model}`}>{r.provider}/{r.model}</span></td>
                     <td className="r num nowrap" title={`input ${r.tokens.input ?? "—"} · cache read ${r.tokens.cache_read ?? "—"} · output ${r.tokens.output ?? "—"}`}>{formatTokens(r.tokens.input)} · {formatTokens(r.tokens.cache_read)} · {formatTokens(r.tokens.output)}</td>
-                    <td className="r num nowrap">{r.cost.source === "unpriced" ? "—" : formatUsd(r.cost.usd)} <span className={`src src-${r.cost.source}`}>{r.cost.source === "computed" ? "est." : r.cost.source}</span></td>
+                    <td className="r num nowrap" title={isApiEquivalent(r) ? `API-equivalent, ${API_EQ_NOTE}` : undefined}>{r.cost.source === "unpriced" ? "—" : formatUsd(r.cost.usd)} <span className={`src src-${r.cost.source}`}>{isApiEquivalent(r) ? "API-eq." : r.cost.source === "computed" ? "est." : r.cost.source}</span></td>
                   </tr>
                 ))}
               </tbody>

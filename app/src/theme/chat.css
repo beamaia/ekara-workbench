@@ -161,3 +161,54 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .plan .proposal-actions { flex-wrap: wrap; row-gap: 6px; }
 .plan-reject { margin-left: auto; }
 .plan.done { background: var(--ek-surface); }
+
+/* v0.8 Claude Code driver (docs 08/08b). Ekara's own style: a provider among others, no vendor look. */
+.tool-row.denied .tool-line > svg { color: var(--ek-stale); }
+.tool-out.tool-denied { color: var(--ek-stale); }
+.tool-note { display: flex; align-items: flex-start; gap: 6px; margin: 1px 0 2px 12px; padding: 4px 8px; border-radius: 6px;
+  background: var(--ek-stale-soft); color: var(--ek-text-muted); font-size: var(--ek-fs-sm); line-height: 1.4; }
+.tool-note svg { color: var(--ek-stale); flex: none; margin-top: 2px; }
+.tool-note .mono { font-size: var(--ek-fs-xs); color: var(--ek-text); }
+.perm-row { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; padding: 2px 10px; border-left: 2px solid var(--ek-stale);
+  font: var(--ek-fs-meta) var(--ek-font-mono); color: var(--ek-text-muted); }
+.perm-row > svg { color: var(--ek-stale); flex: none; }
+.perm-row.ps-allowed, .perm-row.ps-allowed_session { border-left-color: var(--ek-ok); }
+.perm-row.ps-allowed > svg, .perm-row.ps-allowed_session > svg { color: var(--ek-ok); }
+.perm-row.ps-denied { border-left-color: var(--ek-error); }
+.perm-row.ps-denied > svg { color: var(--ek-error); }
+.perm-row.ps-expired { border-left-color: var(--ek-border-strong); }
+.perm-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ek-fs-xs); color: var(--ek-text-faint); }
+.perm-row .pill { margin-left: auto; flex: none; }
+.foot-apieq { color: var(--ek-text-muted); }
+
+/* The permission prompt */
+.perm-overlay { z-index: 70; }
+.perm-dialog { width: min(560px, calc(100vw - 32px)); }
+.perm-badge { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: -4px; border-radius: 7px; background: var(--ek-stale-soft); color: var(--ek-stale); flex: none; }
+.perm-dialog h2 .mono { font-size: 0.94em; }
+.perm-body { gap: 12px; }
+.perm-summary { margin: 0; font-size: var(--ek-fs-md); line-height: 1.5; color: var(--ek-text); }
+.perm-path-wrap { display: grid; gap: 4px; }
+.perm-k { font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
+.perm-path { display: block; padding: 8px 10px; border-radius: var(--ek-radius-ctl); background: var(--ek-surface-2); box-shadow: inset 0 0 0 1px var(--ek-border);
+  font: var(--ek-fs-sm) var(--ek-font-mono); color: var(--ek-text); word-break: break-all; white-space: pre-wrap; user-select: all; }
+.perm-meta { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; font-size: var(--ek-fs-sm); }
+.perm-meta dt { color: var(--ek-text-faint); font: var(--ek-fs-xs) var(--ek-font-mono); padding-top: 2px; }
+.perm-meta dd { margin: 0; color: var(--ek-text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.perm-foot { justify-content: flex-start; }
+
+/* Settings: the Claude Code provider card */
+.provider-card { display: grid; gap: 10px; padding: 12px 14px; border-radius: var(--ek-radius-ctl); background: var(--ek-surface-2); box-shadow: inset 0 0 0 1px var(--ek-border); }
+.provider-card.in-use { box-shadow: inset 0 0 0 1px var(--ek-accent-edge); }
+.provider-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.provider-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--ek-surface-4); color: var(--ek-text-muted); flex: none; }
+.provider-name { font-weight: 600; font-size: var(--ek-fs-md); white-space: nowrap; }
+.provider-disclosure { margin: 0; font-size: var(--ek-fs-sm); line-height: 1.5; color: var(--ek-text-muted); }
+.provider-reason { display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 6px 9px; border-radius: 6px; background: var(--ek-stale-soft); font-size: var(--ek-fs-sm); color: var(--ek-text); }
+.provider-reason svg { color: var(--ek-stale); flex: none; margin-top: 2px; }
+.provider-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; font-size: var(--ek-fs-sm); }
+.provider-facts dt { color: var(--ek-text-faint); font: var(--ek-fs-xs) var(--ek-font-mono); padding-top: 2px; }
+.provider-facts dd { margin: 0; color: var(--ek-text-muted); word-break: break-all; }
+.provider-use { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.model-btn > svg:first-child { color: var(--ek-text-faint); }
+.perm-reason { margin: -6px 0 0; font-size: var(--ek-fs-sm); }

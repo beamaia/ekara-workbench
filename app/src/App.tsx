@@ -13,6 +13,7 @@ import { CommandPalette } from "./components/notebook/CommandPalette";
 import { SettingsDialog } from "./components/chat/SettingsDialog";
 import { ImportDialog } from "./components/shell/ImportDialog";
 import { TemplatePicker } from "./components/notebook/TemplatePicker";
+import { PermissionPrompts } from "./components/chat/PermissionPrompt";
 import { Toasts } from "./components/shell/Toasts";
 import { useGlobalKeys } from "./components/notebook/keys";
 import { Icon } from "./components/common/Icon";
@@ -159,6 +160,8 @@ export function App() {
       {settingsOpen && <SettingsDialog />}
       {importOpen && <ImportDialog />}
       {templatePicker && <TemplatePicker />}
+      {/* v0.8: Claude Code permission requests; last, so it sits on top of any other overlay */}
+      <PermissionPrompts />
       <Toasts />
     </div>
   );
