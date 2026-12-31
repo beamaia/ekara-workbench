@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp, selectToday, resolvedTheme } from "../../store/app";
 
 const systemTheme = () => (typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -143,8 +143,11 @@ function NotebookTabs() {
   }, [hello]);
   useEffect(() => { if (active) addTab(active); }, [active, addTab]);
   const shown = tabs.filter((p) => list.includes(p) || p === active);
+  const strip = useRef<HTMLElement>(null);
+  // MLE-r5 minor 2: the open notebook's tab is always in view when the strip is too narrow for every tab.
+  useEffect(() => { strip.current?.querySelector<HTMLElement>(".nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [active, shown.length]);
   return (
-    <nav className="nb-tabs" aria-label="Open notebooks">
+    <nav className="nb-tabs" aria-label="Open notebooks" ref={strip}>
       {shown.map((p) => {
         const name = p.split("/").pop() ?? p;
         const dead = nbs[p]?.kernel === "dead";
@@ -153,7 +156,7 @@ function NotebookTabs() {
           <span key={p} className={`nb-tab${p === active ? " on" : ""}`}>
             <button type="button" aria-current={p === active ? "page" : undefined} className="nb-tab-btn" title={p} data-testid="nb-tab" onClick={() => void open(p)}>
               {busy && <span className="kdot-sm busy" aria-hidden />}{dead && <span className="kdot-sm dead" aria-hidden />}
-              {name}{/\.ipynb$/i.test(p) && <span className="nb-tab-ro" title="read-only">ro</span>}
+              <span className="nb-tab-name">{name}</span>{/\.ipynb$/i.test(p) && <span className="nb-tab-ro" title="read-only">ro</span>}
             </button>
             <button type="button" className="nb-tab-x" aria-label={`Close ${name}`} title={`Close ${name}`} onClick={() => closeTab(p)}><Icon name="x" size={11} /></button>
           </span>

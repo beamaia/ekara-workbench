@@ -9,9 +9,40 @@ function inTextField(el: Element | null): boolean {
   return h.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(h.tagName) || !!h.closest(".cm-editor");
 }
 
+/**
+ * Places whose focus, or last click, must never drive notebook command mode (MLE-r5-02): the chat column and its
+ * plan and proposal cards, the ghost blocks in the notebook, flyouts, dialogs, menus and toasts. A click on a
+ * read-only code preview leaves focus on <body>, which used to count as "the notebook": typing then deleted cells.
+ */
+export const KEY_ISOLATED = ".col-right, .flyout, .plan, .proposal, .dialog, [role='dialog'], [role='menu'], .toasts, .titlebar, .rail";
+
+/** Where the last pointer press landed: in the notebook proper, or somewhere isolated (or outside the notebook). */
+let pressIsolated = false;
+let tracking = false;
+function trackPresses() {
+  if (tracking) return;
+  tracking = true;
+  window.addEventListener("pointerdown", (e) => {
+    const t = e.target as Element | null;
+    pressIsolated = !t || !t.closest(".nb") || !!t.closest(KEY_ISOLATED);
+  }, true);
+  // Keyboard focus moving into a cell (Tab, Escape from the editor, a click) hands command mode back.
+  document.addEventListener("focusin", (e) => {
+    const t = e.target as Element | null;
+    if (t?.closest?.("[data-cell-id]") && !t.closest(KEY_ISOLATED)) pressIsolated = false;
+  });
+}
+
+/** Whether notebook command-mode shortcuts may act on this key press. */
+export function commandModeAllowed(active: Element | null): boolean {
+  if (active && active !== document.body) return !!active.closest(".nb") && !active.closest(KEY_ISOLATED);
+  return !pressIsolated;
+}
+
 /** Jupyter-style command mode (UI-07): A/B insert, DD delete, M/Y/S kind, Enter edit, Shift+Enter run, J/K or arrows move. */
 export function useGlobalKeys() {
   useEffect(() => {
+    trackPresses();
     let lastD = 0;
     const onKey = (e: KeyboardEvent) => {
       const s = useApp.getState();
@@ -33,8 +64,8 @@ export function useGlobalKeys() {
       }
       const active = document.activeElement;
       if (inTextField(active)) return;
-      // Command mode only when focus is in the notebook (or nowhere in particular).
-      if (active && active !== document.body && !active.closest(".nb")) return;
+      // Command mode only when focus is in the notebook proper, or nowhere in particular after a press in it.
+      if (!commandModeAllowed(active)) return;
       const nb = s.activePath ? s.notebooks[s.activePath] : undefined;
       if (!nb) return;
       const cells = nb.cells;

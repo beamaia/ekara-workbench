@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlanData } from "../../store/reducers";
+import type { Cell, CellState } from "../../rpc/types";
 import { planCellOn, planOpen, planSelection } from "../../store/reducers";
 import { useApp } from "../../store/app";
 import { Icon } from "../common/Icon";
@@ -7,6 +8,37 @@ import { CellEditor } from "../notebook/CellEditor";
 import { ReviewBadge } from "./ReviewBadge";
 
 const KIND_SHORT = { python: "py", sql: "sql", markdown: "md" } as const;
+
+/**
+ * What happened to an accepted section's code (CV-r5 minor 3, DA-r5 minor 1): a stopped run must not read as
+ * "accepted and run". From the notebook's states of the cells the plan inserted.
+ */
+export function sectionRun(cellIds: string[] | undefined, cells: Cell[], states: Record<string, CellState | undefined>): { tone: "ok" | "error" | "running" | "never_run" | "partial" | "none"; text: string } | null {
+  if (!cellIds) return null;
+  const code = cellIds.filter((id) => { const c = cells.find((x) => x.id === id); return c && c.kind !== "markdown"; });
+  if (!code.length) return { tone: "none", text: "no code" };
+  const st = code.map((id) => states[id] ?? "never_run");
+  if (st.some((s) => s === "running" || s === "queued")) return { tone: "running", text: "running" };
+  if (st.some((s) => s === "error" || s === "dead" || s === "interrupted")) return { tone: "error", text: "error" };
+  const notRun = st.filter((s) => s === "never_run").length;
+  if (notRun === code.length) return { tone: "never_run", text: code.length === 1 ? "not run" : `${code.length} cells not run` };
+  if (notRun) return { tone: "partial", text: `${code.length - notRun} of ${code.length} cells ran` };
+  return { tone: "ok", text: "ran" };
+}
+
+/** MLE-r5 minor 5: a kept section that reads a name only left-out sections define, e.g. "uses df from Load and check". */
+export function missingInputs(pl: PlanData): Record<string, { name: string; from: string }[]> {
+  const out: Record<string, { name: string; from: string }[]> = {};
+  const kept = (k: string) => !pl.skipped.includes(k);
+  pl.sections.forEach((sec, i) => {
+    if (!kept(sec.section_key)) return;
+    for (const name of sec.uses ?? []) {
+      const before = pl.sections.slice(0, i).filter((s) => (s.defines ?? []).includes(name));
+      if (before.length && !before.some((s) => kept(s.section_key))) (out[sec.section_key] ??= []).push({ name, from: bare(before[before.length - 1].heading) });
+    }
+  });
+  return out;
+}
 const NOOP = { onChange() {}, onRun() {}, onRunAdvance() {}, onRunInsert() {}, onEscape() {}, onFocus() {} };
 const bare = (h: string) => h.replace(/^#+\s*/, "");
 
@@ -36,6 +68,8 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
   const selCell = useApp((s) => s.selectPlanCell);
   const edit = useApp((s) => s.editPlanCell);
   const autoRun = useApp((s) => s.settings?.auto_run_accepted);
+  const nbCells = useApp((s) => (pl.path ? s.notebooks[pl.path]?.cells : undefined));
+  const nbStates = useApp((s) => (pl.path ? s.notebooks[pl.path]?.states : undefined));
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Record<string, boolean>>({});
   const busy = pl.status === "accepting";
@@ -45,9 +79,12 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
   const sel = planSelection(pl);
   const nSel = sel.section_keys.length;
   const nAccepted = pl.accepted.length;
+  const runs = Object.fromEntries(pl.accepted.map((k) => [k, nbCells && nbStates ? sectionRun(pl.sectionCells[k], nbCells, nbStates) : null]));
+  const notRun = pl.accepted.filter((k) => runs[k]?.tone === "never_run" || runs[k]?.tone === "partial").length;
+  const missing = live ? missingInputs(pl) : {};
   const statusText = pl.status === "rejected" ? "rejected"
-    : pl.status === "accepted" ? "all sections accepted"
-    : pl.status === "partially_accepted" ? `${nAccepted} of ${total} sections accepted`
+    : pl.status === "accepted" ? `all sections accepted${notRun ? ` · ${notRun} not run` : ""}`
+    : pl.status === "partially_accepted" ? `${nAccepted} of ${total} sections accepted${notRun ? ` · ${notRun} not run` : ""}`
     : busy ? "adding…"
     : !nSel ? "nothing selected"
     : sel.partial ? `${nSel} of ${total} sections selected` : "not accepted yet";
@@ -69,7 +106,8 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
           const off = pl.deselected[key] ?? [];
           const isOpen = open[key] ?? (variant === "ghost" && kept);
           const drafts = pl.drafts[key] ?? sec.cells.map((c) => c.source);
-          const edited = !!pl.drafts[key] && drafts.some((d, i) => d !== sec.cells[i]?.source);
+          const edited = (!!pl.drafts[key] && drafts.some((d, i) => d !== sec.cells[i]?.source)) || (done && (pl.edited[key]?.length ?? 0) > 0);
+          const run = done && accepted ? runs[key] : null;
           const nCells = sec.cells.length;
           const count = live && off.length ? `${nCells - off.length} of ${nCells} cells` : `${nCells} cell${nCells === 1 ? "" : "s"}`;
           return (
@@ -84,9 +122,20 @@ export function PlanView({ pl, variant }: { pl: PlanData; variant: "card" | "gho
                   <span className="plan-sec-heading">{bare(sec.heading)}</span>
                   <span className="plan-sec-count">{count}{edited ? " · edited" : ""}</span>
                 </button>
-                {done && accepted && <span className="plan-sec-state ok"><Icon name="check" size={11} /> accepted</span>}
+                {done && accepted && (!run || run.tone === "ok" || run.tone === "none" || run.tone === "running") && <span className="plan-sec-state ok" data-testid="plan-sec-state"><Icon name="check" size={11} /> accepted{run?.tone === "running" ? " · running" : ""}</span>}
+                {done && accepted && run && (run.tone === "never_run" || run.tone === "partial" || run.tone === "error") && (
+                  <span className={`plan-sec-state ${run.tone === "error" ? "err" : "warn"}`} data-testid="plan-sec-state" title={run.tone === "error" ? "Accepted; its run stopped at an error" : "Accepted, but the run stopped before it: run the section to get its results"}>
+                    <Icon name={run.tone === "error" ? "alert" : "clock"} size={11} /> accepted · {run.text}
+                  </span>
+                )}
                 {done && !accepted && pl.status !== "rejected" && <span className="plan-sec-state">skipped</span>}
               </div>
+              {missing[key] && (
+                <div className="plan-warn" role="note" data-testid="plan-missing">
+                  <Icon name="alert" size={11} />
+                  <span>Uses {missing[key].map((m, j) => <span key={m.name}>{j ? ", " : ""}<code>{m.name}</code> from {m.from}</span>)}, which is left out: it will fail unless the kernel already has {missing[key].length === 1 ? "it" : "them"}.</span>
+                </div>
+              )}
               {isOpen && (
                 <div className="plan-sec-body">
                   {sec.purpose && <div className="plan-purpose">{sec.purpose}</div>}

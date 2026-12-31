@@ -116,7 +116,9 @@ const answerMd = (() => {
           } else {
             const t = new state.Token("html_inline", "", 0);
             t.content =
-              s.type === "cite"
+              s.type === "cite" && s.valid && s.runStatus
+                ? `<button type="button" class="ek-cite is-ref" data-run="${escapeHtml(s.run_id)}" title="${escapeHtml(`Reference to run ${s.run_id}, which ended with status ${s.runStatus}. No figure is taken from it. Click to open the run.`)}"><span class="ek-cite-icon" aria-hidden="true">↗</span>run ${escapeHtml(s.run_id.slice(0, 8))} · ${escapeHtml(s.runStatus)}</button>`
+                : s.type === "cite"
                 ? `<button type="button" class="ek-cite ${s.valid ? "is-valid" : "is-invalid"}" data-run="${escapeHtml(s.run_id)}" title="${escapeHtml(s.valid ? `Verified: ${s.figure ?? "figure"} appears in run ${s.run_id}. Click to open the run.` : `Not verified: ${s.reason ?? "invalid citation"}. Click to open the run.`)}"><span class="ek-cite-icon" aria-hidden="true">${s.valid ? "✓" : "!"}</span>run ${escapeHtml(s.run_id.slice(0, 8))}</button>`
                 : `<mark class="ek-uncited" title="Estimate: no valid run citation for this figure">${escapeHtml(s.text)}</mark>`;
             out.push(t);

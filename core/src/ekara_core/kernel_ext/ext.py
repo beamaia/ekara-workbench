@@ -902,6 +902,13 @@ MPL_COLORS = ["#8b7bff", "#5ec8ff", "#3ddc97", "#f5b74f", "#ff6b7a", "#ff7ab6", 
               "#787b8a"]
 
 
+class _QuietFontWeights:
+    """A logging filter: drops matplotlib's note that it used the nearest font weight."""
+
+    def filter(self, record):
+        return "Failed to find font weight" not in record.getMessage()
+
+
 def _apply_mpl_style():
     """A theme-neutral matplotlib style (DES-r1-04, DES-r3-07): transparent backgrounds,
     mid-grey ink that reads on light and dark, the Night-shift palette, and Geist (bundled
@@ -933,6 +940,14 @@ def _apply_mpl_style():
             for name in sorted(os.listdir(fonts)):
                 if name.endswith(".ttf"):
                     font_manager.fontManager.addfont(os.path.join(fonts, name))
+        # A family list with a font that lacks the semi-bold title weight (DejaVu Sans, say) makes
+        # matplotlib log "Failed to find font weight 600 ..., now using 700" into the cell's
+        # output on every figure. The nearest weight is the right fallback; drop the note.
+        import logging
+
+        log = logging.getLogger("matplotlib.font_manager")
+        if not any(isinstance(f, _QuietFontWeights) for f in log.filters):
+            log.addFilter(_QuietFontWeights())
         style = dict(MPL_STYLE)
         style["axes.prop_cycle"] = cycler(color=MPL_COLORS)
         sans = [f for f in matplotlib.rcParams["font.sans-serif"] if f not in ("Geist", "Inter")]

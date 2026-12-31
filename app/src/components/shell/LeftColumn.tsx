@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp, errorText } from "../../store/app";
 import { rawUrl } from "../../rpc/client";
-import type { FileEntry } from "../../store/reducers";
+import { buildFileIndex, mergeFileIndex, type FileEntry } from "../../store/reducers";
 import type { FileEvent, ScratchFile } from "../../rpc/types";
 import { Icon } from "../common/Icon";
 import { Avatar, Dialog, MenuButton, Select, copyText, type MenuItem } from "../common/bits";
@@ -229,6 +229,14 @@ export function Files() {
   const [confirm, setConfirm] = useState<{ paths: string[]; title: string } | null>(null);
   useEffect(() => { localStorage.setItem("ekara.files.groupBy", groupBy); }, [groupBy]);
   useEffect(() => { localStorage.setItem("ekara.files.hideScratch", hideScratch ? "1" : "0"); }, [hideScratch]);
+  // DA-r5 minor 4: sizes as they are now. Ekara's own notebook saves are not file events, so the index is
+  // fetched again (with current_size, v0.7.1) when the Files view opens and, debounced, after notebook saves.
+  const revs = useApp((s) => Object.values(s.notebooks).reduce((a, n) => a + n.revision, 0));
+  useEffect(() => {
+    const t = setTimeout(() => void call("files.list", { limit: 5000, collapse: true })
+      .then((list) => useApp.setState((s) => ({ fileIndex: mergeFileIndex(buildFileIndex(list), s.fileIndex) })), () => {}), revs ? 1500 : 0);
+    return () => clearTimeout(t);
+  }, [call, revs]);
   const all = useMemo(() => Object.values(index).sort((a, b) => b.ts.localeCompare(a.ts)), [index]);
   const isScratch = (p: string) => p.startsWith(".ekara/scratch/");
   const entries = all.filter((e) => {

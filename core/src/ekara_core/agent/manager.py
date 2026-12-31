@@ -705,7 +705,7 @@ class AgentManager:
         frames = _merge_frames(frames, live, snapshot)
         n = len(frames)
         out: dict[str, Any] = {"path": rel, "cells": cells, "dataframes": frames,
-                               "_summary": f"{len(cells)} cells, {n} DataFrame{'' if n == 1 else 's'}"}
+                               "_summary": f"{len(cells)} cell{'' if len(cells) == 1 else 's'}, {n} DataFrame{'' if n == 1 else 's'}"}
         if kernel != "ok":
             out["kernel"] = kernel
             out["note"] = ("The kernel is " + kernel + ", so the frames listed come from saved "

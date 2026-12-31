@@ -63,7 +63,7 @@ function Footer({ t }: { t: TurnData }) {
         {cites && <span className={t.uncited.length || t.citations.some((c) => !c.valid) ? "foot-warn" : "foot-ok"}>{cites}</span>}
         {t.usage.length > 0 && (
           <span className="foot-usage num" title={`input ${u.input} · cache read ${u.cache_read} · cache write ${u.cache_write} · output ${u.output}${u.thinking ? ` (thinking ${u.thinking})` : ""}${u.partial ? " · some counts not reported" : ""}`}>
-            {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out · <b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label}` : ""}
+            {formatTokens(u.input)} in · {formatTokens(u.cache_read)} cached · {formatTokens(u.output)} out · <span className="foot-cost"><b>{u.label === "unpriced" ? "unpriced" : formatUsd(u.usd)}</b>{label && u.label !== "unpriced" ? ` ${label === "estimated" ? "est." : label}` : ""}</span>
           </span>
         )}
       </span>
@@ -320,6 +320,27 @@ export function ChatPanel() {
     if (!el) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 160 || shown.at(-1)?.status === "streaming") el.scrollTop = el.scrollHeight;
   }, [lastSig, shown]);
+  // DES-r3-10, DA-r5 M3: when a thread's history first renders (after a reload) or the thread changes, open at
+  // its end, so the latest answer is in view; a pending plan card is brought fully into view instead.
+  const snapped = useRef("");
+  const snapKey = shown.length ? `${path}|${activeThread}` : "";
+  useEffect(() => {
+    if (!snapKey || snapped.current === snapKey) return;
+    snapped.current = snapKey;
+    const snap = () => {
+      const el = scroller.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+      const cards = el.querySelectorAll<HTMLElement>('[data-testid="plan-card"][data-status="pending"]');
+      const card = cards[cards.length - 1];
+      if (card) {
+        const top = card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+        el.scrollTop = card.offsetHeight > el.clientHeight ? top - 8 : Math.min(el.scrollTop, top + card.offsetHeight - el.clientHeight + 8);
+      }
+    };
+    // Twice: code previews and charts lay out a frame later.
+    requestAnimationFrame(() => { snap(); setTimeout(snap, 150); });
+  }, [snapKey]);
   return (
     <section className="chat" aria-label="Chat">
       <div className="panel-head">

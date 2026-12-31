@@ -256,7 +256,7 @@ export function UsagePanel() {
                   <tr key={i}>
                     <td className="num nowrap" title={formatDateTime(r.ts)}>{listTime(r.ts)}</td>
                     <td className="rec-call"><span className="rec-feature">{r.feature}</span><span className="mono rec-model" title={`${r.provider}/${r.model}`}>{r.provider}/{r.model}</span></td>
-                    <td className="r num nowrap" title={`input ${r.tokens.input ?? "—"} · cache read ${r.tokens.cache_read ?? "—"} · output ${r.tokens.output ?? "—"}`}>{formatTokens(r.tokens.input)} · {formatTokens(r.tokens.cache_read)} · {formatTokens(r.tokens.output)}</td>
+                    <td className="r num nowrap" title={`input ${r.tokens.input ?? "—"} · cache read ${r.tokens.cache_read ?? "—"} · output ${r.tokens.output ?? "—"}`}><span className="tok-full">{formatTokens(r.tokens.input)} · {formatTokens(r.tokens.cache_read)} · {formatTokens(r.tokens.output)}</span><span className="tok-sum">{formatTokens((r.tokens.input ?? 0) + (r.tokens.cache_read ?? 0) + (r.tokens.output ?? 0))}</span></td>
                     <td className="r num nowrap">{r.cost.source === "unpriced" ? "—" : formatUsd(r.cost.usd)} <span className={`src src-${r.cost.source}`}>{r.cost.source === "computed" ? "est." : r.cost.source}</span></td>
                   </tr>
                 ))}

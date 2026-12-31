@@ -74,3 +74,20 @@ def test_opt_out(tmp_path, monkeypatch):
     monkeypatch.setenv("EKARA_MPL_STYLE", "off")
     text, im = _run(tmp_path)
     assert text.split()[0] == "white" and im.getpixel((2, 2))[3] == 255
+
+
+def test_no_font_weight_notes_in_the_output(tmp_path, monkeypatch):
+    """A user family list ending in DejaVu Sans (no 600 weight) must not print matplotlib's
+    "Failed to find font weight 600" note under every figure (fix-r5, seen in review)."""
+    rc = tmp_path / "rc"
+    rc.mkdir()
+    (rc / "matplotlibrc").write_text("font.family: Geist, sans-serif, DejaVu Sans\n")
+    monkeypatch.setenv("MATPLOTLIBRC", str(rc))
+    monkeypatch.delenv("EKARA_MPL_STYLE", raising=False)
+    with KernelSession(cwd=tmp_path) as k:
+        assert k.execute(loader_code(), silent=True).status == "ok"
+        r = k.execute("import matplotlib.pyplot as plt\nfig, ax = plt.subplots(); ax.set_title('t'); plt.show()")
+    assert r.status == "ok", r.error
+    text = "".join(o.get("text", "") for o in r.outputs if o["output_type"] == "stream")
+    assert "findfont" not in text
+    assert any("image/png" in o.get("data", {}) for o in r.outputs)

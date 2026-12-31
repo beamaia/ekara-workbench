@@ -7,6 +7,7 @@ import type { Cell, ColumnProfile, NotebookView, Template } from "../rpc/types";
 import { deriveSections, moveTarget } from "../lib/sections";
 import { attachUserMessage, buildFileIndex, mergeFileEvents, mergeFileIndex, emptyData, notebookFromView, planCellOn, planOpen, planSelection, reduce, restoreTurn, setDraft, setProposalStatus, type Data, type NotebookData } from "./reducers";
 import { extractPins } from "../lib/mentions";
+import { clearPlanDraft, savePlanDraft } from "../lib/planDrafts";
 
 export type ThemePref = "system" | "light" | "dark";
 export type BottomTab = "runlog" | "context" | "usage" | "files";
@@ -29,7 +30,7 @@ export interface Toast {
 }
 
 /** What Undo needs to put a deleted cell back. */
-export interface DeletedCell { path: string; index: number; after: string | null; kind: CellKind; source: string; meta: Record<string, unknown> }
+export interface DeletedCell { path: string; index: number; after: string | null; id: string; kind: CellKind; source: string; meta: Record<string, unknown> }
 
 export interface AppState extends Data {
   client: RpcClient | null;
@@ -466,7 +467,7 @@ export const useApp = create<AppState>((set, get) => {
       const cell = before[idx];
       // Snapshot with any unsaved edit, so Undo brings back what the user saw.
       const pending = get().pendingEdits[id];
-      const snap: DeletedCell = { path: n.path, index: idx, after: before[idx - 1]?.id ?? null, kind: pending?.kind ?? cell.kind, source: pending?.source ?? cell.source, meta: { ...(cell.meta ?? {}) } };
+      const snap: DeletedCell = { path: n.path, index: idx, after: before[idx - 1]?.id ?? null, id: cell.id, kind: pending?.kind ?? cell.kind, source: pending?.source ?? cell.source, meta: { ...(cell.meta ?? {}) } };
       set((s) => { const pe = { ...s.pendingEdits }; delete pe[id]; return { pendingEdits: pe }; });
       patchNb(n.path, (x) => ({ ...x, cells: x.cells.filter((c) => c.id !== id) }));
       const next = before[idx + 1]?.id ?? before[idx - 1]?.id ?? null;
@@ -529,10 +530,15 @@ export const useApp = create<AppState>((set, get) => {
       if (!r) return;
       await get().reloadNotebook(n.path);
       const path = n.path;
-      // Undoable: the deleted cells go back in one cells.insert_many, at the same place (one revision).
+      // Undoable, exactly (CV-r5 M2, MLE-r5-03, DA-r5 M1): cells.restore puts the same cells back with their ids,
+      // so their outputs, run states and the file's bytes are as before the delete (one revision).
       get().toast(`Section deleted · ${r.deleted.length} cell${r.deleted.length === 1 ? "" : "s"}`, "info", { ttl: 8000, action: { label: "Undo", run: () => void (async () => {
-        const back = await get().insertMany(after && get().notebooks[path]?.cells.some((c) => c.id === after) ? after : null, r.deleted.map((c) => ({ kind: c.kind, source: c.source, meta: Object.fromEntries(Object.entries(c.meta ?? {}).filter(([, v]) => typeof v === "string")) as Record<string, string> })), path);
-        if (back) get().toast("Section restored", "ok");
+        const at = after && get().notebooks[path]?.cells.some((c) => c.id === after) ? after : null;
+        const back = await guard(get().call("cells.restore", { path, after: at, cells: r.deleted }), "Undo failed");
+        if (!back) return;
+        await get().reloadNotebook(path);
+        if (back.cells[0] && get().activePath === path) set({ selectedCell: back.cells[0].id, editingCell: null });
+        get().toast("Section restored", "ok");
       })() } });
     },
     async insertMany(after, cells, path) {
@@ -572,6 +578,7 @@ export const useApp = create<AppState>((set, get) => {
         const drafts = { ...pl.drafts };
         if (source === undefined) delete drafts[key];
         else drafts[key] = (drafts[key] ?? sec.cells.map((c) => c.source)).map((x, i) => (i === index ? source : x));
+        if (planOpen(pl)) savePlanDraft(planId, { drafts, skipped: pl.skipped, deselected: pl.deselected });
         return { plans: { ...s.plans, [planId]: { ...pl, drafts } } };
       });
     },
@@ -582,6 +589,7 @@ export const useApp = create<AppState>((set, get) => {
         const skipped = on ? pl.skipped.filter((k) => k !== key) : [...new Set([...pl.skipped, key])];
         const deselected = { ...pl.deselected };
         delete deselected[key];
+        savePlanDraft(planId, { drafts: pl.drafts, skipped, deselected });
         return { plans: { ...s.plans, [planId]: { ...pl, skipped, deselected } } };
       });
     },
@@ -599,6 +607,7 @@ export const useApp = create<AppState>((set, get) => {
         if (n && off.length >= n) { skipped = [...skipped, key]; delete deselected[key]; }
         else if (off.length) deselected[key] = off.sort((a, b) => a - b);
         else delete deselected[key];
+        savePlanDraft(planId, { drafts: pl.drafts, skipped, deselected });
         return { plans: { ...s.plans, [planId]: { ...pl, skipped, deselected } } };
       });
     },
@@ -628,12 +637,16 @@ export const useApp = create<AppState>((set, get) => {
           ...(Object.keys(cell_indexes).length ? { cell_indexes } : {}),
           ...(Object.keys(edits).length ? { edits } : {}), run,
         });
+        clearPlanDraft(planId);
+        // The edits stay marked after a reload too (the core's record has them; CV-r5 minor 2).
+        const edited = Object.fromEntries(Object.entries(edits).map(([k, es]) => [k, es.map((x) => x.index)]));
         // proposal.updated normally lands first; this covers a reply that beats the event.
         set((s) => {
           const cur = s.plans[planId];
-          if (!cur || cur.status !== "accepting") return {};
+          if (!cur) return {};
+          if (cur.status !== "accepting") return { plans: { ...s.plans, [planId]: { ...cur, edited: { ...cur.edited, ...edited } } } };
           const status = section_keys.length >= cur.sections.length ? "accepted" : "partially_accepted";
-          return { plans: { ...s.plans, [planId]: { ...cur, accepted: section_keys, status } } };
+          return { plans: { ...s.plans, [planId]: { ...cur, accepted: section_keys, status, edited: { ...cur.edited, ...edited } } } };
         });
         if (path) await get().reloadNotebook(path);
       } catch (e) {
@@ -644,7 +657,7 @@ export const useApp = create<AppState>((set, get) => {
       const pl = get().plans[planId];
       if (!pl) return;
       const r = await guard(get().call("plan.reject", { plan_id: planId }), "Reject failed");
-      if (r) set((s) => ({ plans: { ...s.plans, [planId]: { ...s.plans[planId], status: "rejected" } } }));
+      if (r) { clearPlanDraft(planId); set((s) => ({ plans: { ...s.plans, [planId]: { ...s.plans[planId], status: "rejected" } } })); }
     },
 
     refuseReadOnly(path) {
@@ -671,6 +684,18 @@ export const useApp = create<AppState>((set, get) => {
       if (!n) return;
       // The cell that was above it, if it is still there; else whatever now sits at that position.
       const after = snap.after && n.cells.some((c) => c.id === snap.after) ? snap.after : snap.index > 0 ? n.cells[Math.min(snap.index, n.cells.length) - 1]?.id ?? null : null;
+      const meta0 = Object.fromEntries(Object.entries(snap.meta).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+      // v0.7.1: the same cell, same id, so its last run (outputs, state) applies again.
+      try {
+        const back = await get().call("cells.restore", { path: snap.path, after, cells: [{ id: snap.id, kind: snap.kind, source: snap.source, meta: meta0 }] });
+        await get().reloadNotebook(snap.path);
+        if (get().activePath === snap.path) set({ selectedCell: back.cells[0]?.id ?? snap.id, editingCell: null });
+        get().toast("Cell restored", "ok");
+        return;
+      } catch (e) {
+        // An older core, or the id came back meanwhile (an external edit): put a copy back instead.
+        if (!(e instanceof RpcError) || (e.code !== -32601 && e.data?.kind !== "conflict" && e.data?.kind !== "method_not_found")) { get().toast(`Undo failed: ${errorText(e)}`, "error"); return; }
+      }
       const r = await guard(get().call("cell.insert", { path: snap.path, after, kind: snap.kind, source: snap.source }), "Undo failed");
       if (!r) return;
       let revision = r.revision;
@@ -741,7 +766,7 @@ export const useApp = create<AppState>((set, get) => {
       if (get().kernelLost[n.path]) get().dismissKernelLost(n.path);
       if (r) {
         patchNb(n.path, (x) => ({ ...x, states: Object.fromEntries(x.cells.map((c) => [c.id, c.kind === "markdown" ? "ok" : "never_run"])) }));
-        get().toast("Kernel restarted. All cells are now never run.", "info");
+        get().toast("Kernel restarted. All cells are now not run.", "info");
       }
     },
 
@@ -938,8 +963,10 @@ export const useApp = create<AppState>((set, get) => {
       set((s) => {
         let d: Data = s;
         for (const th of threads) for (const t of th.turns) d = restoreTurn(d, th, path, t);
-        const last = threads[threads.length - 1];
-        return setActive ? { ...d, activeThread: { ...s.activeThread, [path]: s.activeThread[path] ?? last?.thread_id } } : d;
+        // DA-r5 M3: the most recent thread (the one whose last turn is newest), whatever order the core lists them in.
+        const lastTurn = (th: (typeof threads)[number]) => th.turns[th.turns.length - 1]?.turn_id ?? "";
+        const newest = threads.reduce<(typeof threads)[number] | undefined>((a, th) => (!a || lastTurn(th) > lastTurn(a) ? th : a), undefined);
+        return setActive ? { ...d, activeThread: { ...s.activeThread, [path]: s.activeThread[path] ?? newest?.thread_id } } : d;
       });
     } catch {
       /* history is optional */

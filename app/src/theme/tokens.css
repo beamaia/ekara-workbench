@@ -49,6 +49,9 @@
   --ek-decor: #555968;          /* decoration only (dividers, glyphs), never for text */
   --ek-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 6px 20px rgba(0, 0, 0, 0.3);
   --ek-shadow-pop: 0 2px 8px rgba(0, 0, 0, 0.55), 0 18px 48px rgba(0, 0, 0, 0.55);
+  /* DES-r3-09: a floating flyout is raised above the canvas, with a faint inner highlight on its edge */
+  --ek-flyout-bg: #15161c;
+  --ek-edge-highlight: rgba(255, 255, 255, 0.04);
 
   /* Text */
   --ek-text: #e9eaf0;
@@ -169,6 +172,8 @@
   --ek-decor: #b9bcc8;
   --ek-shadow: 0 1px 2px rgba(21, 22, 27, 0.05), 0 6px 20px rgba(21, 22, 27, 0.06);
   --ek-shadow-pop: 0 2px 8px rgba(21, 22, 27, 0.08), 0 18px 48px rgba(21, 22, 27, 0.16);
+  --ek-flyout-bg: #ffffff;
+  --ek-edge-highlight: rgba(255, 255, 255, 0);
 
   --ek-text: #15161b;
   --ek-text-muted: #5a5d6b;

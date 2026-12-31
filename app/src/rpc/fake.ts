@@ -175,6 +175,7 @@ export class FakeBackend {
   private proposals = new Map<string, Proposal>();
   private plans = new Map<string, { plan_id: string; turn_id: string; path: string; title: string; sections: { section_key: string; heading: string; purpose: string; cells: { kind: CellKind; source: string }[] }[]; after: string | null; status: string; accepted: string[] }>();
   private files: FileEvent[] = [];
+  private tombstones = new Map<string, CellState | undefined>();
   private usage: UsageRecord[] = [];
   private queue: { path: string; id: string; run_id: string; actor: Actor }[] = [];
   private running: { path: string; id: string; run_id: string; timers: ReturnType<typeof setTimeout>[]; finish: (status: RunSummary["status"]) => void } | null = null;
@@ -742,6 +743,7 @@ export class FakeBackend {
       this.writable(path);
       const nb = this.nb(path);
       nb.cells = nb.cells.filter((c) => c.id !== id);
+      this.tombstones.set(id, nb.states[id]);
       delete nb.states[id];
       return { revision: this.bump(nb) };
     },
@@ -884,7 +886,20 @@ export class FakeBackend {
       if (!sec) throw Object.assign(new Error(`no such section: ${section_id}`), { kind: "not_found" });
       const deleted = nb.cells.filter((c) => sec.cell_ids.includes(c.id));
       nb.cells = nb.cells.filter((c) => !sec.cell_ids.includes(c.id));
+      for (const c of deleted) this.tombstones.set(c.id, nb.states[c.id]);
       return { revision: this.bump(nb), deleted: structuredClone(deleted) };
+    },
+    // v0.7.1: the same cells back with their ids; their last state applies again.
+    "cells.restore": ({ path, after, cells }) => {
+      this.writable(path);
+      const nb = this.nb(path);
+      const taken = cells.filter((c) => nb.cells.some((x) => x.id === c.id)).map((c) => c.id);
+      if (taken.length) throw Object.assign(new Error(`cell id already in the notebook: ${taken.join(", ")}`), { kind: "conflict" });
+      const made: Cell[] = cells.map((c) => ({ id: c.id, kind: c.kind, source: c.source, meta: { ...(c.meta ?? {}) } }));
+      const idx = after === null ? 0 : nb.cells.findIndex((c) => c.id === after) + 1;
+      nb.cells.splice(idx, 0, ...made);
+      for (const c of made) nb.states[c.id] = this.tombstones.get(c.id) ?? (c.kind === "markdown" ? "ok" : "never_run");
+      return { cells: structuredClone(made), revision: this.bump(nb) };
     },
     "cells.insert_many": ({ path, after, cells }) => {
       this.writable(path);

@@ -4,8 +4,15 @@
 .nb-toolbar {
   position: sticky; top: 0; z-index: 6;
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 24px; flex: none;
-  background: color-mix(in srgb, var(--ek-bg) 85%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  /* DES-r3-01: a hint of motion behind the bar, never readable text. */
+  background: color-mix(in srgb, var(--ek-bg) 96%, transparent);
+  backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%);
   border-bottom: 1px solid var(--ek-border); color: var(--ek-text-muted);
+}
+/* A short fade under the bar, so content slides away under it instead of meeting its edge. */
+.nb-toolbar::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; pointer-events: none;
+  background: linear-gradient(var(--ek-bg), transparent);
 }
 .nb-crumb { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; font-size: var(--ek-fs-md); }
 .nb-crumb-project { color: var(--ek-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
@@ -25,14 +32,19 @@
 .cell-wrap { display: grid; gap: 10px; min-width: 0; }
 
 .cell { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; outline: none; border-radius: var(--ek-radius-lg); }
-.cell-gutter { position: absolute; left: -44px; top: 0; width: 36px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 34px; }
+/* DES-r3-02: the run button sits beside the 32 px header strip and the number under it; a markdown cell has no
+   button (nothing takes its place) and a section header centres its number on the header row, so every number
+   sits beside its own cell. */
+.cell-gutter { position: absolute; left: -44px; top: 0; width: 36px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 3px; }
+.cell.k-markdown .cell-gutter { padding-top: 14px; }
+.cell.section-head .cell-gutter { padding-top: 0; height: 46px; justify-content: center; }
 .run-btn {
   display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; padding: 0;
   border: 0; background: var(--ek-surface-3); box-shadow: inset 0 0 0 1px var(--ek-border); color: var(--ek-text-muted); cursor: pointer;
   transition: background var(--ek-dur) var(--ek-ease), color var(--ek-dur) var(--ek-ease);
 }
 .run-btn:hover:not(:disabled) { background: var(--ek-accent); box-shadow: none; color: var(--ek-text-on-accent); }
-.run-btn:disabled { visibility: hidden; }
+.run-btn:disabled { display: none; }
 .run-btn.running { color: var(--ek-running); box-shadow: inset 0 0 0 1px var(--ek-running); }
 .cell-num { font: 10.5px var(--ek-font-mono); color: var(--ek-text-faint); }
 
@@ -92,6 +104,8 @@
 .add-bar .btn:hover { color: var(--ek-text); }
 .nb-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; padding: 16px 0 0; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
 .nb-keys kbd { margin: 0 1px; }
+/* DES-r3-06: the shortcut row would wrap to two lines in a narrow column; the palette lists them all. */
+@container (max-width: 700px) { .nb-keys { display: none; } }
 
 /* Ghost (proposed) cell */
 /* Proposals are tinted with the accent (Night shift); the ghost in the notebook is dashed: not a cell yet. */
@@ -203,11 +217,17 @@
 .cell.section-head.collapsed .cell-main { background: var(--ek-surface); }
 .section-toggle { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ek-text-muted); cursor: pointer; flex: none; transition: background var(--ek-dur) var(--ek-ease); }
 .section-toggle:hover { background: var(--ek-surface-4); color: var(--ek-text); }
+/* DES-r3-05: the title keeps at least 8 characters; the summary gives way first. */
+/* DES-r3-05: the title gives way first (down to 8ch); only then does the summary shorten. */
+.cell.section-head .cell-head.section-bar > .section-title { display: block; flex: 0 100 auto; min-width: 8ch; }
 .section-title { font-weight: 600; color: var(--ek-text); letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; cursor: text; }
 .section-title.lvl-1 { font-size: 22px; }
 .section-title.lvl-2 { font-size: 17px; }
 .section-title.lvl-3 { font-size: 14.5px; }
-.section-sum { align-items: center; gap: 6px; font: var(--ek-fs-meta) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; flex: none; }
+.section-sum { align-items: center; gap: 6px; font: var(--ek-fs-meta) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.section-sum .sum-text { overflow: hidden; text-overflow: ellipsis; }
+.section-sum .sum-short { display: none; }
+@container (max-width: 700px) { .section-sum .sum-full { display: none; } .section-sum .sum-short { display: inline; } }
 .section-sum .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ek-decor); }
 .section-sum.t-ok .dot { background: var(--ek-ok); box-shadow: 0 0 6px var(--ek-ok-glow); }
 .section-sum.t-error .dot { background: var(--ek-error); }
@@ -220,6 +240,30 @@
 .cell.section-head .cell-md { padding-top: 10px; }
 .cell-wrap.sec-start { margin-top: 10px; }
 .cell-wrap.sec-start:first-child { margin-top: 0; }
+
+/* DES-r3-04: sections read as structure, not as a stack of same-weight cards. A level-1 heading keeps its card
+   (it holds the notebook's intro); levels 2 and 3 are borderless rows over a hairline, close to their first cell
+   and well clear of the section before. Level 3 indents, and a rule runs down its cells. */
+.cell.section-head:is(.lvl-2, .lvl-3):not(.editing) .cell-main {
+  background: transparent; border: 0; border-bottom: 1px solid var(--ek-border); border-radius: 0; overflow: visible;
+}
+.cell.section-head:is(.lvl-2, .lvl-3):not(.editing):hover .cell-main { border-bottom-color: var(--ek-border-strong); }
+.cell.section-head:is(.lvl-2, .lvl-3).selected:not(.editing) .cell-main {
+  border-radius: 8px; border-bottom-color: transparent; box-shadow: 0 0 0 1px var(--ek-accent-ring), 0 0 0 4px var(--ek-accent-halo);
+}
+.cell.section-head:is(.lvl-2, .lvl-3) .cell-head.section-bar { padding-left: 2px; min-height: 46px; }
+.cell.section-head.lvl-3 .cell-head.section-bar { padding-left: 16px; }
+.cell.section-head:is(.lvl-2, .lvl-3):not(.editing) .cell-md { padding: 2px 2px 12px; }
+.cell.section-head.lvl-3:not(.editing) .cell-md { padding-left: 16px; }
+.cell.section-head:is(.lvl-2, .lvl-3) .section-bar > :is(.section-run, .icon-btn) { opacity: 0; transition: opacity var(--ek-dur) var(--ek-ease); }
+.cell.section-head:is(.lvl-2, .lvl-3):is(:hover, .selected, .collapsed, :focus-within) .section-bar > :is(.section-run, .icon-btn),
+.cell.section-head .section-bar > [aria-expanded="true"] { opacity: 1; }
+.cell-wrap.sec-start.sec-l2, .cell-wrap.sec-start.sec-l3 { margin-top: 16px; }
+.cell-wrap.sec-start:first-child { margin-top: 0; }
+.cell-wrap.sec-first { margin-top: -6px; }
+.cell-wrap.in-l3 { position: relative; }
+.cell-wrap.in-l3::before { content: ""; position: absolute; left: -6px; top: -6px; bottom: -6px; width: 2px; border-radius: 1px; background: var(--ek-border-strong); }
+.cell-wrap.in-l3.sec-first::before { top: 0; }
 
 /* "+ Section" between cells: a quiet line that shows on hover */
 .gap-add { position: relative; height: 0; margin: -5px 0; z-index: 3; display: flex; justify-content: center; }
@@ -244,6 +288,7 @@
 .template-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--ek-fs-md); }
 .template-desc { font-size: var(--ek-fs-sm); color: var(--ek-text-muted); line-height: 1.45; }
 .template-meta { font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); }
+.template-desc code { background: var(--ek-surface-3); padding: 0 4px; border-radius: 4px; font-size: 0.92em; color: var(--ek-text); }
 .template-card.blank { box-shadow: inset 0 0 0 1px var(--ek-border-strong); border: 0; }
 .template-grid.picker { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 .add-section svg { color: var(--ek-accent-text); }
