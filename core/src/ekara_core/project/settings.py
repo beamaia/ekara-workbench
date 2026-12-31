@@ -23,7 +23,11 @@ DEFAULTS: dict[str, Any] = {
     "auto_run_accepted": False,
     "budget": {},
     "providers": {},
+    # v0.8 (doc 08b): Claude Code's permission mode and Bash commands that need approval.
+    # The CLI's path is never a project setting (see agent/claude_code).
+    "claude_code": {"permission_mode": "default", "bash_approval": []},
 }
+CC_PERMISSION_MODES = ("default", "plan")
 
 _THEMES = ("system", "light", "dark")
 
@@ -35,6 +39,8 @@ def _toml_value(v: Any) -> str:
         return repr(v)
     if isinstance(v, str):
         return json.dumps(v)  # a JSON string is a valid TOML basic string
+    if isinstance(v, list) and all(isinstance(x, str) for x in v):
+        return "[" + ", ".join(json.dumps(x) for x in v) + "]"
     raise TypeError(f"cannot write {type(v).__name__} to settings.toml")
 
 
@@ -81,6 +87,8 @@ class SettingsStore:
         for k, v in raw.items():
             if k in data:
                 data[k] = v
+        cc = data.get("claude_code")
+        data["claude_code"] = {**DEFAULTS["claude_code"], **(cc if isinstance(cc, dict) else {})}
         return data
 
     def raw(self) -> dict[str, Any]:
@@ -169,6 +177,26 @@ class SettingsStore:
                         if not entry:
                             providers.pop(name)
                     data["providers"] = providers
+                elif k == "claude_code":
+                    if not isinstance(v, dict):
+                        raise InvalidParams("claude_code must be an object")
+                    cc = dict(data.get("claude_code") or {})
+                    for ck, cv in v.items():
+                        if ck == "permission_mode":
+                            if cv not in CC_PERMISSION_MODES:
+                                raise InvalidParams(
+                                    f"claude_code.permission_mode must be one of {CC_PERMISSION_MODES}")
+                            cc[ck] = cv
+                        elif ck == "bash_approval":
+                            if not isinstance(cv, list) or not all(
+                                isinstance(x, str) and x.strip() and len(x) <= 500 for x in cv
+                            ) or len(cv) > 100:
+                                raise InvalidParams("claude_code.bash_approval must be a list of "
+                                                    "up to 100 command patterns")
+                            cc[ck] = [x.strip() for x in cv]
+                        else:
+                            raise InvalidParams(f"unknown claude_code setting {ck!r}")
+                    data["claude_code"] = cc
                 else:
                     raise InvalidParams(f"unknown setting {k!r}")
             atomic_write_text(self.path, dumps_toml(data))

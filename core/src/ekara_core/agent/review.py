@@ -36,7 +36,8 @@ _FAMILIES = [
     ("grok", "xai"), ("kimi", "moonshot"), ("glm", "zhipu"),
 ]
 _PROVIDER_FAMILY = {"anthropic": "anthropic", "openai": "openai", "gemini": "google",
-                    "deepseek": "deepseek", "mock": "mock"}
+                    "deepseek": "deepseek", "mock": "mock",
+                    "claude-code": "anthropic"}  # v0.8: the user's Claude Code (CC-06)
 
 REVIEW_SYSTEM = """You review code that another AI model proposed for a data/ML notebook. \
 Look for: silent rule or filter additions, dropped or skipped steps, changed \
@@ -59,6 +60,8 @@ def family(model: str) -> str:
     """The model family of `<provider>/<model>` (unknown -> the provider name)."""
     provider, name = split_model(model)
     lowered = name.lower().rsplit("/", 1)[-1]
+    if provider == "claude-code":
+        return "anthropic"
     if provider == "openrouter" and "/" in name:
         vendor = name.split("/", 1)[0].lower()
         mapped = {"anthropic": "anthropic", "openai": "openai", "google": "google",
@@ -79,7 +82,10 @@ def mock_review(cells: list[dict[str, Any]]) -> dict[str, Any]:
         for i, line in enumerate(c["source"].splitlines(), start=1):
             for pattern, sev, kind, text in _SUSPICIOUS:
                 if pattern.search(line):
-                    findings.append({"severity": sev, "line": i, "kind": kind, "text": text})
+                    f = {"severity": sev, "line": i, "kind": kind, "text": text}
+                    if c.get("path"):
+                        f["path"] = c["path"]
+                    findings.append(f)
     return {"verdict": "concerns" if findings else "ok", "findings": findings}
 
 
@@ -103,7 +109,18 @@ def parse_review(text: str) -> dict[str, Any]:
 
 def review_material(proposal: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     """The cells and the review message for a proposal, or for a whole plan, which is
-    reviewed as one unit: every section's heading, purpose and cells."""
+    reviewed as one unit: every section's heading, purpose and cells. A Claude Code
+    turn's file edits (kind "files") are reviewed as their diffs; the review checklist
+    then reads the added lines."""
+    if proposal.get("kind") == "files":
+        cells = []
+        parts = ["Files the author changed in one turn (unified diffs):"]
+        for f in proposal["files"]:
+            added = [ln[1:] for ln in f["diff"].splitlines()
+                     if ln.startswith("+") and not ln.startswith("+++")]
+            cells.append({"kind": "python", "source": "\n".join(added), "path": f["path"]})
+            parts.append(f"### {f['path']} ({f['op']})\n```diff\n{f['diff']}\n```")
+        return cells, "\n\n".join(parts)
     if proposal.get("kind") == "plan":
         cells: list[dict[str, Any]] = []
         parts = [f"Plan: {proposal.get('title', '')}"]
@@ -203,6 +220,9 @@ class Reviewer:
         event = {"proposal_id": proposal["proposal_id"], "review": summary}
         if proposal.get("kind") == "plan":
             event["plan_id"] = proposal["plan_id"]
+        if proposal.get("kind") == "files":
+            event.update(kind="files", turn_id=proposal["turn_id"],
+                         paths=[f["path"] for f in proposal["files"]])
         self.service.bus.emit("review.finished", event)
 
     def get(self, review_id: str) -> dict[str, Any] | None:

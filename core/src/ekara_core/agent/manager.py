@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from ekara_core._fsutil import atomic_write_text
 from ekara_core.agent.citations import verify
+from ekara_core.agent.claude_code import PROVIDER as CC_PROVIDER
 from ekara_core.agent.digest import digest_outputs, short_digest
 from ekara_core.agent.images import collect_images, redact_images
 from ekara_core.agent.providers import (
@@ -182,6 +183,7 @@ class _Runtime:
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
         self.waiting_job = None
+        self.on_interrupt = None  # the Claude Code driver's interrupt
 
 
 class AgentManager:
@@ -195,6 +197,11 @@ class AgentManager:
         self._proposals: dict[str, dict[str, Any]] = {}
         self.http_client = None  # tests inject a stub transport here
         self._closed = False
+        # Claude Code (doc 08b): pending permission asks, per-thread "remember for this
+        # session" answers, and the plan limit windows the CLI last reported.
+        self._permission_asks: dict[str, dict[str, Any]] = {}
+        self._cc_rules: dict[str, set[tuple[str, ...]]] = {}
+        self._limits: dict[str, dict[str, Any]] = {}
         self._load()
 
     # ---- persistence --------------------------------------------------------------------
@@ -288,7 +295,13 @@ class AgentManager:
         settings = self._settings()
         model = settings.get("model") or "mock/ekara-mock"
         # Build the provider now so local-only and missing keys fail the call itself.
-        provider = make_provider(model, settings, self.service.keys, http_client=self.http_client)
+        if split_model(model)[0] == CC_PROVIDER:
+            from ekara_core.agent.claude_code.driver import make_driver
+
+            provider = make_driver(split_model(model)[1], settings)
+        else:
+            provider = make_provider(model, settings, self.service.keys,
+                                     http_client=self.http_client)
         budget = settings.get("budget", {})
         per_day = budget.get("per_day_usd")
         if per_day is not None and self.service.usage.today_usd() >= per_day:
@@ -331,6 +344,8 @@ class AgentManager:
                 "messages": [],
                 "usage": [],
             }
+            if getattr(provider, "driver", None) == CC_PROVIDER:
+                turn["driver"] = CC_PROVIDER
             # Pins are resolved up front so a bad pin fails the call.
             blocks, user_content = self._build_context(turn)
             turn["context"] = blocks
@@ -377,6 +392,8 @@ class AgentManager:
             rt = self._active.get(turn_id)
         if rt is not None:
             rt.stop.set()
+            if rt.on_interrupt is not None:
+                rt.on_interrupt()
             job = rt.waiting_job
             if job is not None:
                 ex = self.service.existing_executor(self._turns[turn_id]["notebook"])
@@ -427,6 +444,8 @@ class AgentManager:
             "usage": t.get("usage", []),
             "usd": None if any(u is None for u in usd) else round(sum(usd), 8),
             "error": t.get("error"),
+            **({"driver": t["driver"], "session_id": t.get("cc_session_id"),
+                "file_review": t.get("file_review")} if t.get("driver") else {}),
         }
 
     def turn_get(self, turn_id: str) -> dict[str, Any]:
@@ -540,6 +559,9 @@ class AgentManager:
     # ---- the loop -------------------------------------------------------------------------
 
     def _run_turn(self, turn: dict[str, Any], rt: _Runtime, provider: Any, user_content: str) -> None:
+        if getattr(provider, "driver", None) == CC_PROVIDER:
+            self._run_cc_turn(turn, rt, provider, user_content)
+            return
         tid = turn["turn_id"]
         new_msgs: list[dict[str, Any]] = [{"role": "user", "content": [{"type": "text", "text": user_content}]}]
         status, error = "ok", None
@@ -598,6 +620,125 @@ class AgentManager:
             log.warning("turn %s failed: %s", tid, type(e).__name__)
             status, error = "error", f"{type(e).__name__}: {e}"
         self._finish_turn(turn, status, error, answer, new_msgs)
+
+    def _run_cc_turn(self, turn: dict[str, Any], rt: _Runtime, provider: Any, user_content: str) -> None:
+        from ekara_core.agent.claude_code.driver import ClaudeCodeTurn
+
+        try:
+            status, error, answer = ClaudeCodeTurn(self, turn, rt, provider, user_content).run()
+        except Exception as e:  # noqa: BLE001 - a driver failure ends the turn, not the server
+            log.warning("claude code turn %s failed: %s", turn["turn_id"], type(e).__name__)
+            status, error, answer = "error", f"{type(e).__name__}: {e}", ""
+        self._finish_turn(turn, status, error, answer, [])
+        self.service.review_turn_files_soon(turn)
+
+    # ---- Claude Code: sessions, permissions, limits (doc 08b) -------------------------------
+
+    def cc_session_of(self, thread_id: str, exclude: str | None = None) -> str | None:
+        """The Claude Code session of a thread: follow-up turns resume it."""
+        for t in reversed(self._thread_turns(thread_id)):
+            if t["turn_id"] != exclude and t.get("cc_session_id"):
+                return t["cc_session_id"]
+        return None
+
+    def cc_rule_allows(self, thread_id: str, key: tuple[str, ...]) -> bool:
+        with self._lock:
+            return bool(key) and key in self._cc_rules.get(thread_id, set())
+
+    def ask_permission(self, turn: dict[str, Any], rt: _Runtime, tool: str, decision: Any,
+                       args: dict[str, Any], tool_call_id: str | None,
+                       cancel: threading.Event) -> tuple[bool, str]:
+        """Ask the user about one tool call and wait (`agent.permission_request`).
+        Returns (allow, by) with `by` one of user, interrupt, timeout."""
+        from ekara_core.agent.claude_code.driver import PERMISSION_WAIT_S, _short_input
+
+        rid = "pr-" + ulid()
+        entry: dict[str, Any] = {"request_id": rid, "turn_id": turn["turn_id"],
+                                 "thread_id": turn["thread_id"], "tool": tool,
+                                 "event": threading.Event(), "allow": False, "remember": False,
+                                 "key": decision.remember_key, "answered": False}
+        with self._lock:
+            self._permission_asks[rid] = entry
+        req = {"turn_id": turn["turn_id"], "thread_id": turn["thread_id"], "request_id": rid,
+               "tool": tool, "summary": decision.summary or tool, "reason": decision.reason,
+               "input": _short_input(args), "tool_call_id": tool_call_id,
+               "can_remember": bool(decision.remember_key)}
+        if decision.path:
+            req["path"] = decision.path
+        turn.setdefault("permission_requests", []).append(
+            {k: v for k, v in req.items() if k != "input"})
+        self._emit("agent.permission_request", req)
+        deadline = time.monotonic() + PERMISSION_WAIT_S
+        by = "user"
+        while not entry["event"].wait(0.2):
+            if rt.stop.is_set() or cancel.is_set():
+                by = "interrupt"
+                break
+            if time.monotonic() > deadline:
+                by = "timeout"
+                break
+        with self._lock:
+            self._permission_asks.pop(rid, None)
+            entry["answered"] = True
+            allow = bool(entry["allow"]) and by == "user"
+            remember = allow and bool(entry["remember"]) and bool(entry["key"])
+            if remember:
+                self._cc_rules.setdefault(turn["thread_id"], set()).add(tuple(entry["key"]))
+        for r in turn.get("permission_requests", []):
+            if r["request_id"] == rid:
+                r.update(allow=allow, by=by, remember_for_session=remember)
+        self._emit("agent.permission_resolved", {
+            "request_id": rid, "turn_id": turn["turn_id"], "allow": allow,
+            "remember_for_session": remember, "by": by})
+        return allow, by
+
+    def permission_respond(self, request_id: str, allow: bool,
+                           remember_for_session: bool = False) -> dict[str, Any]:
+        if not isinstance(allow, bool) or not isinstance(remember_for_session, bool):
+            raise InvalidParams("allow and remember_for_session must be booleans")
+        with self._lock:
+            entry = self._permission_asks.get(request_id)
+            if entry is None:
+                raise not_found("permission request", request_id)
+            if entry["event"].is_set():
+                raise EkaraError("conflict", "this permission request was already answered")
+            entry.update(allow=allow, remember=remember_for_session)
+            entry["event"].set()
+        return {}
+
+    def set_limits(self, provider: str, info: dict[str, Any]) -> None:
+        """A plan limit window as the CLI reported it (`rate_limit_event`). Never estimated."""
+        name = str(info.get("rateLimitType") or "unknown")
+        util = info.get("utilization")
+        resets = info.get("resetsAt")
+        window: dict[str, Any] = {
+            "name": name, "status": info.get("status"),
+            "used_pct": round(float(util) * 100, 1)
+            if isinstance(util, (int, float)) and not isinstance(util, bool) else None,
+            "resets_at": datetime.fromtimestamp(resets, UTC).isoformat()
+            if isinstance(resets, (int, float)) and not isinstance(resets, bool) else None,
+        }
+        with self._lock:
+            cur = self._limits.setdefault(provider, {"provider": provider, "reported": True,
+                                                     "windows": []})
+            cur["windows"] = [w for w in cur["windows"] if w["name"] != name] + [window]
+            if info.get("overageStatus") is not None:
+                cur["overage"] = {"status": info.get("overageStatus"),
+                                  "disabled_reason": info.get("overageDisabledReason")}
+            cur["updated_at"] = _now()
+            out = json.loads(json.dumps(cur))
+        self._emit("usage.limits", out)
+
+    def limits(self, provider: str | None = None) -> dict[str, Any]:
+        provider = provider or CC_PROVIDER
+        if not isinstance(provider, str):
+            raise InvalidParams("provider must be a string")
+        with self._lock:
+            cur = self._limits.get(provider)
+            if cur is not None:
+                return json.loads(json.dumps(cur))
+        return {"provider": provider, "reported": False, "windows": [],
+                "note": "not reported"}
 
     def _finish_turn(self, turn: dict[str, Any], status: str, error: str | None, answer: str,
                      new_msgs: list[dict[str, Any]]) -> None:
@@ -888,6 +1029,14 @@ class AgentManager:
         return p
 
     def attach_review(self, proposal_id: str, review: dict[str, Any]) -> None:
+        if proposal_id.startswith("files-"):  # a Claude Code turn's file edits (CC-06)
+            tid = proposal_id[len("files-"):]
+            with self._lock:
+                t = self._turns.get(tid)
+                if t is not None:
+                    t["file_review"] = review
+                    self._save_turn(t)
+            return
         with self._lock:
             p = self._proposals.get(proposal_id)
             if p is None:

@@ -1,4 +1,4 @@
-# Ekara v1 RPC contract (v0.7)
+# Ekara v1 RPC contract (v0.8)
 
 **Transport.** JSON-RPC 2.0 over WebSocket at `ws://127.0.0.1:<port>/rpc?token=<token>`.
 - The server prints and opens `http://127.0.0.1:<port>/?token=<token>`. The page reads the token from the URL and keeps it in `sessionStorage`.
@@ -83,6 +83,9 @@ Extra output MIME types, produced by the kernel extension:
 | `review.get` | `{review_id}` | `Review` (full record, incl. `request_payload` and `usage`) |
 | `usage.summary` | `{days?: number}` | `{total_usd, by_day: [...], by_model: [...], by_feature: [...], records: UsageRecord[]}` |
 | `usage.export_csv` | – | `{path}` (written to `.ekara/exports/`) |
+| `usage.limits` | `{provider?: "claude-code"}` | `UsageLimits` (v0.8: plan limit windows as the CLI last reported them, or `{reported: false, note: "not reported"}`) |
+| `providers.list` | `{refresh?: boolean}` | `ProviderStatus[]` (v0.8; `claude-code` from `claude --version` and the CLI's own auth status; cached 60 s unless `refresh`) |
+| `agent.permission_respond` | `{request_id, allow: boolean, remember_for_session?: boolean}` | `{}` (v0.8: answers `agent.permission_request`; unknown or already answered is `not_found`) |
 
 ```ts
 interface Settings {
@@ -93,11 +96,14 @@ interface Settings {
   theme: "system" | "light" | "dark"
   budget: {per_turn_usd?: number, per_day_usd?: number}
   auto_run_accepted: boolean
+  claude_code: {permission_mode: "default" | "plan", bash_approval: string[]}   // v0.8
 }
 interface FileEvent { file_event_id: string; ts: string; op: "create"|"modify"|"move"|"delete"|"restore";
-  path: string; abs_path: string; size?: number; actor: Actor; run_id?: string; turn_id?: string; diff?: string }
+  path: string; abs_path: string; size?: number; actor: Actor; run_id?: string; turn_id?: string; diff?: string;
+  tool_call_id?: string; outside_project?: true }   // v0.8 (Claude Code)
 interface UsageRecord { ts; feature; turn_id?; provider; model; context: {used: number|null, window: number|null};
-  tokens: {input, cache_read, cache_write, output, thinking}; cost: {usd, source: "reported"|"computed"|"unpriced"|"local"} }
+  tokens: {input, cache_read, cache_write, output, thinking};
+  cost: {usd, source: "reported"|"computed"|"unpriced"|"local"|"api_equivalent", billed?: false, label?: string} }  // v0.8
 ```
 
 ## Notifications (server → client)
@@ -112,14 +118,17 @@ interface UsageRecord { ts; feature; turn_id?; provider; model; context: {used: 
 | `kernel.status` | `{path, status: "starting"\|"idle"\|"busy"\|"dead"}` |
 | `agent.turn_started` | `{turn_id, thread_id, path, kind: "user"\|"continuation", message, continuation_of?}` |
 | `agent.delta` | `{turn_id, text}` |
-| `agent.tool_call` | `{turn_id, tool_call_id, name, input, status: "running"\|"done"\|"error", result_summary?, images?: {count, seen: boolean, note?}}` (v0.4 `images`: the tool read image outputs; `seen: false` means the model got only their size and type, show `note`) |
+| `agent.tool_call` | `{turn_id, tool_call_id, name, input, status: "running"\|"done"\|"error", result_summary?, images?: {count, seen: boolean, note?}}` (v0.4 `images`: the tool read image outputs; `seen: false` means the model got only their size and type, show `note`; v0.8 `permission?`, see "Changes in v0.8") |
 | `agent.proposal` | `{turn_id, proposal_id, path, cells: [{kind, source, after?}], rationale}` |
 | `agent.plan` | `{turn_id, plan_id, path, title, sections: [{section_key, heading, purpose, cells: [{kind, source}]}], after: string\|null}` (v0.7) |
 | `proposal.updated` | `{proposal_id, status: "accepted"\|"rejected", cell_ids?}`; for plans (v0.7) `{plan_id, proposal_id, status: "pending"\|"partially_accepted"\|"accepted"\|"rejected", accepted_section_keys, cell_ids?}` |
 | `agent.turn_finished` | `{turn_id, thread_id, answer, citations: [{marker, run_id, figure, valid, reason?}], uncited: string[], usage: UsageRecord[], status: "ok"\|"error"\|"interrupted"\|"refused", error?}` |
-| `review.finished` | `{proposal_id, plan_id?, review: ReviewSummary}` (v0.7: `plan_id` when the reviewed unit is a plan; `proposal_id` equals it) |
+| `review.finished` | `{proposal_id, plan_id?, review: ReviewSummary}` (v0.7: `plan_id` when the reviewed unit is a plan; `proposal_id` equals it. v0.8: `kind: "files", turn_id, paths` for a Claude Code turn's file edits) |
 | `file.changed` | `{event: FileEvent, final?: true}` (v0.3: `final` when a run's window closed and size/sha256 were re-read; same `file_event_id`, so replace) |
 | `usage.recorded` | `{record: UsageRecord}` |
+| `agent.permission_request` | `PermissionRequest` (v0.8) |
+| `agent.permission_resolved` | `{request_id, turn_id, allow, remember_for_session, by: "user"\|"interrupt"\|"timeout"}` (v0.8) |
+| `usage.limits` | `UsageLimits` (v0.8: when the CLI reports a plan window) |
 
 ## Mock provider behaviour (deterministic, for tests and demos)
 
@@ -225,6 +234,56 @@ interface Review extends ReviewSummary {
 ```
 
 `turn.get` returns `{turn: TurnSummary & {thread_id, notebook, pins, actor, messages, tool_calls_full}, context: ContextBlock[], request_payload, requests, usage, note}`. Tool results (`tool_result`) and images sent to a vision model (`image`) are appended to `context` as the turn runs. Logged request payloads replace base64 image data with a placeholder (size and sha256).
+
+## Changes in v0.8 (the Claude Code driver, design docs 08 and 08b)
+
+Ekara drives the user's own installed `claude` CLI, signed in with their own account or plan. Ekara never reads, stores, proxies or refreshes Claude credentials and has no Claude sign-in of its own. Select it with `settings.update({model: "claude-code/<alias>"})`, where the alias is `default` (the CLI's own default model), `opus` or `sonnet`. Label it "Claude Code (your install)" and show the disclosure from `ProviderStatus.disclosure`.
+
+```ts
+interface ProviderStatus {
+  id: string                    // "mock" | "anthropic" | … | "claude-code"
+  available: boolean
+  remote: boolean
+  reason?: string               // why not available, ready to show; for a signed-out CLI exactly
+                                // "Run `claude` once in a terminal and sign in"
+  // claude-code only:
+  label?: "Claude Code (your install)"; version?: string | null; min_version?: string   // "2.0.0"
+  cli_path?: string | null; models?: ["default", "opus", "sonnet"]; disclosure?: string
+  auth?: "unknown"              // an older CLI without `claude auth status`
+}
+interface PermissionRequest {
+  turn_id: string; thread_id: string; request_id: string
+  tool: string                  // "Write", "Bash", "WebFetch", "ExitPlanMode", …
+  summary: string               // one line (plus the plan for ExitPlanMode), ready to show
+  reason: string                // which rule asked
+  path?: string                 // absolute; for writes outside the project
+  input?: object                // the tool input; long strings cut at 4000 characters
+  tool_call_id?: string
+  can_remember: boolean         // whether remember_for_session applies
+}
+interface UsageLimits {
+  provider: "claude-code"; reported: boolean; note?: "not reported"
+  windows: {name: string /* five_hour | seven_day | seven_day_opus | … */, status?: string,
+            used_pct: number | null, resets_at: string | null}[]
+  overage?: {status, disabled_reason}; updated_at?: string
+}
+```
+
+**Turns.** `agent.send` with a `claude-code/…` model fails up front with kind `unavailable` (the CLI is missing, too old or signed out; the message carries `reason`) or `local_only`. Otherwise the turn uses the same events as any model: `agent.turn_started`, `agent.delta` (streamed from the CLI's partial messages), `agent.tool_call`, `agent.proposal`, `agent.plan`, `agent.turn_finished`. Differences:
+- Tool calls carry Claude Code's tool names (`Write`, `Bash`, `Read`, …). Ekara's own tools appear as `mcp__ekara__<name>`: `ekara_notebook_read`, `ekara_cell_states`, `ekara_read_output`, `ekara_propose_cells`, `ekara_propose_plan`, `ekara_run_cells`, `ekara_cite`, `ekara_data_slice`. They use the built-in agent's code paths, so proposals, plans, runs, reviews and citations are the same objects.
+- `agent.tool_call` gains `permission?: {decision: "allowed"|"denied"|"asked", by?: "policy"|"user"|"session", reason?, steered_to?: "ekara_propose_cells", path?, outside_project?: true}`. `asked` is sent while the user is being asked.
+- **Rules.** Reads are allowed. Write, Edit, MultiEdit and NotebookEdit on an Ekara notebook (`.ipynb`, a `.py` with `# %%` headers, or any notebook open in Ekara) are denied with `steered_to`, and the model is told to use `ekara_propose_cells` or `ekara_propose_plan`. Writes inside the project are allowed, except Ekara's own `.ekara/` state, where only `.ekara/scratch/` is writable. Writes outside the project ask the user. Bash is checked against a deny list (`rm -rf /`, `sudo`, `git push --force`, `mkfs`, …), then against "ask" rules: a download piped into a shell, plus `claude_code.bash_approval` (glob patterns). Anything else is allowed. WebFetch, WebSearch, ExitPlanMode and unknown tools ask the user.
+- **Remember for this session.** A remembered allow lasts for the thread's Claude Code session and covers: the same folder for writes outside the project, the same command for Bash, the same host for WebFetch, and the same tool otherwise.
+- `TurnSummary` gains `driver: "claude-code"`, `session_id` (the CLI session; follow-up turns in the thread resume it) and `file_review?: ReviewSummary`.
+- `agent.interrupt` sends the CLI's interrupt. A pending permission ask resolves as denied with `by: "interrupt"`.
+- `turn.get`'s `request_payload` is `{driver: "claude-code", argv, message}`. Claude Code's own system prompt and API payloads are not visible to Ekara. Ekara's appended instructions live in `.ekara/claude/EKARA.md`, which is written once and can be edited.
+- Temporary files: TMPDIR, TEMP and TMP point to `.ekara/scratch/cc-<thread_id>/`.
+
+**Files.** Files a Claude Code tool call writes are credited to it. Each FileEvent gains `tool_call_id?`, with `actor: {kind: "agent", provider: "claude-code", model: <alias>}` and `turn_id`. An approved write outside the project is recorded with `outside_project: true` and an absolute `path`.
+
+**Usage.** There is one UsageRecord per model the CLI reports, with `provider: "claude-code"` and the real model id. `cost` is `{usd, source: "api_equivalent", billed: false, label: "API-equivalent $X (not billed by Ekara)"}`, or `{usd: null, source: "unpriced", billed: false}` when the CLI reports no cost. Records with `billed: false` are left out of `total_usd`, the per-day budget and the groups' `usd`; they are summed in `api_equivalent_usd` instead, both at the top level and per group. `context.used` comes from the turn's last model call, and `context.window` from the CLI. Plan limits are never estimated.
+
+**Review.** Proposals and plans from Claude Code are reviewed with `author_family: "anthropic"`. When a turn changed files in the project (not scratch), their diffs are reviewed too. `review.finished` is then `{proposal_id: "files-<turn_id>", kind: "files", turn_id, paths, review}`, and the summary is attached to the turn as `file_review`. Mock review findings for files carry `path`. `claude-code/…` cannot be the `review_model`.
 
 ## Changes in v0.7 (sections and agent plans, design doc 15)
 
