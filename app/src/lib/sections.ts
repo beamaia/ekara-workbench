@@ -91,11 +91,21 @@ export function deriveSections(cells: Cell[], states: Record<string, CellState |
 export function stateSummary(s: SectionStates): string {
   const parts: string[] = [];
   if (s.running) parts.push(`${s.running} running`);
-  if (s.error) parts.push(`${s.error} error`);
+  if (s.error) parts.push(`${s.error} error${s.error === 1 ? "" : "s"}`);
   if (s.stale) parts.push(`${s.stale} stale`);
   if (s.ok) parts.push(`${s.ok} ok`);
   if (s.never_run) parts.push(`${s.never_run} not run`);
   return parts.join(" · ") || "no code";
+}
+
+/** DES-r3-03: the worst state and its count ("1 err", "2 stale", "3 ok"), for narrow places; the full text goes in a title. */
+export function compactSummary(s: SectionStates): string {
+  if (s.running) return `${s.running} running`;
+  if (s.error) return `${s.error} err`;
+  if (s.stale) return `${s.stale} stale`;
+  if (s.never_run) return `${s.never_run} not run`;
+  if (s.ok) return `${s.ok} ok`;
+  return "no code";
 }
 
 /** The dominant state, for a dot: running > error > stale > never_run > ok. */

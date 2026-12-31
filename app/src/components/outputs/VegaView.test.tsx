@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { VegaView } from "./VegaView";
+import { VegaView, specToTable } from "./VegaView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,5 +59,14 @@ describe("VegaView render failures (round 4)", () => {
     await until(() => !!el.querySelector(".vega-host svg"));
     expect(el.querySelector("[data-testid=chart-error]")).toBeNull();
     unmount();
+  });
+});
+
+describe("Show data (CV-r5b minor)", () => {
+  it("leaves out the fields Ekara adds for drawing, such as the heatmap label ink", () => {
+    const t = specToTable({ data: { values: [{ actual: 0, predicted: 1, count: 9, __ekara_text_color: "white" }] } } as never)!;
+    expect(t.columns.map((c) => c.name)).toEqual(["actual", "predicted", "count"]);
+    expect(t.rows).toEqual([[0, 1, 9]]);
+    expect(t.shape).toEqual([1, 3]);
   });
 });

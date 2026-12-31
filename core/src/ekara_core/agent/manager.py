@@ -840,8 +840,18 @@ class AgentManager:
                         frames.append({"name": t["name"], "cell_id": c["id"], "shape": t.get("shape"),
                                        "columns": [col["name"] for col in t.get("columns", [])]})
             cells.append(entry)
-        return {"path": rel, "cells": cells, "dataframes": frames,
-                "_summary": f"{len(cells)} cells, {len(frames)} DataFrames"}
+        # The kernel's own frames, displayed or not (CV-r5 M3, MLE-r5-04): a frame loaded
+        # with `df = pd.read_csv(...)` and shown as `df.head()` has no named output.
+        live, kernel = self.service.kernel_frames(rel)
+        frames = _merge_frames(frames, live, snapshot)
+        n = len(frames)
+        out: dict[str, Any] = {"path": rel, "cells": cells, "dataframes": frames,
+                               "_summary": f"{len(cells)} cell{'' if len(cells) == 1 else 's'}, {n} DataFrame{'' if n == 1 else 's'}"}
+        if kernel != "ok":
+            out["kernel"] = kernel
+            out["note"] = ("The kernel is " + kernel + ", so the frames listed come from saved "
+                           "outputs and may not exist in the kernel now.")
+        return out
 
     def _tool_cell_read_output(self, turn: dict, rt: _Runtime, args: dict) -> dict[str, Any]:
         rel = turn["notebook"]
@@ -953,6 +963,7 @@ class AgentManager:
                 out_cells.append({"kind": c["kind"], "source": c["source"]})
             clean.append({"section_key": f"s{i}", "heading": head, "purpose": purpose.strip(),
                           "cells": out_cells})
+        _plan_names(clean)
         with doc.lock:
             after = doc.cells[-1].id if doc.cells else None
         pid = "plan-" + ulid()
@@ -1223,6 +1234,7 @@ class AgentManager:
         self.service.document_changed(doc, reason="agent")
         self._emit("proposal.updated", {"plan_id": plan_id, "proposal_id": plan_id,
                                         "status": status, "accepted_section_keys": keys,
+                                        "accepted_section_cells": section_cells,
                                         "cell_ids": [c.id for c in inserted]})
         if run is None:
             run = bool(self._settings().get("auto_run_accepted"))
@@ -1260,18 +1272,43 @@ class AgentManager:
         return {}
 
     def _plan_continuation(self, p: dict[str, Any], job: Any) -> str:
-        """One line per accepted section: its last run, or why it did not run."""
+        """One line per accepted section: its last run, or why it did not run, with how
+        many of its code cells ran (CV-r5, MLE-r5, DA-r5: a stopped run names what it
+        skipped)."""
         by_cell = {m["cell_id"]: m for m in job.runs}
         titles = {s["section_key"]: s["heading"].lstrip("#").strip() for s in p["sections"]}
+        try:
+            doc = self.service.document(p["notebook"])
+            with doc.lock:
+                kinds = {c.id: c.kind for c in doc.cells}
+        except EkaraError:
+            kinds = {}
+        sec_cells = p.get("accepted_section_cells", {})
+        code = {k: [c for c in sec_cells.get(k, []) if kinds.get(c, "python") != "markdown"]
+                for k in p.get("accepted_section_keys", [])}
+        stopper = next((k for k in code for c in code[k]
+                        if c in by_cell and by_cell[c]["status"] != "ok"), None)
         lines = [f"{PLAN_CONTINUE_MARK}: {p['title']}"]
         for k in p.get("accepted_section_keys", []):
-            runs = [by_cell[c] for c in p.get("accepted_section_cells", {}).get(k, []) if c in by_cell]
+            ids = code[k]
+            runs = [by_cell[c] for c in ids if c in by_cell]
+            n = len(ids)
+            cells = f"{n} cell{'' if n == 1 else 's'}"
             if runs:
                 m = runs[-1]
-                lines.append(f"- {titles[k]}: {m['cell_id']} → run {m['run_id']} ({m['status']})")
+                line = f"- {titles[k]}: {m['cell_id']} → run {m['run_id']} ({m['status']})"
+                if len(runs) < n:
+                    line += f"; {len(runs)} of {n} cells ran"
+                lines.append(line)
+            elif not ids:
+                lines.append(f"- {titles[k]}: not run (no code cells)")
+            elif stopper is not None:
+                lines.append(f"- {titles[k]}: not run ({cells}; the run stopped at the error in "
+                             f"{titles[stopper]})")
             else:
-                lines.append(f"- {titles[k]}: not run (no code, or stopped at an earlier error)")
-        lines.append("Continue: summarise each section in one sentence, citing its run.")
+                lines.append(f"- {titles[k]}: not run ({cells}; the run stopped before it)")
+        lines.append("Continue: summarise each section in one sentence, citing its run, and "
+                     "say which sections or cells did not run.")
         return "\n".join(lines)
 
     def _continue_soon(self, p: dict[str, Any], job: Any) -> None:
@@ -1300,4 +1337,72 @@ class AgentManager:
                       continuation_of=p["turn_id"])
         except EkaraError as e:
             log.warning("could not continue after %s: %s", p["proposal_id"], e.message)
+
+
+def _merge_frames(
+    from_outputs: list[dict[str, Any]], live: list[dict[str, Any]] | None, cells: list[dict]
+) -> list[dict[str, Any]]:
+    """Frames for notebook_read: the kernel's (with `in_kernel: true`) first, then named
+    outputs the kernel no longer holds (`in_kernel: false`). Without a kernel answer the
+    output-derived list is returned as it is. `cell_id` is the cell that defines it."""
+    if live is None:
+        return from_outputs
+    from ekara_core.graph import defined_names
+    from ekara_core.notebook.model import Cell
+
+    definer: dict[str, str] = {}
+    for c in cells:
+        if c["kind"] == "markdown":
+            continue
+        try:
+            names = defined_names(Cell(c["id"], c["kind"], c["source"], {}))
+        except Exception:  # noqa: BLE001, S112 - a cell that does not parse defines nothing
+            continue
+        for name in names:
+            definer[name] = c["id"]
+    shown = {f["name"]: f for f in from_outputs}
+    out = []
+    for f in live:
+        entry = {"name": f["name"], "shape": f.get("shape"), "columns": f.get("columns", []),
+                 "in_kernel": True}
+        cid = shown.get(f["name"], {}).get("cell_id") or definer.get(f["name"])
+        if cid:
+            entry["cell_id"] = cid
+        out.append(entry)
+    names = {f["name"] for f in live}
+    out += [{**f, "in_kernel": False} for f in from_outputs if f["name"] not in names]
+    return out
+
+
+def _plan_names(sections: list[dict[str, Any]]) -> None:
+    """Add `defines` and `uses` to each plan section (MLE-r5 minor 5): the names its
+    cells bind, and the names it reads that another section of the plan binds. The UI
+    warns when a kept section uses a name only a left-out section defines."""
+    from ekara_core.graph import defined_names, used_names
+    from ekara_core.notebook.model import Cell
+
+    def cell(c: dict, i: int) -> Cell:
+        return Cell(f"p{i:06d}", c["kind"], c["source"], {})
+
+    per = []
+    for sec in sections:
+        defs: set[str] = set()
+        for i, c in enumerate(sec["cells"]):
+            try:
+                defs |= defined_names(cell(c, i))
+            except Exception:  # noqa: BLE001, S110 - unparsable code defines nothing
+                pass
+        per.append(defs)
+    known = set().union(*per) if per else set()
+    for sec, defs in zip(sections, per, strict=True):
+        seen: set[str] = set()
+        uses: set[str] = set()
+        for i, c in enumerate(sec["cells"]):
+            try:
+                uses |= used_names(cell(c, i), known) - seen
+                seen |= defined_names(cell(c, i))
+            except Exception:  # noqa: BLE001, S112 - unparsable code reads nothing
+                continue
+        sec["defines"] = sorted(defs)
+        sec["uses"] = sorted(uses)
 

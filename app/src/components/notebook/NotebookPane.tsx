@@ -3,7 +3,7 @@ import { useApp } from "../../store/app";
 import { ghostAnchors, planAnchors } from "../../store/reducers";
 import { PlanView } from "../chat/PlanView";
 import { useCollapsed } from "../../store/app";
-import { deriveSections, hiddenCells, stateSummary, stateTone, type Section } from "../../lib/sections";
+import { compactSummary, deriveSections, hiddenCells, stateSummary, stateTone, type Section } from "../../lib/sections";
 import type { SectionInfo } from "./Cell";
 
 /** A collapsed section's "+ Section" gap goes after its last (hidden) cell, so the new one follows the block. */
@@ -15,10 +15,17 @@ function lastVisibleOf(id: string, sections: Section[], info: Record<string, Sec
 import { Cell } from "./Cell";
 import { ProposalView } from "../chat/ProposalView";
 import { Icon } from "../common/Icon";
-import { Dialog } from "../common/bits";
+import { Dialog, InlineCode } from "../common/bits";
 import type { CellKind, ScratchFile } from "../../rpc/types";
 import { errorText } from "../../store/app";
 import { formatBytes } from "../../lib/format";
+
+/** DES-r3-08: one word per state ("not run"), plural where it reads better ("2 errors"). */
+function countLabel(k: "error" | "interrupted" | "stale" | "never_run", n: number): string {
+  if (k === "never_run") return "not run";
+  if (k === "error") return n === 1 ? "error" : "errors";
+  return k;
+}
 
 function AddBar({ after }: { after: string | null }) {
   const insertCell = useApp((s) => s.insertCell);
@@ -47,16 +54,16 @@ function GapAdd({ after }: { after: string }) {
 function TemplateStrip({ after }: { after: string | null }) {
   const templates = useApp((s) => s.templates);
   const load = useApp((s) => s.loadTemplates);
-  const insertMany = useApp((s) => s.insertMany);
+  const insertSection = useApp((s) => s.insertSection);
   useEffect(() => { void load(); }, [load]);
   return (
     <div className="template-strip" data-testid="template-strip">
       <div className="template-strip-head"><Icon name="layers" size={13} /> Start from a template</div>
       <div className="template-grid">
         {(templates ?? []).map((t) => (
-          <button key={t.id} type="button" className="template-card" data-testid="template" onClick={() => void insertMany(after, t.cells)}>
+          <button key={t.id} type="button" className="template-card" data-testid="template" onClick={() => void insertSection(after, t.cells)}>
             <span className="template-title">{t.title}</span>
-            <span className="template-desc">{t.description}</span>
+            <span className="template-desc"><InlineCode text={t.description} /></span>
             <span className="template-meta">{t.cells.length} cells</span>
           </button>
         ))}
@@ -97,7 +104,7 @@ function RestartDialog({ path, onClose, onRestart }: { path: string; onClose: ()
     <Dialog title="Restart the kernel?" onClose={onClose}
       footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button>
         <button type="button" className="btn primary" data-testid="confirm-restart" disabled={busy || files === null} onClick={() => void go()}>Restart</button></>}>
-      <span>All variables in <code>{path}</code>'s kernel are lost and every cell becomes <b>never run</b>. Outputs stay visible, and past runs stay citable.</span>
+      <span>All variables in <code>{path}</code>'s kernel are lost and every cell becomes <b>not run</b>. Outputs stay visible, and past runs stay citable.</span>
       {files && files.length > 0 && (
         <div className="scratch-cleanup" data-testid="scratch-cleanup">
           <b>{files.length} temp file{files.length === 1 ? "" : "s"} in .ekara/scratch ({formatBytes(total)})</b>
@@ -145,9 +152,12 @@ export function NotebookPane() {
       if (sec.id === "preamble" || sec.level === 0) continue;
       const sib = sections.filter((x) => x.id !== "preamble" && x.parent === sec.parent);
       const i = sib.findIndex((x) => x.id === sec.id);
-      out[sec.id] = { title: sec.title, level: sec.level as 1 | 2 | 3, summary: stateSummary(sec.states), tone: stateTone(sec.states), inner: sec.cell_ids.length - 1, collapsed: coll.has(sec.id), canUp: i > 0, canDown: i < sib.length - 1 };
+      out[sec.id] = { title: sec.title, level: sec.level as 1 | 2 | 3, summary: stateSummary(sec.states), short: compactSummary(sec.states), tone: stateTone(sec.states), inner: sec.cell_ids.length - 1, collapsed: coll.has(sec.id), canUp: i > 0, canDown: i < sib.length - 1 };
     }
-    return { info: out, hidden: hiddenCells(sections, coll) };
+    // DES-r3-04: cells under a level-3 heading carry a rule; the first cell after an open heading sits close to it.
+    const inL3 = new Set<string>();
+    for (const sec of sections) if (sec.level === 3) for (const id of sec.cell_ids) if (id !== sec.id) inL3.add(id);
+    return { info: out, hidden: hiddenCells(sections, coll), inL3 };
   }, [sections, collapsedIds]);
 
   if (!path || !nb) {
@@ -188,7 +198,7 @@ export function NotebookPane() {
         </span>
         <span className={`nb-saved${nb.readOnly ? " ro" : pending ? "" : " ok"}`} data-testid="save-state">{nb.readOnly ? "read-only" : pending ? "saving…" : "saved"}</span>
         <span className="nb-counts">
-          {(["error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${k.replace("_", " ")}`}><span className="dot" />{counts[k]} {k.replace("_", " ")}</span> : null)}
+          {(["error", "interrupted", "stale", "never_run"] as const).map((k) => counts[k] ? <span key={k} className={`pill s-${k}`} title={`${counts[k]} ${countLabel(k, counts[k])}`}><span className="dot" />{counts[k]} {countLabel(k, counts[k])}</span> : null)}
           {nWarn > 0 && <span className="pill s-stale" title={nWarn === 1 ? "1 cell uses a name that a cell further down defines" : `${nWarn} cells use names that cells further down define`}><Icon name="alert" size={10} /> {nWarn} defined below</span>}
         </span>
         <button type="button" className="btn sm" onClick={() => setConfirmRestart(true)} title="Restart the kernel" aria-label="Restart" data-testid="restart"><Icon name="restart" size={12} /> <span className="btn-label">Restart</span></button>
@@ -207,7 +217,7 @@ export function NotebookPane() {
         <div className="nb-cells">
           {nb.cells.length === 0 && <div className="empty"><strong>Empty notebook</strong><span>Add a cell, or start from a template below.</span></div>}
           {nb.cells.map((c, i) => sectionInfo.hidden.has(c.id) ? null : (
-            <div key={c.id} className={`cell-wrap${sectionInfo.info[c.id] ? " sec-start" : ""}`}>
+            <div key={c.id} className={`cell-wrap${sectionInfo.info[c.id] ? ` sec-start sec-l${sectionInfo.info[c.id].level}` : ""}${i > 0 && sectionInfo.info[nb.cells[i - 1].id] && !sectionInfo.info[nb.cells[i - 1].id].collapsed && !sectionInfo.info[c.id] && !planGhosts[nb.cells[i - 1].id]?.length && !ghosts[nb.cells[i - 1].id]?.length ? " sec-first" : ""}${sectionInfo.inL3.has(c.id) ? " in-l3" : ""}`}>
               <Cell cell={c} index={i} count={nb.cells.length} path={path} state={nb.states[c.id] ?? "never_run"} outputs={nb.outputs[c.id] ?? []}
                 lastRun={nb.lastRuns[c.id]} startedAt={nb.startedAt[c.id]} selected={selected === c.id} editing={editing === c.id} warnings={nb.warnings?.[c.id]} readOnly={!!nb.readOnly}
                 section={sectionInfo.info[c.id]} />

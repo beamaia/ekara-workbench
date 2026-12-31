@@ -15,7 +15,7 @@ export function Avatar({ actor, size }: { actor?: Actor; size?: "lg" }) {
   );
 }
 
-const STATE_LABEL: Record<CellState, string> = { ok: "ok", stale: "stale", error: "error", never_run: "never run", running: "running", queued: "queued", interrupted: "interrupted", dead: "kernel died" };
+const STATE_LABEL: Record<CellState, string> = { ok: "ok", stale: "stale", error: "error", never_run: "not run", running: "running", queued: "queued", interrupted: "interrupted", dead: "kernel died" };
 const STATE_TITLE: Record<CellState, string> = {
   ok: "Output is current for this code and its inputs",
   stale: "Code or an upstream cell changed since this output was produced",
@@ -198,4 +198,9 @@ export function Select({ className = "", wrapClassName = "", ...rest }: React.Se
       <select className={`select ${className}`} {...rest} />
     </span>
   );
+}
+
+/** DES-r3-11: text with `code` rendered as inline code, never raw backticks (template descriptions). */
+export function InlineCode({ text }: { text: string }) {
+  return <>{text.split(/(`[^`]+`)/).map((p, i) => (/^`[^`]+`$/.test(p) ? <code key={i}>{p.slice(1, -1)}</code> : p))}</>;
 }

@@ -58,6 +58,8 @@
 /* Citations: mono green chips with a soft ring */
 .ek-cite.is-valid { background: var(--ek-ok-soft); color: var(--ek-ok); box-shadow: inset 0 0 0 1px var(--ek-ok-edge); }
 .ek-cite.is-invalid { background: var(--ek-stale-soft); color: var(--ek-stale); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ek-stale) 40%, transparent); }
+/* CV-r5 minor 4: a reference to a failed run (no figure claimed) is neutral, not a warning. */
+.ek-cite.is-ref { background: var(--ek-surface-3); color: var(--ek-text-muted); box-shadow: inset 0 0 0 1px var(--ek-border); }
 .ek-cite:hover { filter: brightness(0.97); text-decoration: underline; }
 .ek-cite-icon { font-family: var(--ek-font-sans); font-size: 10px; }
 mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); border-bottom: 1.5px dashed var(--ek-stale); padding: 0 2px; border-radius: 2px; font-weight: 600; }
@@ -72,6 +74,8 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .foot-model .tag { font-size: 10.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: middle; }
 .foot-ok { color: var(--ek-ok); }
 .foot-warn { color: var(--ek-stale); }
+/* DES-r3-06: the cost and its source stay on one line ("$0.00 est."), never "$0.00 / estimated". */
+.foot-cost { white-space: nowrap; }
 .foot-usage b { color: var(--ek-text-muted); font-weight: 500; }
 .foot-model { font-size: 10.5px; }
 .link-btn { border: 0; background: transparent; padding: 0; color: var(--ek-accent-text); cursor: pointer; font-size: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ek-accent-text) 40%, transparent); text-underline-offset: 2px; }
@@ -116,7 +120,9 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .ctx-meter.warn { color: var(--ek-stale); }
 .ctx-meter.warn .ring-fg { stroke: var(--ek-stale); }
 .vision-tag { margin-left: 6px; font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 4px; background: var(--ek-accent-soft); color: var(--ek-accent-text); }
-.thread-btn { flex: 1; min-width: 0; justify-content: flex-start; }
+/* DES-r3-15: the thread title takes the room it needs (the spacer after it gives way), and its chevron never shrinks to a dot. */
+.thread-btn { flex: 0 1 auto; min-width: 0; justify-content: flex-start; }
+.thread-btn > svg { flex: none; }
 .thread-btn .thread-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .menu.wrap { max-width: 420px; }
 .menu.wrap .menu-item { height: auto; min-height: 28px; padding: 5px 8px; white-space: normal; line-height: 1.35; }
@@ -151,6 +157,13 @@ mark.ek-uncited { background: var(--ek-stale-soft); color: var(--ek-stale); bord
 .plan-cell.off .tag { opacity: 0.6; }
 .plan-sec-state { display: inline-flex; align-items: center; gap: 4px; font: var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-text-faint); white-space: nowrap; padding-right: 4px; }
 .plan-sec-state.ok { color: var(--ek-ok); }
+/* CV-r5 minor 3: an accepted section whose run stopped before it, or at it, does not read as done. */
+.plan-sec-state.warn { color: var(--ek-stale); }
+.plan-sec-state.err { color: var(--ek-error); }
+/* MLE-r5 minor 5: a kept section reads a name only a left-out section defines. */
+.plan-warn { display: flex; align-items: flex-start; gap: 6px; margin: 2px 10px 6px 30px; padding: 5px 8px; border-radius: var(--ek-radius-sm, 6px); background: var(--ek-stale-soft); color: var(--ek-text); font-size: var(--ek-fs-xs); line-height: 1.45; }
+.plan-warn svg { color: var(--ek-stale); flex: none; margin-top: 3px; }
+.plan-warn code { font-family: var(--ek-font-mono); }
 .plan-sec-body { display: grid; gap: 8px; padding: 0 10px 10px 28px; }
 .plan-purpose { font-size: var(--ek-fs-sm); color: var(--ek-text-muted); }
 .plan-cell { display: grid; gap: 4px; }

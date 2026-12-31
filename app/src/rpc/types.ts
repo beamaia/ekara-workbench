@@ -166,6 +166,8 @@ export interface FileEvent {
   /** v0.8 (Claude Code): the tool call that wrote it, and an approved write outside the project (absolute path) */
   tool_call_id?: string;
   outside_project?: boolean;
+  /** v0.7.1 collapse: the file's size now (Ekara's own notebook saves are not events) */
+  current_size?: number;
 }
 
 export interface ScratchFile {
@@ -219,6 +221,8 @@ export interface Citation {
   figure: string;
   valid: boolean;
   reason?: string;
+  /** v0.7.1: the cited run's status when it did not finish ok (a figure-less reference to it is valid) */
+  run_status?: string;
 }
 
 /** The contract does not define TurnSummary yet; these are the fields the server sends and the UI uses. */
@@ -229,7 +233,8 @@ export interface TurnSummary {
   started_at?: string;
   finished_at?: string;
   /** v0.7: plans in turn history */
-  plans?: (PlanEvent & { status?: string; accepted_section_keys?: string[] })[];
+  plans?: (PlanEvent & { status?: string; accepted_section_keys?: string[]; accepted_section_cells?: Record<string, string[]>;
+    edits?: { section_key: string; index: number; cell_id?: string; agent_source: string; user_source: string }[] })[];
   proposals?: (ProposalEvent & { status?: string; accepted_cell_ids?: string[]; edits?: { index: number; cell_id?: string; agent_source: string; user_source: string }[] })[];
   tool_calls?: Omit<ToolCallEvent, "turn_id">[];
   message?: string;
@@ -304,6 +309,8 @@ export interface Methods {
   "section.move": [{ path: string; section_id: string; after: string | null }, { revision: number }];
   "section.delete": [{ path: string; section_id: string }, { revision: number; deleted: Cell[] }];
   "cells.insert_many": [{ path: string; after: string | null; cells: { kind: CellKind; source: string; meta?: Record<string, string> }[] }, { cells: Cell[]; revision: number }];
+  /** v0.7.1: the Undo of section.delete and cell.delete; cells keep their ids, so outputs and states return */
+  "cells.restore": [{ path: string; after: string | null; cells: Cell[] }, { cells: Cell[]; revision: number }];
   "templates.list": [Record<string, never> | undefined, Template[]];
   "plan.accept": [{ plan_id: string; section_keys?: string[]; cell_indexes?: Record<string, number[]>; edits?: Record<string, { index: number; source: string }[]>; run?: boolean }, { cells: Cell[]; revision: number; job_id?: string }];
   "plan.reject": [{ plan_id: string }, Record<string, never>];
@@ -412,7 +419,9 @@ export interface Estimate {
 }
 
 /** v0.7 (spec 15, AG-09): a multi-section plan proposed at once. */
-export interface PlanSection { section_key: string; heading: string; purpose: string; cells: { kind: CellKind; source: string }[] }
+export interface PlanSection { section_key: string; heading: string; purpose: string; cells: { kind: CellKind; source: string }[];
+  /** v0.7.1: names the section binds, and names it reads that another section of the plan binds */
+  defines?: string[]; uses?: string[] }
 export interface PlanEvent {
   turn_id: string;
   plan_id: string;
@@ -455,7 +464,9 @@ export interface Events {
   /** v0.8: `kind: "files"` reviews a Claude Code turn's file edits (proposal_id is "files-<turn_id>") */
   "review.finished": { proposal_id?: string; plan_id?: string; kind?: "files"; turn_id?: string; paths?: string[]; review: ReviewSummary };
   /** v0.7: also covers plans (plan_id, partially_accepted, accepted_section_keys) */
-  "proposal.updated": { proposal_id?: string; plan_id?: string; status: "pending" | "partially_accepted" | "accepted" | "rejected"; cell_ids?: string[]; accepted_section_keys?: string[] };
+  "proposal.updated": { proposal_id?: string; plan_id?: string; status: "pending" | "partially_accepted" | "accepted" | "rejected"; cell_ids?: string[]; accepted_section_keys?: string[];
+    /** v0.7.1: each accepted section's inserted cells, heading first */
+    accepted_section_cells?: Record<string, string[]> };
   "kernel.status": { path: string; status: KernelStatus };
   /** Not in contract v0; sent by the server at the start of every turn, including automatic continuations. */
   "agent.turn_started": { turn_id: string; thread_id: string; path: string; kind?: string; message?: string; continuation_of?: string | null };

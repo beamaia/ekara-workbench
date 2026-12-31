@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from ekara_core.project.service import ProjectService
@@ -166,7 +167,12 @@ def test_daily_budget_blocks(project):
     assert e.value.kind == "budget"
 
 
-def test_cross_model_review(project):
+def test_cross_model_review(project, monkeypatch):
+    # A slow runner's order, every time: the review is in before its turn has ended.
+    from ekara_core.agent.manager import AgentManager
+    finish = AgentManager._finish_turn
+    monkeypatch.setattr(AgentManager, "_finish_turn",
+                        lambda self, *a: (time.sleep(0.5), finish(self, *a))[1])
     with Connected(project) as rpc:
         rpc.call("notebook.open", {"path": "empty.py"})
         sent = rpc.call("agent.send", {"path": "empty.py", "message": "hi"})
@@ -175,6 +181,9 @@ def test_cross_model_review(project):
         assert rev["review"]["status"] == "unavailable"
         assert rev["review"]["reason"] == "no review_model is configured"
         assert rev["review"]["independent"] is False
+        # The review can finish before its turn does (on a slow runner it did): the thread
+        # takes a new message only once the turn is over.
+        _finished(rpc, sent["turn_id"])
 
         rpc.call("settings.update", {"review_model": "mock/ekara-mock"})
         sent = rpc.call("agent.send", {"path": "empty.py", "message": "again",

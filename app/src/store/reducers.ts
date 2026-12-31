@@ -3,6 +3,7 @@ import type {
   Cell, CellState, Citation, Events, EventName, FileEvent, KernelStatus, NotebookView, Output, PermissionRequest, PlanEvent, PlanSection, ProposedCell,
   ReviewSummary, RunSummary, ToolCallEvent, TurnStatus, TurnSummary, UsageRecord,
 } from "../rpc/types";
+import { loadPlanDraft } from "../lib/planDrafts";
 
 export interface NotebookData {
   path: string;
@@ -47,6 +48,10 @@ export interface PlanData {
   deselected: Record<string, number[]>;
   /** per-section drafts of edited cell sources, shared by the chat card and the notebook ghost */
   drafts: Record<string, string[]>;
+  /** after accept: indexes of cells the user edited, per section (from the core's record, so they survive a reload) */
+  edited: Record<string, number[]>;
+  /** after accept: each accepted section's inserted cells, heading first (v0.7.1), to show which ones ran */
+  sectionCells: Record<string, string[]>;
   review?: ReviewSummary;
   error?: string;
 }
@@ -114,11 +119,19 @@ export interface Data {
 export const emptyData = (): Data => ({ fileIndex: {}, notebooks: {}, turns: {}, turnOrder: [], proposals: {}, plans: {}, permissions: {}, files: [], usageLive: [], runs: [] });
 
 const planStatus = (s?: string): PlanData["status"] => (s === "accepted" || s === "rejected" || s === "partially_accepted" ? s : "pending");
-export function planFromEvent(e: PlanEvent, prev?: PlanData, status?: string, accepted?: string[]): PlanData {
+export function planFromEvent(e: PlanEvent, prev?: PlanData, status?: string, accepted?: string[],
+  record?: { accepted_section_cells?: Record<string, string[]>; edits?: { section_key: string; index: number }[] }): PlanData {
+  const st = prev && prev.status !== "pending" ? prev.status : planStatus(status);
+  // A pending plan picks up the choices kept from before a reload (DA-r5 minor 8).
+  const saved = !prev && st === "pending" ? loadPlanDraft(e.plan_id) : null;
+  const edited: Record<string, number[]> = { ...(prev?.edited ?? {}) };
+  for (const ed of record?.edits ?? []) edited[ed.section_key] = [...new Set([...(edited[ed.section_key] ?? []), ed.index])];
   return {
     plan_id: e.plan_id, turn_id: e.turn_id, path: e.path, title: e.title, sections: e.sections, after: e.after,
-    status: prev && prev.status !== "pending" ? prev.status : planStatus(status), accepted: prev?.accepted.length ? prev.accepted : accepted ?? [],
-    skipped: prev?.skipped ?? [], deselected: prev?.deselected ?? {}, drafts: prev?.drafts ?? {}, review: prev?.review ?? e.review, error: prev?.error,
+    status: st, accepted: prev?.accepted.length ? prev.accepted : accepted ?? [],
+    skipped: prev?.skipped ?? saved?.skipped ?? [], deselected: prev?.deselected ?? saved?.deselected ?? {}, drafts: prev?.drafts ?? saved?.drafts ?? {},
+    edited, sectionCells: { ...(record?.accepted_section_cells ?? {}), ...(prev?.sectionCells ?? {}) },
+    review: prev?.review ?? e.review, error: prev?.error,
   };
 }
 
@@ -152,7 +165,7 @@ export function restoreTurn(d: Data, th: { thread_id: string }, path: string, t:
   }
   const plans = { ...d.plans };
   for (const pl of t.plans ?? []) {
-    plans[pl.plan_id] = planFromEvent({ ...pl, turn_id: t.turn_id, path: pl.path ?? path }, d.plans[pl.plan_id], pl.status, pl.accepted_section_keys);
+    plans[pl.plan_id] = planFromEvent({ ...pl, turn_id: t.turn_id, path: pl.path ?? path }, d.plans[pl.plan_id], pl.status, pl.accepted_section_keys, pl);
     items.push({ type: "plan", id: pl.plan_id });
   }
   // v0.8: each permission request goes after the tool call it was about (or after the tools).
@@ -324,7 +337,7 @@ export function reduce<E extends EventName>(d: Data, method: E, p: Events[E]): D
       if (e.plan_id) {
         const pl = d.plans[e.plan_id];
         if (!pl) return d;
-        return { ...d, plans: { ...d.plans, [e.plan_id]: { ...pl, status: planStatus(e.status), accepted: e.accepted_section_keys ?? pl.accepted, error: undefined } } };
+        return { ...d, plans: { ...d.plans, [e.plan_id]: { ...pl, status: planStatus(e.status), accepted: e.accepted_section_keys ?? pl.accepted, sectionCells: e.accepted_section_cells ?? pl.sectionCells, error: undefined } } };
       }
       if (!e.proposal_id) return d;
       const pr = d.proposals[e.proposal_id];
@@ -485,7 +498,8 @@ export function foldFile(index: Record<string, FileEntry>, e: FileEvent): Record
   const prev = index[e.path];
   const n = e.count ?? 1;
   const firstOp = e.first_op ?? (prev && !prev.movedTo && prev.op !== "delete" ? prev.firstOp ?? prev.op : e.op);
-  index[e.path] = { ...e, count: (prev?.count ?? 0) + n, first_ts: prev?.first_ts ?? e.first_ts ?? e.ts, movedTo: undefined, firstOp };
+  // v0.7.1: a collapsed listing's current_size is the size now (DA-r5 minor 4); size is the size at the event.
+  index[e.path] = { ...e, ...(e.current_size !== undefined ? { size: e.current_size } : {}), count: (prev?.count ?? 0) + n, first_ts: prev?.first_ts ?? e.first_ts ?? e.ts, movedTo: undefined, firstOp };
   if (e.op === "move" && e.src && index[e.src]) index[e.src] = { ...index[e.src], movedTo: e.path };
   return index;
 }

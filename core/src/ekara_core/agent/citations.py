@@ -6,7 +6,10 @@ as a value in a table, profile or other JSON output) at the precision the figure
 written with. Integers must match exactly (after rounding the output to whole
 numbers); a figure with d decimals matches an output value that rounds to it at d
 decimals, or agrees to 4 significant digits. A percentage also matches the fraction
-(12.5% matches 0.125).
+(12.5% matches 0.125). Scientific notation is one figure at its own precision
+(1.198e+06 matches 1198386.5). A marker with no figure before it is a reference: valid
+whenever the run exists, whatever its status; a citation of a run that did not finish
+`ok` carries `run_status`.
 
 Figures without a valid citation are listed as uncited, except numbers that already
 appear in the user's own message and small counts of app objects ("1 cell",
@@ -21,9 +24,9 @@ from collections.abc import Callable
 from typing import Any
 
 MARKER = re.compile(r"⟦run:([^⟧\s]*)⟧")
-# 1,234,567.89 | 1234.5 | -3 | 12.5% (not part of a word or identifier)
+# 1,234,567.89 | 1234.5 | -3 | 12.5% | 1.198e+06 (not part of a word or identifier)
 NUMBER = re.compile(
-    r"(?<![\w.⟦:])[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?(?![\w⟧])"
+    r"(?<![\w.⟦:])[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?%?(?![\w⟧])"
 )
 _TEXT_NUMBER = re.compile(r"[-−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _MAX_GAP = 24  # characters allowed between a figure and its marker
@@ -46,7 +49,11 @@ def parse_figure(token: str) -> tuple[float, int, bool] | None:
         value = float(t)
     except ValueError:
         return None
-    decimals = len(t.split(".", 1)[1]) if "." in t else 0
+    mantissa, _, exp = t.lower().partition("e")
+    decimals = len(mantissa.split(".", 1)[1]) if "." in mantissa else 0
+    if exp:
+        # 1.198e+06 is written to the thousands: it matches values that round to it there.
+        decimals -= int(exp)
     return value, decimals, pct
 
 
@@ -140,6 +147,12 @@ def verify(
         else:
             meta, outputs = got
             if meta.get("status") != "ok":
+                entry["run_status"] = meta.get("status")
+            if meta.get("status") != "ok" and not figure:
+                # A reference to a run that failed, with no number claimed from it (DA-r5):
+                # valid, and the status says what it points at.
+                entry["valid"] = True
+            elif meta.get("status") != "ok":
                 entry.update(valid=False, reason=f"run status is {meta.get('status')}")
             elif figure and not figure_in_outputs(figure, outputs):
                 entry.update(valid=False, reason="figure not found in the run's output")

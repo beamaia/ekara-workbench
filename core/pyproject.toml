@@ -35,6 +35,8 @@ dev = [
     "ruff",
     "pip-licenses",
     "httpx>=0.29.0",
+    "scikit-learn>=1.5",
+    "matplotlib>=3.8",
 ]
 
 [tool.hatch.build.targets.wheel]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from ekara_core.notebook.model import Cell, FormatError, Notebook, new_cell_id
 from ekara_core.notebook.percent import check_meta
 
 KINDS = ("python", "markdown", "sql")
+_CELL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # the percent format's id rule
 
 
 def cell_dict(cell: Cell) -> dict:
@@ -183,6 +185,47 @@ class NotebookDocument:
             self.notebook.cells[index:index] = new_cells
             self._bump()
             return new_cells
+
+    def restore_cells(self, after: str | None, cells: list[dict[str, Any]]) -> list[Cell]:
+        """Put deleted cells back with their own ids (the Undo of a delete), after
+        `after` (None: at the top), as one revision. Kind, source and meta are taken as
+        given, so an unchanged cell reads exactly as before: same id, same bytes in the
+        file, and its last run (outputs, state) applies again. An id already in the
+        notebook is a conflict and nothing is inserted."""
+        self._check_writable()
+        if not isinstance(cells, list) or not cells:
+            raise InvalidParams("cells must be a non-empty list")
+        if len(cells) > 500:
+            raise InvalidParams("at most 500 cells at once")
+        prepared: list[Cell] = []
+        seen: set[str] = set()
+        for i, c in enumerate(cells):
+            if not isinstance(c, dict):
+                raise InvalidParams(f"cells[{i}] must be an object")
+            cid = c.get("id")
+            if not isinstance(cid, str) or not _CELL_ID.fullmatch(cid):
+                raise InvalidParams(f"cells[{i}].id must be the deleted cell's id")
+            if cid in seen:
+                raise InvalidParams(f"cells[{i}].id {cid!r} appears twice")
+            seen.add(cid)
+            kind = self._check_kind(c.get("kind"))
+            source = self._check_source(c.get("source", ""))
+            meta = {k: v for k, v in (c.get("meta") or {}).items() if k != "id"}
+            if not all(isinstance(v, str) for v in meta.values()):
+                raise InvalidParams(f"cells[{i}].meta values must be strings")
+            try:
+                check_meta({**meta, "id": cid}, f"cells[{i}]")
+            except FormatError as e:
+                raise InvalidParams(str(e)) from e
+            prepared.append(Cell(id=cid, kind=kind, source=source, meta=meta))  # type: ignore[arg-type]
+        with self.lock:
+            taken = sorted(seen & {c.id for c in self.notebook.cells})
+            if taken:
+                raise EkaraError("conflict", f"cell id already in the notebook: {', '.join(taken)}")
+            index = 0 if after is None else self.notebook.cells.index(self.cell(after)) + 1
+            self.notebook.cells[index:index] = prepared
+            self._bump()
+            return prepared
 
     def move_block(self, cell_ids: list[str], after: str | None) -> int:
         """Move a contiguous block of cells after cell `after` (None: to the top), as

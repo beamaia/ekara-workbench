@@ -4,7 +4,6 @@ import json
 
 import httpx2
 import pytest
-
 from ekara_core.agent import connect
 from ekara_core.errors import EkaraError, InvalidParams
 from ekara_core.project.service import ProjectService

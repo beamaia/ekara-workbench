@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useApp, useCollapsed } from "../../store/app";
-import { deriveSections, stateSummary, stateTone } from "../../lib/sections";
+import { compactSummary, deriveSections, stateSummary, stateTone } from "../../lib/sections";
 import { Icon } from "../common/Icon";
 
 /** The Outline flyout (spec 15): the section tree with state dots; a click scrolls to the section. */
@@ -30,7 +30,7 @@ export function Outline() {
           <span className={`outline-dot t-${stateTone(s.states)}`} aria-hidden />
           <span className="outline-title">{s.title}</span>
           {collapsed.includes(s.id) && <Icon name="chevronRight" size={11} />}
-          <span className="outline-sum">{stateSummary(s.states)}</span>
+          <span className="outline-sum">{compactSummary(s.states)}</span>
         </button>
       ))}
     </nav>

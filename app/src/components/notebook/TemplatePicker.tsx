@@ -1,5 +1,5 @@
 import { useApp } from "../../store/app";
-import { Dialog } from "../common/bits";
+import { Dialog, InlineCode } from "../common/bits";
 import { Icon } from "../common/Icon";
 
 /**
@@ -10,9 +10,9 @@ export function TemplatePicker() {
   const picker = useApp((s) => s.templatePicker);
   const close = () => useApp.getState().setTemplatePicker(null);
   const templates = useApp((s) => s.templates);
-  const insertMany = useApp((s) => s.insertMany);
+  const insertSection = useApp((s) => s.insertSection);
   if (!picker) return null;
-  const add = (cells: { kind: "python" | "sql" | "markdown"; source: string }[]) => { close(); void insertMany(picker.after, cells); };
+  const add = (cells: { kind: "python" | "sql" | "markdown"; source: string }[]) => { close(); void insertSection(picker.after, cells); };
   return (
     <Dialog title="Add a section" onClose={close} width={640}>
       <div className="template-grid picker" data-testid="template-picker">
@@ -24,7 +24,7 @@ export function TemplatePicker() {
         {(templates ?? []).map((t) => (
           <button key={t.id} type="button" className="template-card" data-testid="template" onClick={() => add(t.cells)}>
             <span className="template-title">{t.title}</span>
-            <span className="template-desc">{t.description}</span>
+            <span className="template-desc"><InlineCode text={t.description} /></span>
             <span className="template-meta">{t.cells.length} cells</span>
           </button>
         ))}

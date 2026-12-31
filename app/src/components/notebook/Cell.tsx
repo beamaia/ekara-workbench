@@ -34,6 +34,8 @@ export interface SectionInfo {
   title: string;
   level: 1 | 2 | 3;
   summary: string;
+  /** DES-r3-05: the worst state and its count, shown when the column is narrow */
+  short: string;
   tone: string;
   /** cells in the section besides the heading */
   inner: number;
@@ -191,8 +193,10 @@ export const Cell = memo(function Cell({ cell, index, count, path, state, output
               onClick={() => toggleCollapse(cell.id)}>
               <Icon name={section.collapsed ? "chevronRight" : "chevronDown"} size={13} />
             </button>
-            <span className={`section-title lvl-${section.level}`} onDoubleClick={() => { if (!readOnly) select(cell.id, true); }} title={readOnly ? section.title : "Double-click to edit"}>{section.title}</span>
-            <span className={`section-sum t-${section.tone}`} data-testid="section-summary"><span className="dot" aria-hidden />{section.summary}</span>
+            <span className={`section-title lvl-${section.level}`}
+              // DES-r4-01: the 8ch floor applies only to titles longer than that, so a short title has no gap after it.
+              style={{ "--title-min": `${(section.title.length * 0.5).toFixed(1)}em` } as React.CSSProperties} onDoubleClick={() => { if (!readOnly) select(cell.id, true); }} title={readOnly ? section.title : "Double-click to edit"}>{section.title}</span>
+            <span className={`section-sum t-${section.tone}`} data-testid="section-summary" title={section.summary}><span className="dot" aria-hidden /><span className="sum-text sum-full">{section.summary}</span><span className="sum-text sum-short" aria-hidden>{section.short}</span></span>
             {section.collapsed && <span className="section-count" data-testid="section-count">{section.inner} cell{section.inner === 1 ? "" : "s"} hidden</span>}
             <span style={{ flex: 1 }} />
             <button type="button" className="btn ghost sm section-run" data-testid="section-run" title="Run every code cell in this section, top to bottom (Shift+Enter on the header)" onClick={() => void runSection(cell.id)}>

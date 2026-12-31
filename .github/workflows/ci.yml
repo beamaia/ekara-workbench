@@ -13,7 +13,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch SHA-256 repositories (it always inits a SHA-1 repo),
+      # so check out with plain git.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -q .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 -q origin "+${{ github.ref }}:refs/remotes/origin/ci-ref"
+          git checkout -q --detach refs/remotes/origin/ci-ref
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}" || { echo "fetched $(git rev-parse HEAD), expected ${{ github.sha }}"; exit 1; }
+          git remote set-url origin "https://github.com/${{ github.repository }}.git"
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --project core
       - run: uv run --project core ruff check

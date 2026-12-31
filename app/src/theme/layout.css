@@ -15,15 +15,24 @@
 .brand-name { font-size: var(--ek-fs-sm); color: var(--ek-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; flex: none; }
 .fake-badge { font: 500 var(--ek-fs-xs) var(--ek-font-mono); color: var(--ek-queued); background: var(--ek-queued-soft); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 
-.nb-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
-.nb-tab { display: inline-flex; align-items: center; border-radius: var(--ek-radius); color: var(--ek-text-muted); min-width: 0; flex: 0 1 auto; transition: background var(--ek-dur) var(--ek-ease); }
+/* MLE-r5 minor 2: tabs shrink to an ellipsis; the open one keeps its name, and the strip scrolls rather than clip it. */
+.nb-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.nb-tabs::-webkit-scrollbar { display: none; }
+/* A scrolled strip fades at its ends instead of cutting a tab at the edge. */
+.nb-tabs { -webkit-mask-image: linear-gradient(90deg, transparent, black 10px, black calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent, black 10px, black calc(100% - 10px), transparent); padding: 0 6px; }
+/* An inactive tab's close button takes no room until hovered or focused, so the name keeps it. */
+.nb-tab:not(.on) .nb-tab-x { width: 0; margin-right: 0; overflow: hidden; }
+.nb-tab:not(.on):is(:hover, :focus-within) .nb-tab-x { width: 20px; margin-right: 4px; }
+/* MLE-r5: a squeezed tab cuts its name with an ellipsis and keeps its "ro" badge. */
+.nb-tab { display: inline-flex; align-items: center; border-radius: var(--ek-radius); color: var(--ek-text-muted); min-width: 64px; flex: 0 1 auto; transition: background var(--ek-dur) var(--ek-ease); }
 .nb-tab:hover { background: var(--ek-surface-3); color: var(--ek-text); }
-.nb-tab.on { background: var(--ek-surface-3); color: var(--ek-text); box-shadow: inset 0 0 0 1px var(--ek-border); }
+.nb-tab.on { flex: 0 0 auto; max-width: 200px; background: var(--ek-surface-3); color: var(--ek-text); box-shadow: inset 0 0 0 1px var(--ek-border); }
 .nb-tab-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--ek-fs-md); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .nb-tab-x { display: grid; place-items: center; width: 20px; height: 20px; margin-right: 4px; border: 0; border-radius: 5px; background: transparent; color: var(--ek-text-faint); cursor: pointer; opacity: 0; }
 .nb-tab:hover .nb-tab-x, .nb-tab.on .nb-tab-x, .nb-tab-x:focus-visible { opacity: 1; }
 .nb-tab-x:hover { background: var(--ek-surface-4); color: var(--ek-text); }
-.nb-tab-ro { font: 500 10px var(--ek-font-mono); color: var(--ek-text-faint); padding: 0 4px; border-radius: 4px; background: var(--ek-surface-4); }
+.nb-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-tab-ro { flex: none; font: 500 10px var(--ek-font-mono); color: var(--ek-text-faint); padding: 0 4px; border-radius: 4px; background: var(--ek-surface-4); }
 .nb-tab-add { flex: none; color: var(--ek-text-faint); }
 .nb-tab-new .input { width: 150px; }
 .kdot-sm { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
@@ -92,9 +101,11 @@ button.kernel-status:hover { background: var(--ek-surface-3); }
 /* The flyout: docked when pinned on a wide window, floating otherwise (with a scrim below 1180 px). */
 .flyout { background: var(--ek-surface); }
 .flyout.docked { flex: none; border-right: 1px solid var(--ek-border); }
+/* DES-r3-09: a floating flyout is raised over the canvas, with a visible edge in dark. */
 .flyout.floating {
   position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; width: min(300px, 85vw);
-  border-right: 1px solid var(--ek-border); box-shadow: var(--ek-shadow-pop);
+  background: var(--ek-flyout-bg); border-right: 1px solid var(--ek-border-strong);
+  box-shadow: inset -1px 0 0 var(--ek-edge-highlight), var(--ek-shadow-pop);
   animation: ek-fly var(--ek-dur) var(--ek-ease);
 }
 @keyframes ek-fly { from { transform: translateX(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -126,7 +137,7 @@ body.resizing-h { cursor: row-resize; user-select: none; }
 .tabs { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 10px; border-bottom: 1px solid var(--ek-border); flex: none; }
 .tablist { display: flex; align-items: center; gap: 4px; }
 .tab {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--ek-radius); background: transparent;
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; white-space: nowrap; flex: none; border: 0; border-radius: var(--ek-radius); background: transparent;
   font: inherit; font-size: var(--ek-fs-md); color: var(--ek-text-muted); cursor: pointer; transition: background var(--ek-dur) var(--ek-ease);
 }
 .tab:hover { color: var(--ek-text); background: var(--ek-surface-3); }
